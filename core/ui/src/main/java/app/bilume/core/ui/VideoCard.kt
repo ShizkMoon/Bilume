@@ -1,0 +1,290 @@
+package app.bilume.core.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.bilume.core.common.formatCount
+import app.bilume.core.common.formatDuration
+import app.bilume.core.designsystem.BilumeCard
+import app.bilume.core.designsystem.BilumeIcon
+import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.model.VideoSummary
+
+/**
+ * 视频卡片展示数据。
+ *
+ * 不直接暴露 core:model 的非 @Immutable 模型，避免列表项被 Compose 判为不稳定。
+ * 功能模块用 [toVideoCardData] 从 [VideoSummary] 映射。
+ */
+@Immutable
+data class VideoCardData(
+    val id: String,
+    val title: String,
+    val coverUrl: String,
+    val upName: String = "",
+    val playCount: Long = 0L,
+    val durationSec: Long = 0L,
+)
+
+/** 把 [VideoSummary] 映射为稳定的 [VideoCardData]；id 优先 bvid，缺失时退回 aid。 */
+fun VideoSummary.toVideoCardData(): VideoCardData = VideoCardData(
+    id = bvid.ifBlank { if (aid != 0L) aid.toString() else "" },
+    title = title,
+    coverUrl = coverUrl,
+    upName = up.name,
+    playCount = stat.viewCount,
+    durationSec = durationSec,
+)
+
+/** 视频卡片形态：网格卡或 Compact 行式卡。 */
+enum class VideoCardLayout {
+    /** 网格：16:10 封面置顶 + 2 行标题 + UP/播放量。 */
+    Grid,
+
+    /** Compact 单列行式：左侧 136dp 宽 16:10 封面，右侧 2 行标题 + UP/播放量。 */
+    List,
+}
+
+/**
+ * 视频卡片：16:10 封面、时长胶囊、2 行标题、UP 名与播放量。
+ *
+ * 封面用 Coil 异步加载，追加 CDN 尺寸后缀；失败时回退原图一次，仍失败显示 tonal 占位图标。
+ * 网格形态在 Compact 以外使用，Compact 单列使用 [VideoCardLayout.List]。
+ *
+ * @param data 稳定的展示数据。
+ * @param onClick 点击回调，参数为 [VideoCardData.id]（通常是 bvid）；便于列表共享同一稳定 lambda。
+ * @param layout 卡片形态。
+ */
+@Composable
+fun VideoCard(
+    data: VideoCardData,
+    onClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    layout: VideoCardLayout = VideoCardLayout.Grid,
+) {
+    when (layout) {
+        VideoCardLayout.Grid -> VideoCardGrid(data = data, onClick = onClick, modifier = modifier)
+        VideoCardLayout.List -> VideoCardList(data = data, onClick = onClick, modifier = modifier)
+    }
+}
+
+@Composable
+private fun VideoCardGrid(
+    data: VideoCardData,
+    onClick: (String) -> Unit,
+    modifier: Modifier,
+) {
+    BilumeCard(
+        onClick = { onClick(data.id) },
+        modifier = modifier,
+        color = Color.Transparent,
+        shape = MaterialTheme.shapes.large,
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(VideoCardDimens.CoverAspectRatio),
+        ) {
+            VideoCover(
+                url = data.coverUrl,
+                modifier = Modifier.matchParentSize(),
+                shape = MaterialTheme.shapes.medium,
+            )
+            DurationBadge(
+                seconds = data.durationSec,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(VideoCardDimens.BadgeInset),
+            )
+        }
+        Column(modifier = Modifier.padding(top = 8.dp)) {
+            Text(
+                text = data.title,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            VideoCardMeta(data = data)
+        }
+    }
+}
+
+@Composable
+private fun VideoCardList(
+    data: VideoCardData,
+    onClick: (String) -> Unit,
+    modifier: Modifier,
+) {
+    BilumeCard(
+        onClick = { onClick(data.id) },
+        modifier = modifier.fillMaxWidth(),
+        color = Color.Transparent,
+        shape = MaterialTheme.shapes.large,
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(VideoCardDimens.ListThumbnailWidth)
+                    .aspectRatio(VideoCardDimens.CoverAspectRatio),
+            ) {
+                VideoCover(
+                    url = data.coverUrl,
+                    modifier = Modifier.matchParentSize(),
+                    shape = MaterialTheme.shapes.medium,
+                )
+                DurationBadge(
+                    seconds = data.durationSec,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(VideoCardDimens.BadgeInset),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = data.title,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    minLines = 2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                VideoCardMeta(data = data)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoCardMeta(data: VideoCardData, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = data.upName,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "${formatCount(data.playCount)}播放",
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 媒体时长角标：半透明黑底白字，显示 `mm:ss` 或 `h:mm:ss`。
+ *
+ * 固定在封面右下角使用；[seconds] 小于等于 0 时不渲染。
+ *
+ * @param seconds 媒体时长（秒）。
+ * @param modifier 应用到角标容器。
+ */
+@Composable
+fun DurationBadge(seconds: Long, modifier: Modifier = Modifier) {
+    if (seconds <= 0L) return
+    SemanticBadge(
+        text = formatDuration(seconds),
+        modifier = modifier,
+        containerColor = DurationBadgeScrim,
+        contentColor = Color.White,
+    )
+}
+
+/** 媒体时长角标使用固定半透明黑底白字，不随主题或动态色变化。 */
+private val DurationBadgeScrim = Color(0x99000000)
+
+/**
+ * 封面：tonal 占位 + Coil 加载，失败回退原图一次后显示警告占位。
+ *
+ * 封面是装饰性的，标题文本已提供名称，因此 contentDescription 固定为 null。
+ * [url] 为空或非法时只显示 tonal 占位，不发起图片请求。
+ *
+ * @param url 原始封面地址；调用方负责给出 [modifier] 的尺寸或约束。
+ * @param modifier 应用到封面容器。
+ * @param shape 封面裁剪形状，默认 `MaterialTheme.shapes.medium`。
+ */
+@Composable
+fun VideoCover(
+    url: String,
+    modifier: Modifier = Modifier,
+    shape: Shape = MaterialTheme.shapes.medium,
+) {
+    var loadFailed by remember(url) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        BilumeIcon(
+            icon = if (loadFailed) BilumeIcons.Warning else BilumeIcons.OndemandVideo,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val widthPx = with(density) { if (maxWidth.value.isFinite()) maxWidth.roundToPx() else 0 }
+        val heightPx = with(density) { if (maxHeight.value.isFinite()) maxHeight.roundToPx() else 0 }
+        val sizedUrl = remember(url, widthPx) { BiliImageUrl.cover(url, widthPx) }
+        BiliImage(
+            url = url,
+            sizedUrl = sizedUrl,
+            contentDescription = null,
+            modifier = Modifier.matchParentSize(),
+            widthPx = widthPx,
+            heightPx = heightPx,
+            onLoadFailed = { loadFailed = it },
+        )
+    }
+}
+
+/** 视频卡片尺寸常量，骨架与卡片共用，避免两处漂移。 */
+internal object VideoCardDimens {
+    const val CoverAspectRatio: Float = 16f / 10f
+    val ListThumbnailWidth: Dp = 136.dp
+    val BadgeInset: Dp = 6.dp
+}

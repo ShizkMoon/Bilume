@@ -1,0 +1,74 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "top_replies": [
+      {
+        "rpid": 5001,
+        "oid": 900001,
+        "root": 0,
+        "parent": 0,
+        "member": {"mid": 900000010, "uname": "置顶用户", "face": "//i0.hdslb.com/bfs/face/c1.jpg"},
+        "content": {"message": "置顶评论"},
+        "like": 99,
+        "rcount": 0,
+        "ctime": 1700000100
+      }
+    ],
+    "top": {
+      "upper": {
+        "rpid": 5002,
+        "oid": 900001,
+        "member": {"mid": 900000002, "uname": "UP主甲"},
+        "content": {"message": "UP 置顶"},
+        "like": 50,
+        "ctime": 1700000101,
+        "reply_control": {"is_up_top": true}
+      }
+    },
+    "replies": [
+      {
+        "rpid": 5001,
+        "oid": 900001,
+        "member": {"mid": 900000010, "uname": "置顶用户"},
+        "content": {"message": "置顶评论（重复出现）"},
+        "like": 99,
+        "rcount": 0,
+        "ctime": 1700000100
+      },
+      {
+        "rpid": 5003,
+        "oid": 900001,
+        "root": 0,
+        "parent": 0,
+        "member": {"mid": 900000011, "uname": "普通用户", "level_info": {"current_level": 4}},
+        "content": {"message": "普通评论", "members": [{"mid": "900000011", "uname": "普通用户"}]},
+        "like": 12,
+        "rcount": 2,
+        "ctime": 1700000200,
+        "replies": [
+          {"rpid": 6001, "root": 5003, "parent": 5003, "member": {"mid": 900000012, "uname": "回复者"}, "content": {"message": "回复一"}, "like": 1, "ctime": 1700000201, "reply_to_name": "普通用户"},
+          {"rpid": 6002, "root": 5003, "parent": 5003, "member": {"mid": 900000011, "uname": "普通用户"}, "content": {"message": "回复二"}, "like": 0, "ctime": 1700000202}
+        ]
+      },
+      {
+        "rpid": 5004,
+        "oid": 900001,
+        "member": {"mid": 900000013, "uname": "图文用户"},
+        "content": {"pictures": [{"img_src": "https://i0.hdslb.com/a.jpg"}]},
+        "type": 11,
+        "like": 3,
+        "ctime": 1700000300
+      },
+      {
+        "rpid": 0,
+        "member": {"mid": 900000014, "uname": "占位用户"},
+        "content": {"message": ""},
+        "type": 99
+      }
+    ],
+    "cursor": {"is_end": false, "pagination_reply": {"next_offset": "cursor-2"}, "all_count": 4},
+    "unknown_extra": true
+  }
+}

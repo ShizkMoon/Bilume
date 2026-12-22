@@ -1,0 +1,14 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "root": {"rpid": 5003},
+    "replies": [
+      {"rpid": 6001, "root": 5003, "parent": 5003, "member": {"mid": 900000012, "uname": "回复者"}, "content": {"message": "回复一"}, "like": 1, "ctime": 1700000201, "reply_to_name": "普通用户"},
+      {"rpid": 6002, "root": 5003, "parent": 5003, "member": {"mid": 900000011, "uname": "普通用户"}, "content": {"message": "回复二"}, "like": 0, "ctime": 1700000202}
+    ],
+    "page": {"num": 1, "size": 2, "count": 5, "unknown": 1},
+    "unknown_extra": "ignored"
+  }
+}

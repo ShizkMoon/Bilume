@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bilume</string>
+
+    <!-- Root navigation destinations -->
+    <string name="nav_home">首页</string>
+    <string name="nav_bangumi">番剧</string>
+    <string name="nav_dynamic">动态</string>
+    <string name="nav_messages">消息</string>
+    <string name="nav_profile">我的</string>
+
+    <string name="action_back">返回</string>
+
+
+
+    <string name="action_retry">重试</string>
+
+    <!-- b23.tv short link resolution -->
+    <string name="short_link_title">短链</string>
+    <string name="short_link_loading">正在解析短链…</string>
+    <string name="short_link_failed_title">无法打开短链</string>
+    <string name="short_link_failed_description">短链解析失败，请检查网络后重试</string>
+    <string name="short_link_unsupported_title">无法打开短链</string>
+    <string name="short_link_unsupported_description">该短链指向的内容暂不支持打开</string>
+</resources>

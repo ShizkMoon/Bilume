@@ -1,0 +1,71 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "items": [
+      {
+        "id_str": "dyn-1",
+        "type": "DYNAMIC_TYPE_AV",
+        "modules": {
+          "module_author": {"mid": 900000002, "name": "UP主甲", "face": "https://i0.hdslb.com/bfs/face/up1.jpg", "pub_ts": 1700001000},
+          "module_stat": {"like": {"count": 10, "status": true}, "forward": {"count": 2}, "comment": {"count": 3}},
+          "module_dynamic": {
+            "desc": {"text": "动态简介"},
+            "major": {"type": "MAJOR_TYPE_ARCHIVE", "archive": {"bvid": "BV1TEST000001", "aid": 900001, "cid": 10001001, "title": "投稿视频", "cover": "//i0.hdslb.com/bfs/archive/cover1.jpg", "duration_text": "05:12"}}
+          }
+        }
+      },
+      {
+        "id_str": "dyn-2",
+        "type": "DYNAMIC_TYPE_DRAW",
+        "modules": {
+          "module_author": {"mid": 900000003, "name": "UP主乙", "pub_ts": 1700002000},
+          "module_stat": {"like": {"count": 4}},
+          "module_dynamic": {"major": {"type": "MAJOR_TYPE_DRAW", "draw": {"items": [{"src": "//i0.hdslb.com/pic/a.jpg"}, {"src": "//i0.hdslb.com/pic/b.jpg"}]}}}
+        }
+      },
+      {
+        "id_str": "dyn-3",
+        "type": "DYNAMIC_TYPE_WORD",
+        "modules": {
+          "module_author": {"mid": 900000004, "name": "文字用户", "pub_ts": 1700003000},
+          "module_dynamic": {"desc": {"text": "纯文字动态"}}
+        }
+      },
+      {
+        "id_str": "dyn-4",
+        "type": "DYNAMIC_TYPE_FORWARD",
+        "modules": {
+          "module_author": {"mid": 900000005, "name": "转发用户", "pub_ts": 1700004000},
+          "module_dynamic": {"desc": {"text": "转发语"}}
+        },
+        "orig": {
+          "id_str": "dyn-orig",
+          "type": "DYNAMIC_TYPE_WORD",
+          "modules": {"module_author": {"mid": 900000006, "name": "原作者", "pub_ts": 1700003500}, "module_dynamic": {"desc": {"text": "原动态正文"}}}
+        }
+      },
+      {
+        "id_str": "dyn-5",
+        "type": "DYNAMIC_TYPE_LIVE_RCMD",
+        "modules": {
+          "module_author": {"mid": 900000007, "name": "直播卡片", "pub_ts": 1700005000},
+          "module_dynamic": {"major": {"type": "MAJOR_TYPE_LIVE_RCMD", "live_rcmd": {"content": "{\"live_play_info\":{}}"}}}
+        }
+      },
+      {
+        "id_str": "dyn-6",
+        "type": "DYNAMIC_TYPE_FORWARD",
+        "modules": {
+          "module_author": {"mid": 900000008, "name": "转发已失效", "pub_ts": 1700006000},
+          "module_dynamic": {"desc": {"text": "原动态不可用"}}
+        },
+        "orig": null
+      }
+    ],
+    "offset": "offset-2",
+    "has_more": true,
+    "unknown_future": 1
+  }
+}

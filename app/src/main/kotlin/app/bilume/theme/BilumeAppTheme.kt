@@ -1,0 +1,97 @@
+package app.bilume.theme
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import app.bilume.core.datastore.AppearancePreferences
+import app.bilume.core.datastore.ContrastLevel
+import app.bilume.core.datastore.ThemeMode
+import app.bilume.core.designsystem.BilumeContrast
+import app.bilume.core.designsystem.BilumeTheme
+
+/**
+ * Theme overrides supplied by the settings module once it exists.
+ *
+ * [darkTheme] is `null` by default so the app follows the system light/dark setting.
+ * [dynamicColor] uses Material You colors on Android 12+ and the Bilume brand fallback below
+ * API 31. Typography always uses the platform system fonts; no font files are bundled.
+ */
+@Immutable
+data class BilumeAppThemeState(
+    val darkTheme: Boolean? = null,
+    val dynamicColor: Boolean = true,
+    val contrast: BilumeContrast = BilumeContrast.Standard,
+)
+
+/** Maps persisted appearance settings to the Material 3 Expressive theme inputs. */
+internal fun AppearancePreferences.toBilumeAppThemeState(): BilumeAppThemeState = BilumeAppThemeState(
+    darkTheme = when (themeMode) {
+        ThemeMode.System -> null
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    },
+    dynamicColor = dynamicColor,
+    contrast = when (contrast) {
+        ContrastLevel.Standard -> BilumeContrast.Standard
+        ContrastLevel.Medium -> BilumeContrast.Medium
+        ContrastLevel.High -> BilumeContrast.High
+    },
+)
+
+/**
+ * Applies [BilumeTheme] and keeps the Android window in sync with the resolved color mode.
+ *
+ * The resolved `darkTheme` is `state.darkTheme ?: isSystemInDarkTheme()`; status and navigation
+ * bar icon appearance follows it, and the content is wrapped in a full-size surface painted with
+ * `MaterialTheme.colorScheme.background` so the system bar areas never expose the framework
+ * window background. The surface does not consume insets, so existing edge-to-edge Scaffold
+ * padding keeps working.
+ */
+@Composable
+fun BilumeAppTheme(
+    state: BilumeAppThemeState = BilumeAppThemeState(),
+    motionScheme: MotionScheme = MotionScheme.expressive(),
+    content: @Composable () -> Unit,
+) {
+    val darkTheme = state.darkTheme ?: isSystemInDarkTheme()
+    val view = LocalView.current
+    val context = LocalContext.current
+    val window = context.findActivity()?.window
+    SideEffect {
+        if (window == null) return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.isAppearanceLightStatusBars = !darkTheme
+        controller.isAppearanceLightNavigationBars = !darkTheme
+    }
+    BilumeTheme(
+        darkTheme = darkTheme,
+        dynamicColor = state.dynamicColor,
+        contrast = state.contrast,
+        motionScheme = motionScheme,
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            content()
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

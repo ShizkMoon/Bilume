@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bilume</string>
+
+    <!-- Root navigation destinations -->
+    <string name="nav_home">Home</string>
+    <string name="nav_bangumi">Anime</string>
+    <string name="nav_dynamic">Feed</string>
+    <string name="nav_messages">Messages</string>
+    <string name="nav_profile">Me</string>
+
+    <string name="action_back">Back</string>
+
+
+
+    <string name="action_retry">Retry</string>
+
+    <!-- b23.tv short link resolution -->
+    <string name="short_link_title">Short link</string>
+    <string name="short_link_loading">Resolving short link…</string>
+    <string name="short_link_failed_title">Cannot open short link</string>
+    <string name="short_link_failed_description">Could not resolve the short link. Check your network and try again.</string>
+    <string name="short_link_unsupported_title">Cannot open short link</string>
+    <string name="short_link_unsupported_description">This short link points to content that is not supported yet.</string>
+</resources>

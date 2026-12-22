@@ -1,0 +1,154 @@
+package app.bilume
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import app.bilume.core.auth.AuthState
+import app.bilume.core.common.AppResult
+import app.bilume.core.datastore.AppPreferences
+import app.bilume.core.navigation.BilumeRoute
+import app.bilume.core.navigation.NavigationDestination
+import app.bilume.core.navigation.navigate
+import app.bilume.core.navigation.switchRoot
+import app.bilume.navigation.BilumeNavDisplay
+import app.bilume.navigation.DeepLinkEntry
+import app.bilume.navigation.ShortLinkScreen
+import app.bilume.navigation.rememberBilumeBackStack
+import app.bilume.shell.AppPaneModeState
+import app.bilume.shell.AppScaffold
+import app.bilume.shell.LocalAppPaneModeState
+import app.bilume.shell.rememberAppPaneModeState
+import app.bilume.shell.shouldShowNavigationChrome
+import app.bilume.theme.BilumeAppTheme
+import app.bilume.theme.BilumeAppThemeState
+import app.bilume.theme.toBilumeAppThemeState
+import kotlinx.coroutines.launch
+
+/**
+ * Root of the Bilume app shell.
+ *
+ * Owns the theme, the persistent back stack, and the adaptive navigation shell. Feature screens
+ * are provided by the application-level [container]. The unread count feeds the Messages badge
+ * and hides at 0.
+ *
+ * [deepLinkEventId] increments when [MainActivity.onNewIntent] delivers a new link to an
+ * existing activity. Incrementing it applies [deepLink] to the current back stack instead of
+ * rebuilding the initial stack.
+ */
+@Composable
+fun BilumeApp(
+    container: AppContainer,
+    deepLink: DeepLinkEntry = DeepLinkEntry.None,
+    deepLinkEventId: Long = 0L,
+    themeState: BilumeAppThemeState? = null,
+    paneModeState: AppPaneModeState = rememberAppPaneModeState(),
+) {
+    val preferences by container.settingsRepository.preferences.collectAsState(
+        initial = AppPreferences(),
+    )
+    val resolvedThemeState = themeState ?: remember(preferences.appearance) {
+        preferences.appearance.toBilumeAppThemeState()
+    }
+    BilumeAppTheme(state = resolvedThemeState) {
+        val authState by container.authRepository.authState.collectAsState()
+        var unreadMessages by remember { mutableIntStateOf(0) }
+        LaunchedEffect(authState) {
+            unreadMessages = if (authState is AuthState.LoggedIn) {
+                when (val result = container.repositories.message.unread()) {
+                    is AppResult.Success -> result.value
+                    is AppResult.Failure -> 0
+                }
+            } else {
+                0
+            }
+        }
+
+        val initialStack = remember { deepLink.initialStack() }
+        val backStack = rememberBilumeBackStack(initialStack)
+        var pendingShortLink by rememberSaveable {
+            mutableStateOf((deepLink as? DeepLinkEntry.ShortLink)?.code)
+        }
+        val snackbarHostState = remember { SnackbarHostState() }
+        val coroutineScope = rememberCoroutineScope()
+        val showMessage: (String) -> Unit = remember(coroutineScope, snackbarHostState) {
+            { message ->
+                coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+            }
+        }
+
+        LaunchedEffect(deepLinkEventId) {
+            if (deepLinkEventId == 0L) return@LaunchedEffect
+            when (val entry = deepLink) {
+                DeepLinkEntry.None -> Unit
+                is DeepLinkEntry.ShortLink -> {
+                    pendingShortLink = entry.code
+                }
+                is DeepLinkEntry.Route -> {
+                    pendingShortLink = null
+                    entry.stack.forEach { route -> backStack.navigate(route) }
+                }
+            }
+        }
+        val selectedDestination = NavigationDestination.fromRoute(
+            backStack.firstOrNull() as? BilumeRoute,
+        ) ?: NavigationDestination.DEFAULT
+
+        CompositionLocalProvider(LocalAppPaneModeState provides paneModeState) {
+            AppScaffold(
+                selectedDestination = selectedDestination,
+                onSelectDestination = { destination ->
+                    pendingShortLink = null
+                    backStack.switchRoot(destination)
+                },
+                paneMode = paneModeState.paneMode,
+                unreadMessages = unreadMessages,
+                showNavigationChrome = shouldShowNavigationChrome(
+                    backStackSize = backStack.size,
+                    hasPendingShortLink = pendingShortLink != null,
+                ),
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    val shortLinkCode = pendingShortLink
+                    if (shortLinkCode != null) {
+                        BackHandler { pendingShortLink = null }
+                        ShortLinkScreen(
+                            container = container,
+                            code = shortLinkCode,
+                            onBack = { pendingShortLink = null },
+                            onOpenRoute = { route ->
+                                pendingShortLink = null
+                                backStack.navigate(route)
+                            },
+                        )
+                    } else {
+                        BilumeNavDisplay(
+                            backStack = backStack,
+                            container = container,
+                            authState = authState,
+                            onShowMessage = showMessage,
+                        )
+                    }
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+    }
+}

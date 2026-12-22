@@ -1,0 +1,111 @@
+package app.bilume.navigation
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.bilume.AppContainer
+import app.bilume.core.navigation.BangumiDetailRoute
+import app.bilume.core.navigation.BilumeRoute
+import app.bilume.core.navigation.NavigationDestination
+import app.bilume.core.navigation.SearchRoute
+import app.bilume.core.navigation.SettingsRoute
+import app.bilume.core.navigation.UserSpaceRoute
+import app.bilume.feature.bangumi.BangumiScreen
+import app.bilume.feature.dynamic.DynamicScreen
+import app.bilume.feature.dynamic.DynamicViewModel
+import app.bilume.feature.home.HomeScreen
+import app.bilume.feature.messages.MessagesScreen
+import app.bilume.feature.profile.ProfileScreen
+import app.bilume.feature.profile.ProfileViewModel
+
+/** Content for the five root destinations. */
+@Composable
+fun RootScreen(
+    destination: NavigationDestination,
+    container: AppContainer,
+    onSelectDestination: (NavigationDestination) -> Unit,
+    onOpenRoute: (BilumeRoute) -> Unit,
+    onOpenLogin: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val openVideo: (String) -> Unit = { bvid ->
+        val route = safeVideoRoute(bvid)
+        if (route != null) onOpenRoute(route) else onShowMessage("视频链接无效")
+    }
+    when (destination) {
+        NavigationDestination.HOME -> HomeScreen(
+            feedRepository = container.repositories.feed,
+            onVideoClick = openVideo,
+            onSearch = { onOpenRoute(SearchRoute) },
+            onProfile = { onSelectDestination(NavigationDestination.PROFILE) },
+            modifier = modifier,
+            settingsRepository = container.settingsRepository,
+            libraryRepository = container.repositories.library,
+        )
+
+        NavigationDestination.BANGUMI -> BangumiScreen(
+            repository = container.repositories.pgc,
+            onBangumiClick = { seasonId ->
+                if (seasonId > 0L) onOpenRoute(BangumiDetailRoute(seasonId = seasonId))
+            },
+            modifier = modifier,
+        )
+
+        NavigationDestination.DYNAMIC -> {
+            val viewModel: DynamicViewModel = viewModel(
+                key = "root:dynamic",
+                factory = DynamicViewModel.factory(
+                    dynamicRepository = container.repositories.dynamic,
+                    actionRepository = container.repositories.action,
+                    isLoggedIn = { container.isLoggedIn.value },
+                ),
+            )
+            val loggedIn by container.isLoggedIn.collectAsState()
+            LaunchedEffect(loggedIn) {
+                viewModel.onLoginStateChanged(loggedIn)
+            }
+            DynamicScreen(
+                viewModel = viewModel,
+                onUserClick = { mid -> if (mid > 0L) onOpenRoute(UserSpaceRoute(mid)) },
+                onVideoClick = openVideo,
+                onCommentClick = openVideo,
+                onLoginClick = onOpenLogin,
+                modifier = modifier,
+            )
+        }
+
+        NavigationDestination.MESSAGES -> MessagesScreen(
+            repository = container.repositories.message,
+            authState = container.authRepository.authState,
+            onLogin = onOpenLogin,
+            onConversationClick = { sessionId ->
+                val route = messageThreadRoute(sessionId)
+                if (route != null) onOpenRoute(route) else onShowMessage("无法打开该会话")
+            },
+            modifier = modifier,
+        )
+
+        NavigationDestination.PROFILE -> {
+            val viewModel: ProfileViewModel = viewModel(
+                key = "root:profile",
+                factory = ProfileViewModel.factory(
+                    authRepository = container.authRepository,
+                    userRepository = container.repositories.user,
+                    libraryRepository = container.repositories.library,
+                    actionRepository = container.repositories.action,
+                ),
+            )
+            ProfileScreen(
+                viewModel = viewModel,
+                onVideoClick = openVideo,
+                onOpenSettings = { onOpenRoute(SettingsRoute) },
+                onLogin = onOpenLogin,
+                modifier = modifier,
+            )
+        }
+    }
+}

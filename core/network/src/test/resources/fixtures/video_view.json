@@ -1,0 +1,28 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "bvid": "BV1TEST000001",
+    "aid": 900001,
+    "cid": 10001001,
+    "title": "测试视频 &amp; 演示",
+    "pic": "//i0.hdslb.com/bfs/archive/cover1.jpg",
+    "desc": "合成简介",
+    "duration": 3725,
+    "pubdate": 1700000000,
+    "tname": "科技",
+    "owner": {
+      "mid": 900000002,
+      "name": "UP主甲",
+      "face": "https://i0.hdslb.com/bfs/face/up1.jpg",
+      "vip": {"vipStatus": 1, "label": {"text": "年度大会员"}}
+    },
+    "stat": {"view": 12000, "danmaku": 40, "like": 300, "coin": 5, "favorite": 20, "share": 2, "reply": 12},
+    "pages": [
+      {"cid": 10001001, "page": 1, "part": "第一部分", "duration": 1800, "unknown": 1},
+      {"cid": 10001002, "page": 2, "part": "第二部分", "duration": 1925}
+    ],
+    "unknown_future": {"ignored": true}
+  }
+}

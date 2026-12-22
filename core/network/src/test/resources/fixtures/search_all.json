@@ -1,0 +1,32 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "page": 1,
+    "numPages": 5,
+    "numResults": 98,
+    "result": [
+      {
+        "result_type": "video",
+        "data": [
+          {"type": "video", "bvid": "BV1TEST000001", "aid": 900001, "title": "<em class=\"keyword\">搜索</em>视频", "description": "简介", "pic": "//i0.hdslb.com/bfs/archive/cover1.jpg", "author": "UP主甲", "mid": 900000002, "upic": "//i0.hdslb.com/bfs/face/up1.jpg", "play": 1234, "danmaku": 12, "favorites": 5, "duration": "05:12", "pubdate": 1700000000, "tag": "科技"},
+          {"type": "ad", "title": "推广位", "unknown": 1}
+        ]
+      },
+      {
+        "result_type": "bili_user",
+        "data": [
+          {"type": "bili_user", "mid": 900000002, "uname": "UP主甲", "usign": "签名", "upic": "//i0.hdslb.com/bfs/face/up1.jpg", "level": 6, "fans": 500, "videos": 20, "unknown": "x"}
+        ]
+      },
+      {
+        "result_type": "article",
+        "data": [
+          {"type": "article", "title": "专栏文章", "id": 77}
+        ]
+      }
+    ],
+    "unknown_extra": [1, 2]
+  }
+}

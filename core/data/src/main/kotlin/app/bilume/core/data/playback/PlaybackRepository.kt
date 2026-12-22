@@ -1,0 +1,253 @@
+package app.bilume.core.data.playback
+
+import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
+import app.bilume.core.common.DefaultDispatcherProvider
+import app.bilume.core.common.DispatcherProvider
+import app.bilume.core.common.MediaErrorKind
+import app.bilume.core.common.runCatchingApp
+import app.bilume.core.data.danmaku.DanmakuRepository
+import app.bilume.core.data.support.currentOrDefault
+import app.bilume.core.data.timeline.TimelineChapter
+import app.bilume.core.data.timeline.TimelineMarkRepository
+import app.bilume.core.data.timeline.TimelineMarkRequest
+import app.bilume.core.datastore.SettingsRepository
+import app.bilume.core.network.BiliApi
+import app.bilume.core.network.CookieStore
+import app.bilume.core.network.PlayUrl
+import app.bilume.core.player.PlayableMedia
+import app.bilume.core.player.PlaybackMediaResolver
+import app.bilume.core.player.PlaybackRequest
+import app.bilume.core.player.ResolvedPlayback
+import app.bilume.core.player.SubtitleParser
+import app.bilume.core.player.SubtitleTrack
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * 播放源解析仓库（docs/player-engine.md §2、§4、§5、§7、§11、§12）。
+ *
+ * - 通过 [BiliApi.playUrl] 取流（已由网络层带 fnval=4048），按设置中的默认画质/编码策略处理；
+ * - 未登录时把 1080P+ 请求降到 1080P；playurl 返回 -101/-111 时降档重试一次，不触发全局登出；
+ * - 签名 URL 在内存缓存 [SIGNED_URL_CACHE_TTL_MS]（2 分钟），过期后重新请求；
+ * - 用 [PlaybackMediaFactory] 生成 DASH（多 BaseURL、SegmentBase，失败回退 Progressive）并可注入清单目录；
+ * - 字幕与 view_points 来自 `playerV2`，失败不影响播放；时间轴先返回可用标记，后台刷新不阻塞首帧。
+ */
+class PlaybackRepository(
+    private val api: BiliApi,
+    private val settingsRepository: SettingsRepository? = null,
+    private val cookieStore: CookieStore? = null,
+    private val timelineMarkRepository: TimelineMarkRepository? = null,
+    private val danmakuRepository: DanmakuRepository? = null,
+    private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+    private val capabilitiesProvider: () -> DecoderCapabilities = { DecoderCapabilities() },
+    private val manifestDirectory: File? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val playUrlCacheTtlMs: Long = SIGNED_URL_CACHE_TTL_MS,
+) : PlaybackMediaResolver {
+
+    private data class CacheKey(val bvid: String, val cid: Long, val qn: Int)
+
+    private data class CachedPlayUrl(val playUrl: PlayUrl, val fetchedAtMs: Long)
+
+    private val playUrlCache = object : LinkedHashMap<CacheKey, CachedPlayUrl>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CachedPlayUrl>?): Boolean =
+            size > PLAY_URL_CACHE_CAPACITY
+    }
+
+    override suspend fun resolve(request: PlaybackRequest): AppResult<ResolvedPlayback> {
+        if (request.bvid.isBlank()) {
+            return AppResult.Failure(
+                AppError.Media(code = 0, kind = MediaErrorKind.UnsupportedFormat),
+            )
+        }
+        return withContext(dispatcherProvider.io) {
+            runCatchingApp {
+                val prefs = settingsRepository.currentOrDefault()
+                val isLoggedIn = currentLoginState()
+                val qn = PlaybackQualityPolicy.requestedQn(
+                    requestQn = request.qn,
+                    defaultQuality = prefs.playback.defaultQuality,
+                    isLoggedIn = isLoggedIn,
+                )
+                val playUrl = when (val fetched = fetchPlayUrl(request.bvid, request.cid, qn)) {
+                    is AppResult.Success -> fetched.value
+                    is AppResult.Failure -> throw app.bilume.core.common.AppException(fetched.error)
+                }
+                val build = PlaybackMediaFactory.build(
+                    playUrl = playUrl,
+                    codecPreference = prefs.playback.codecPreference,
+                    capabilities = capabilitiesProvider(),
+                    manifestDirectory = manifestDirectory,
+                )
+                val ready = when (build) {
+                    is PlaybackMediaBuild.Ready -> build
+                    is PlaybackMediaBuild.Failed -> throw app.bilume.core.common.AppException(build.error)
+                }
+                val playerInfo = fetchPlayerInfoBestEffort(request.bvid, request.cid)
+                val chapters = playerInfo?.viewPoints.orEmpty().mapNotNull { point ->
+                    val fromMs = point.fromSec * 1000L
+                    val toMs = point.toSec * 1000L
+                    if (toMs <= fromMs || toMs <= 0L) return@mapNotNull null
+                    TimelineChapter(fromMs = fromMs, toMs = toMs, content = point.content)
+                }
+                val subtitles = playerInfo?.subtitles.orEmpty().mapNotNull { track ->
+                    val url = SubtitleParser.normalizeUrl(track.subtitleUrl)
+                    if (url.isBlank()) return@mapNotNull null
+                    SubtitleTrack(
+                        id = track.id,
+                        lan = track.lan,
+                        lanDoc = track.lanDoc,
+                        url = url,
+                    )
+                }
+                val durationMs = ready.durationMs.takeIf { it > 0L }
+                    ?: playUrl.timelengthMs.takeIf { it > 0L }
+                    ?: playUrl.dash?.durationMs
+                    ?: 0L
+                val timelineRequest = TimelineMarkRequest(
+                    bvid = request.bvid,
+                    durationMs = durationMs,
+                    viewPoints = chapters,
+                    danmakuProgressMs = danmakuRepository?.loadedProgressMs(request.cid).orEmpty(),
+                )
+                val marks = if (timelineMarkRepository != null) {
+                    try {
+                        val immediate = timelineMarkRepository.immediateMarks(timelineRequest)
+                        timelineMarkRepository.refreshInBackground(timelineRequest)
+                        immediate
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+                ResolvedPlayback(
+                    media = ready.media,
+                    durationMs = durationMs,
+                    subtitles = subtitles,
+                    timelineMarks = marks,
+                )
+            }
+        }
+    }
+
+    /**
+     * 返回当前/最近一次解析的 CDN 候选输入（按 API 顺序、https 去重、保留完整签名 URL）。
+     */
+    suspend fun cdnCandidates(request: PlaybackRequest): AppResult<List<app.bilume.core.player.CdnCandidate>> =
+        when (val fetched = resolvePlayUrl(request)) {
+            is AppResult.Success -> AppResult.Success(CdnCandidates.fromPlayUrl(fetched.value))
+            is AppResult.Failure -> AppResult.Failure(fetched.error)
+        }
+
+    /** 清除签名 URL 内存缓存（退出登录或切换账号时调用）。 */
+    fun clearSignedUrlCache() {
+        synchronized(playUrlCache) { playUrlCache.clear() }
+    }
+
+    /** 最近一次解析使用的 CDN 候选（若未缓存返回空）。 */
+    fun cachedCdnCandidates(bvid: String, cid: Long): List<app.bilume.core.player.CdnCandidate> {
+        val now = clockMs()
+        val entry = synchronized(playUrlCache) {
+            playUrlCache.entries.firstOrNull { it.key.bvid == bvid && it.key.cid == cid }?.value
+        } ?: return emptyList()
+        if (now - entry.fetchedAtMs >= playUrlCacheTtlMs) return emptyList()
+        return CdnCandidates.fromPlayUrl(entry.playUrl)
+    }
+
+    private suspend fun resolvePlayUrl(request: PlaybackRequest): AppResult<PlayUrl> {
+        if (request.bvid.isBlank()) {
+            return AppResult.Failure(AppError.Media(code = 0, kind = MediaErrorKind.UnsupportedFormat))
+        }
+        val prefs = settingsRepository.currentOrDefault()
+        val qn = PlaybackQualityPolicy.requestedQn(
+            requestQn = request.qn,
+            defaultQuality = prefs.playback.defaultQuality,
+            isLoggedIn = currentLoginState(),
+        )
+        return fetchPlayUrl(request.bvid, request.cid, qn)
+    }
+
+    private suspend fun fetchPlayUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> {
+        val key = CacheKey(bvid, cid, qn)
+        val now = clockMs()
+        val cached = synchronized(playUrlCache) {
+            val entry = playUrlCache[key]
+            if (entry != null && now - entry.fetchedAtMs < playUrlCacheTtlMs && entry.fetchedAtMs <= now) {
+                entry.playUrl
+            } else {
+                if (entry != null) playUrlCache.remove(key)
+                null
+            }
+        }
+        if (cached != null) return AppResult.Success(cached)
+
+        val first = api.playUrl(bvid, cid, qn)
+        if (first is AppResult.Success) {
+            synchronized(playUrlCache) {
+                playUrlCache[key] = CachedPlayUrl(first.value, clockMs())
+            }
+            return first
+        }
+        val error = normalizePlayUrlError((first as AppResult.Failure).error)
+        if (error.isLoginRequiredMedia() && qn > PlaybackQualityPolicy.DEFAULT_QN) {
+            val fallbackQn = PlaybackQualityPolicy.DEFAULT_QN
+            val fallbackKey = CacheKey(bvid, cid, fallbackQn)
+            val fallback = api.playUrl(bvid, cid, fallbackQn)
+            if (fallback is AppResult.Success) {
+                synchronized(playUrlCache) {
+                    playUrlCache[fallbackKey] = CachedPlayUrl(fallback.value, clockMs())
+                }
+                return fallback
+            }
+            return AppResult.Failure(normalizePlayUrlError((fallback as AppResult.Failure).error))
+        }
+        return AppResult.Failure(error)
+    }
+
+    private suspend fun fetchPlayerInfoBestEffort(bvid: String, cid: Long): app.bilume.core.network.PlayerV2Info? {
+        return try {
+            when (val result = api.playerV2(bvid, cid)) {
+                is AppResult.Success -> result.value
+                is AppResult.Failure -> null
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun currentLoginState(): Boolean? {
+        val store = cookieStore ?: return null
+        val now = clockMs()
+        return store.readAll().any { cookie ->
+            cookie.name == "SESSDATA" &&
+                cookie.value.isNotBlank() &&
+                !cookie.isExpired(now)
+        }
+    }
+
+    private fun normalizePlayUrlError(error: AppError): AppError {
+        if (error is AppError.Api && error.code in LOGIN_REQUIRED_CODES) {
+            return AppError.Media(code = error.code, kind = MediaErrorKind.LoginRequired)
+        }
+        return error
+    }
+
+    private fun AppError.isLoginRequiredMedia(): Boolean =
+        this is AppError.Media && kind == MediaErrorKind.LoginRequired
+
+    companion object {
+        /** playurl 签名 URL 内存缓存 TTL：2 分钟（docs/player-engine.md §4）。 */
+        const val SIGNED_URL_CACHE_TTL_MS: Long = 2 * 60_000L
+
+        const val PLAY_URL_CACHE_CAPACITY: Int = 16
+
+        private val LOGIN_REQUIRED_CODES = setOf(-101, -111)
+    }
+}

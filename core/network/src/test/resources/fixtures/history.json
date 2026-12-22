@@ -1,0 +1,36 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "cursor": {"max": 1700009000, "view_at": 1700008000, "business": "archive", "ps": 20},
+    "list": [
+      {
+        "title": "历史视频一",
+        "cover": "//i0.hdslb.com/bfs/archive/cover1.jpg",
+        "author_name": "UP主甲",
+        "progress": 100,
+        "duration": 500,
+        "view_at": 1700008000,
+        "history": {"bvid": "BV1TEST000001", "cid": 10001001, "page": 1},
+        "unknown_field": 1
+      },
+      {
+        "title": "缺少 bvid 的条目",
+        "view_at": 1700007000,
+        "history": {"business": "live"}
+      },
+      {
+        "title": "稍后再看",
+        "cover": "//i0.hdslb.com/bfs/archive/cover3.jpg",
+        "covers": ["//i0.hdslb.com/bfs/archive/cover3.jpg"],
+        "author_name": "UP主丙",
+        "progress": -1,
+        "duration": 60,
+        "view_at": 1700006000,
+        "history": {"bvid": "BV1TEST000003"}
+      }
+    ],
+    "unknown_top": "ignored"
+  }
+}

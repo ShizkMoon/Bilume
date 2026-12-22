@@ -1,0 +1,1068 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package app.bilume.feature.profile
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.bilume.core.designsystem.BilumeButton
+import app.bilume.core.designsystem.BilumeButtonStyle
+import app.bilume.core.designsystem.BilumeCard
+import app.bilume.core.designsystem.BilumeIcon
+import app.bilume.core.designsystem.BilumeIconButton
+import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
+import app.bilume.core.designsystem.BilumeSkeleton
+import app.bilume.core.designsystem.BilumeSnackbarHost
+import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.BilumeSurface
+import app.bilume.core.designsystem.BilumeTheme
+import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.LocalBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.model.FavoriteFolder
+import app.bilume.core.model.FavoriteItem
+import app.bilume.core.model.HistoryItem
+import app.bilume.core.model.UserSummary
+import app.bilume.core.model.WatchLaterItem
+import app.bilume.core.ui.LevelBadge
+import app.bilume.core.ui.RichText
+import app.bilume.core.ui.SemanticBadge
+import app.bilume.core.ui.StatusPage
+import app.bilume.core.ui.StatusPageState
+import app.bilume.core.ui.UserAvatar
+import app.bilume.core.ui.UiMessage
+
+/**
+ * 个人中心页面入口。
+ *
+ * 未登录时展示账号卡、快捷服务入口与登录入口；已登录后按宽度等级切换单列（顶部个人头 + 页内 Tab）或
+ * 两栏（左侧个人头、导航、设置与退出，右侧内容）。视频播放、设置页与登录页的跳转由调用方
+ * 通过回调完成，本模块不依赖 app 导航图。
+ *
+ * @param viewModel 个人中心状态持有者，通常由 [ProfileViewModel.factory] 创建。
+ * @param onVideoClick 点击历史、收藏条目或稍后再看条目时回调 bvid。
+ * @param onOpenSettings 点击设置入口时回调。
+ * @param onLogin 访客页点击登录时回调。
+ */
+@Composable
+fun ProfileScreen(
+    viewModel: ProfileViewModel,
+    onVideoClick: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onLogin: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val actions = remember(viewModel, onVideoClick, onOpenSettings, onLogin) {
+        ProfileActions(
+            onVideoClick = onVideoClick,
+            onOpenSettings = onOpenSettings,
+            onLogin = onLogin,
+            onRefresh = viewModel::onRefresh,
+            onRetry = viewModel::onRetry,
+            onTabSelected = viewModel::onTabSelected,
+            onRetryProfile = viewModel::onRetryProfile,
+            onLoadMoreHistory = viewModel::onLoadMoreHistory,
+            onHistoryDelete = viewModel::onHistoryDelete,
+            onRequestClearHistory = viewModel::onRequestClearHistory,
+            onFolderClick = viewModel::onFolderClick,
+            onFolderBack = viewModel::onFolderBack,
+            onLoadMoreFavoriteItems = viewModel::onLoadMoreFavoriteItems,
+            onFavoriteUnfavorite = viewModel::onFavoriteUnfavorite,
+            onWatchLaterRemove = viewModel::onWatchLaterRemove,
+            onLogoutClick = viewModel::onLogoutClick,
+            onLogoutDismiss = viewModel::onLogoutDismiss,
+            onLogoutConfirm = viewModel::onLogoutConfirm,
+            onClearHistoryDismiss = viewModel::onDismissClearHistoryDialog,
+            onConfirmClearHistory = viewModel::onConfirmClearHistory,
+        )
+    }
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is ProfileEffect.Message -> snackbarHostState.showSnackbar(effect.text)
+                is ProfileEffect.UndoableMessage -> {
+                    val result = snackbarHostState.showSnackbar(
+                        message = effect.text,
+                        actionLabel = "撤销",
+                        withDismissAction = false,
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.onUndo(effect.undo)
+                    }
+                }
+            }
+        }
+    }
+    ProfileScreenContent(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        actions = actions,
+        modifier = modifier,
+    )
+}
+
+/**
+ * 页面级回调集合。
+ *
+ * 由 [ProfileScreen] 绑定到 ViewModel 与调用方回调；预览和组件测试可直接构造。
+ */
+@Stable
+internal class ProfileActions(
+    val onVideoClick: (String) -> Unit = {},
+    val onOpenSettings: () -> Unit = {},
+    val onLogin: () -> Unit = {},
+    val onRefresh: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+    val onTabSelected: (ProfileTab) -> Unit = {},
+    val onRetryProfile: () -> Unit = {},
+    val onLoadMoreHistory: () -> Unit = {},
+    val onHistoryDelete: (HistoryItem) -> Unit = {},
+    val onRequestClearHistory: () -> Unit = {},
+    val onFolderClick: (FavoriteFolder) -> Unit = {},
+    val onFolderBack: () -> Unit = {},
+    val onLoadMoreFavoriteItems: () -> Unit = {},
+    val onFavoriteUnfavorite: (FavoriteItem) -> Unit = {},
+    val onWatchLaterRemove: (WatchLaterItem) -> Unit = {},
+    val onLogoutClick: () -> Unit = {},
+    val onLogoutDismiss: () -> Unit = {},
+    val onLogoutConfirm: () -> Unit = {},
+    val onClearHistoryDismiss: () -> Unit = {},
+    val onConfirmClearHistory: () -> Unit = {},
+)
+
+@Composable
+internal fun ProfileScreenContent(
+    state: ProfileUiState,
+    snackbarHostState: SnackbarHostState,
+    actions: ProfileActions,
+    modifier: Modifier = Modifier,
+) {
+    val widthClass = currentBilumeWidthClass
+    BilumeSurface(modifier = modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (val account = state.account) {
+                ProfileAccount.Loading -> StatusPage(
+                    state = StatusPageState.Loading,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                ProfileAccount.Guest -> Column(modifier = Modifier.fillMaxSize()) {
+                    ProfileTopAppBar(
+                        isLoggedIn = false,
+                        showActions = true,
+                        actions = actions,
+                    )
+                    GuestContent(
+                        actions = actions,
+                        horizontalPadding = widthClass.horizontalPadding,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                is ProfileAccount.LoggedIn -> LoggedInScaffold(
+                    account = account,
+                    state = state,
+                    widthClass = widthClass,
+                    actions = actions,
+                )
+            }
+            BilumeSnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = widthClass.horizontalPadding, vertical = 12.dp),
+            )
+            if (state.showLogoutDialog) {
+                LogoutConfirmDialog(state = state, actions = actions)
+            }
+            if (state.showClearHistoryDialog) {
+                ClearHistoryConfirmDialog(state = state, actions = actions)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileTopAppBar(
+    isLoggedIn: Boolean,
+    showActions: Boolean,
+    actions: ProfileActions,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    BilumeMediumFlexibleTopAppBar(
+        title = "我的",
+        actions = {
+            if (showActions) {
+                BilumeIconButton(
+                    icon = BilumeIcons.Settings,
+                    contentDescription = "设置",
+                    onClick = actions.onOpenSettings,
+                )
+                if (isLoggedIn) {
+                    Box {
+                        BilumeIconButton(
+                            icon = BilumeIcons.MoreVert,
+                            contentDescription = "更多操作",
+                            onClick = { menuExpanded = true },
+                        )
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "退出登录",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    actions.onLogoutClick()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun GuestContent(
+    actions: ProfileActions,
+    horizontalPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = 8.dp,
+                    bottom = 24.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(BilumeSpacing.SectionGap),
+        ) {
+            GuestAccountCard(onLogin = actions.onLogin)
+            GuestServices(
+                onLogin = actions.onLogin,
+                onOpenSettings = actions.onOpenSettings,
+            )
+            Text(
+                text = "登录会话加密保存在本机；Bilume 不集成分析或广告 SDK。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuestAccountCard(onLogin: () -> Unit) {
+    BilumeCard(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.largeIncreased,
+        contentPadding = PaddingValues(20.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                modifier = Modifier.size(64.dp),
+                shape = MaterialTheme.shapes.largeIncreased,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BilumeIcon(
+                        icon = BilumeIcons.AccountCircle,
+                        contentDescription = null,
+                        size = 36.dp,
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "登录 Bilume",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "同步观看历史、收藏与稍后再看",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        BilumeButton(
+            text = "登录 / 注册",
+            onClick = onLogin,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = BilumeSpacing.TouchTarget),
+            style = BilumeButtonStyle.Primary,
+        )
+    }
+}
+
+@Composable
+private fun GuestServices(
+    onLogin: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = "我的服务",
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GuestServiceCard(
+                    label = "观看历史",
+                    icon = BilumeIcons.History,
+                    onClick = onLogin,
+                    modifier = Modifier.weight(1f),
+                )
+                GuestServiceCard(
+                    label = "我的收藏",
+                    icon = BilumeIcons.Favorite,
+                    onClick = onLogin,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GuestServiceCard(
+                    label = "稍后再看",
+                    icon = BilumeIcons.Bookmark,
+                    onClick = onLogin,
+                    modifier = Modifier.weight(1f),
+                )
+                GuestServiceCard(
+                    label = "设置",
+                    icon = BilumeIcons.Settings,
+                    onClick = onOpenSettings,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuestServiceCard(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BilumeCard(
+        modifier = modifier,
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.largeIncreased,
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                BilumeIcon(
+                    icon = icon,
+                    contentDescription = null,
+                    size = 22.dp,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun LoggedInScaffold(
+    account: ProfileAccount.LoggedIn,
+    state: ProfileUiState,
+    widthClass: BilumeWidthClass,
+    actions: ProfileActions,
+) {
+    val twoPane = widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
+    Column(modifier = Modifier.fillMaxSize()) {
+        ProfileTopAppBar(
+            isLoggedIn = true,
+            showActions = !twoPane,
+            actions = actions,
+        )
+        if (twoPane) {
+            ExpandedLoggedInContent(
+                account = account,
+                state = state,
+                widthClass = widthClass,
+                actions = actions,
+            )
+        } else {
+            CompactLoggedInContent(
+                account = account,
+                state = state,
+                widthClass = widthClass,
+                actions = actions,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactLoggedInContent(
+    account: ProfileAccount.LoggedIn,
+    state: ProfileUiState,
+    widthClass: BilumeWidthClass,
+    actions: ProfileActions,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize(),
+        ) {
+            ProfileIdentity(
+                account = account,
+                onRetryProfile = actions.onRetryProfile,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = widthClass.horizontalPadding, vertical = 12.dp),
+                avatarSize = 64.dp,
+            )
+            ProfileTabs(
+                selectedTab = state.selectedTab,
+                onTabSelected = actions.onTabSelected,
+            )
+            ProfileTabContent(
+                state = state,
+                horizontalPadding = widthClass.horizontalPadding,
+                actions = actions,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedLoggedInContent(
+    account: ProfileAccount.LoggedIn,
+    state: ProfileUiState,
+    widthClass: BilumeWidthClass,
+    actions: ProfileActions,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 1320.dp)
+                .fillMaxSize()
+                .padding(horizontal = widthClass.horizontalPadding),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(300.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                ProfileIdentity(
+                    account = account,
+                    onRetryProfile = actions.onRetryProfile,
+                    modifier = Modifier.fillMaxWidth(),
+                    avatarSize = 72.dp,
+                )
+                ProfileSidebarNav(
+                    selectedTab = state.selectedTab,
+                    onTabSelected = actions.onTabSelected,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BilumeButton(
+                        text = "设置",
+                        onClick = actions.onOpenSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = BilumeSpacing.TouchTarget),
+                        style = BilumeButtonStyle.Secondary,
+                        icon = BilumeIcons.Settings,
+                    )
+                    BilumeButton(
+                        text = "退出登录",
+                        onClick = actions.onLogoutClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = BilumeSpacing.TouchTarget),
+                        style = BilumeButtonStyle.Destructive,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(24.dp))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.TopStart,
+            ) {
+                ProfileTabContent(
+                    state = state,
+                    horizontalPadding = 0.dp,
+                    actions = actions,
+                    modifier = Modifier
+                        .widthIn(max = 960.dp)
+                        .fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileTabs(
+    selectedTab: ProfileTab,
+    onTabSelected: (ProfileTab) -> Unit,
+) {
+    PrimaryTabRow(
+        selectedTabIndex = selectedTab.ordinal,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ProfileTab.entries.forEach { tab ->
+            Tab(
+                selected = selectedTab == tab,
+                onClick = { onTabSelected(tab) },
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                text = {
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileSidebarNav(
+    selectedTab: ProfileTab,
+    onTabSelected: (ProfileTab) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        ProfileTab.entries.forEachIndexed { index, tab ->
+            SegmentedListItem(
+                selected = selectedTab == tab,
+                onClick = { onTabSelected(tab) },
+                shapes = ListItemDefaults.segmentedShapes(
+                    index = index,
+                    count = ProfileTab.entries.size,
+                ),
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                leadingContent = {
+                    BilumeIcon(
+                        icon = tab.icon(),
+                        contentDescription = null,
+                    )
+                },
+                content = {
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                },
+            )
+        }
+    }
+}
+
+private fun ProfileTab.icon(): ImageVector = when (this) {
+    ProfileTab.History -> BilumeIcons.History
+    ProfileTab.Favorites -> BilumeIcons.FavoriteBorder
+    ProfileTab.WatchLater -> BilumeIcons.Bookmark
+}
+
+@Composable
+private fun ProfileIdentity(
+    account: ProfileAccount.LoggedIn,
+    onRetryProfile: () -> Unit,
+    modifier: Modifier = Modifier,
+    avatarSize: Dp = 64.dp,
+) {
+    val profile = account.profile
+    val name = profile?.name?.takeIf { it.isNotBlank() } ?: account.uname
+    val avatarUrl = profile?.avatarUrl?.takeIf { it.isNotBlank() } ?: account.avatarUrl
+    val mid = profile?.mid?.takeIf { it > 0L } ?: account.mid
+    val nameLines = adaptiveMaxLines(normal = 2)
+    val signLines = adaptiveMaxLines(normal = 3)
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            UserAvatar(
+                url = avatarUrl,
+                name = name,
+                size = avatarSize,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = nameLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (profile != null) {
+                        LevelBadge(level = profile.level)
+                    }
+                    val vipLabel = profile?.vipLabel?.takeIf { it.isNotBlank() }
+                        ?: if (profile?.isVip == true) "大会员" else null
+                    if (vipLabel != null) {
+                        SemanticBadge(
+                            text = vipLabel,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+                Text(
+                    text = "UID $mid",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        when {
+            profile != null -> {
+                val sign = profile.sign.ifBlank { "暂无签名" }
+                RichText(
+                    text = sign,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = signLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            account.profileError != null -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${account.profileError.title}，${account.profileError.description}",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = adaptiveMaxLines(normal = 2),
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(
+                        onClick = onRetryProfile,
+                        modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                    ) {
+                        Text(
+                            text = "重试",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+
+            account.isLoadingProfile -> {
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .fillMaxWidth(0.6f)
+                        .height(14.dp),
+                )
+            }
+
+            else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun LogoutConfirmDialog(
+    state: ProfileUiState,
+    actions: ProfileActions,
+) {
+    AlertDialog(
+        onDismissRequest = {
+            if (!state.isLoggingOut) {
+                actions.onLogoutDismiss()
+            }
+        },
+        title = {
+            Text(
+                text = "退出登录",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+            )
+        },
+        text = {
+            Text(
+                text = "退出后清空本地缓存，历史、收藏和稍后再看将不再显示。",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = actions.onLogoutConfirm,
+                enabled = !state.isLoggingOut,
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            ) {
+                Text(
+                    text = if (state.isLoggingOut) "正在退出…" else "退出登录",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = actions.onLogoutDismiss,
+                enabled = !state.isLoggingOut,
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+            ) {
+                Text(
+                    text = "取消",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    )
+}
+
+@Composable
+private fun ClearHistoryConfirmDialog(
+    state: ProfileUiState,
+    actions: ProfileActions,
+) {
+    AlertDialog(
+        onDismissRequest = {
+            if (!state.isClearingHistory) {
+                actions.onClearHistoryDismiss()
+            }
+        },
+        title = {
+            Text(
+                text = "清空历史记录",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+            )
+        },
+        text = {
+            Text(
+                text = "清空后本机与服务端的历史记录将一起删除，无法恢复。",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = actions.onConfirmClearHistory,
+                enabled = !state.isClearingHistory,
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            ) {
+                Text(
+                    text = if (state.isClearingHistory) "正在清空…" else "清空",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = actions.onClearHistoryDismiss,
+                enabled = !state.isClearingHistory,
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+            ) {
+                Text(
+                    text = "取消",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    )
+}
+
+@Composable
+private fun adaptiveMaxLines(normal: Int): Int {
+    val fontScale = LocalDensity.current.fontScale
+    return if (fontScale > 1.3f) Int.MAX_VALUE else normal
+}
+
+private val PreviewUser = UserSummary(
+    mid = 123456L,
+    name = "示例用户名",
+    avatarUrl = "",
+    level = 5,
+    isVip = true,
+    vipLabel = "年度大会员",
+    sign = "这里是一段个人签名，用来检查长文本在窄屏和大字体下的换行。",
+)
+
+private val PreviewHistory = listOf(
+    HistoryItem(
+        bvid = "BV1xx411c7mD",
+        cid = 1001L,
+        title = "示例视频：一个比较长的标题用来检查换行与截断行为是否合理",
+        coverUrl = "",
+        upName = "示例UP主",
+        progressMs = 125_000L,
+        durationMs = 600_000L,
+        updatedAtSec = 1_700_000_000L,
+    ),
+    HistoryItem(
+        bvid = "BV1yy411c7mE",
+        cid = 1002L,
+        title = "第二个示例视频",
+        coverUrl = "",
+        upName = "另一个UP主",
+        progressMs = 0L,
+        durationMs = 0L,
+        updatedAtSec = 1_700_100_000L,
+    ),
+)
+
+private val PreviewFolders = listOf(
+    FavoriteFolder(mediaId = "1001", title = "默认收藏夹", count = 12, updatedAtSec = 1_700_000_000L),
+    FavoriteFolder(mediaId = "1002", title = "稍后学习", count = 3, updatedAtSec = 1_699_000_000L),
+)
+
+private val PreviewFavoriteItems = listOf(
+    FavoriteItem(
+        mediaId = "1001",
+        bvid = "BV1aa411c7mF",
+        title = "收藏夹里的第一个视频，标题较长用于检查多行显示",
+        coverUrl = "",
+        upName = "示例UP主",
+        addedAtSec = 1_700_050_000L,
+    ),
+)
+
+private val PreviewWatchLater = listOf(
+    WatchLaterItem(
+        bvid = "BV1bb411c7mG",
+        title = "稍后再看的示例视频",
+        coverUrl = "",
+        upName = "示例UP主",
+        progressMs = 30_000L,
+        durationMs = 240_000L,
+        addedAtSec = 1_700_200_000L,
+    ),
+)
+
+private fun previewLoggedIn(
+    selectedTab: ProfileTab = ProfileTab.History,
+    history: ProfileContentState<HistoryItem> = ProfileContentState(items = PreviewHistory),
+    favorites: ProfileFavoritesState = ProfileFavoritesState(
+        folders = ProfileContentState(items = PreviewFolders),
+    ),
+    watchLater: ProfileContentState<WatchLaterItem> = ProfileContentState(items = PreviewWatchLater),
+): ProfileUiState = ProfileUiState(
+    account = ProfileAccount.LoggedIn(
+        mid = PreviewUser.mid,
+        uname = PreviewUser.name,
+        avatarUrl = PreviewUser.avatarUrl,
+        profile = PreviewUser,
+    ),
+    selectedTab = selectedTab,
+    history = history,
+    favorites = favorites,
+    watchLater = watchLater,
+)
+
+@Preview(name = "我的 访客 Compact", widthDp = 360, heightDp = 800, showBackground = true)
+@Composable
+private fun ProfileGuestPreview() {
+    ProfilePreview(
+        state = ProfileUiState(account = ProfileAccount.Guest),
+        widthClass = BilumeWidthClass.Compact,
+    )
+}
+
+@Preview(name = "我的 Compact 历史", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+private fun ProfileCompactHistoryPreview() {
+    ProfilePreview(
+        state = previewLoggedIn(),
+        widthClass = BilumeWidthClass.Compact,
+    )
+}
+
+@Preview(name = "我的 Expanded 收藏夹内容", widthDp = 1100, heightDp = 760, showBackground = true)
+@Composable
+private fun ProfileExpandedFavoritesPreview() {
+    ProfilePreview(
+        state = previewLoggedIn(
+            selectedTab = ProfileTab.Favorites,
+            favorites = ProfileFavoritesState(
+                folders = ProfileContentState(items = PreviewFolders),
+                selectedFolder = PreviewFolders.first(),
+                items = ProfileContentState(items = PreviewFavoriteItems, hasMore = false),
+            ),
+        ),
+        widthClass = BilumeWidthClass.Expanded,
+    )
+}
+
+@Preview(name = "我的 Large 稍后再看", widthDp = 1400, heightDp = 900, showBackground = true)
+@Composable
+private fun ProfileLargeWatchLaterPreview() {
+    ProfilePreview(
+        state = previewLoggedIn(selectedTab = ProfileTab.WatchLater),
+        widthClass = BilumeWidthClass.Large,
+    )
+}
+
+@Preview(name = "我的 Compact 离线大字体", widthDp = 360, heightDp = 800, fontScale = 1.5f, showBackground = true)
+@Composable
+private fun ProfileCompactOfflineLargeFontPreview() {
+    ProfilePreview(
+        state = previewLoggedIn(
+            history = ProfileContentState(
+                items = PreviewHistory,
+                error = UiMessage(
+                    title = "网络不可用",
+                    description = "检查网络连接后重试",
+                    canRetry = true,
+                ),
+                isOffline = true,
+            ),
+        ),
+        widthClass = BilumeWidthClass.Compact,
+    )
+}
+
+@Composable
+private fun ProfilePreview(
+    state: ProfileUiState,
+    widthClass: BilumeWidthClass,
+) {
+    BilumeTheme(dynamicColor = false) {
+        CompositionLocalProvider(LocalBilumeWidthClass provides widthClass) {
+            ProfileScreenContent(
+                state = state,
+                snackbarHostState = remember { SnackbarHostState() },
+                actions = ProfileActions(),
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}

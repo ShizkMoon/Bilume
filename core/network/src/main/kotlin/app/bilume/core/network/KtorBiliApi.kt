@@ -1,0 +1,707 @@
+package app.bilume.core.network
+
+import app.bilume.core.common.ApiErrorKind
+import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
+import app.bilume.core.common.MediaErrorKind
+import app.bilume.core.model.SearchResult
+import app.bilume.core.common.DefaultDispatcherProvider
+import app.bilume.core.common.DispatcherProvider
+import app.bilume.core.model.FavoriteFolder
+import app.bilume.core.model.FeedPage
+import app.bilume.core.model.SearchType
+import app.bilume.core.model.UserSpace
+import app.bilume.core.model.VideoDetail
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/**
+ * [BiliApi] 的 Ktor 实现。
+ *
+ * - JSON 解析与模型映射在 [DispatcherProvider.default] 上执行。
+ * - WBI key 缺失时自动调用 nav 获取；签名校验 -403 时刷新 nav 并重试一次，不循环。
+ * - 写操作表单不重试；重试策略由 [ApiClient] 处理。
+ */
+class KtorBiliApi(
+    private val apiClient: ApiClient,
+    private val cookieJar: BiliCookieJar,
+    private val wbiKeyStore: WbiKeyStore = InMemoryWbiKeyStore(),
+    private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val onAuthRequired: (AppError) -> Unit = {},
+) : BiliApi {
+
+    private val wbiSigner = WbiSigner(wbiKeyStore)
+
+    // ---- 账号、启动引导与 Cookie ----
+
+    override suspend fun nav(): AppResult<NavState> {
+        val envelope = when (val raw = fetchEnvelopeRaw(apiUrl(ProtocolConfig.Paths.NAV))) {
+            is AppResult.Failure -> return raw
+            is AppResult.Success -> raw.value
+        }
+        val data = envelope.payloadObject
+        val keys = data?.let { parseWbiKeys(it, clockMillis()) }
+        if (keys != null) wbiKeyStore.save(keys)
+        if (envelope.code != 0) return failure(envelope, BiliCallScope.General)
+        return parsePayload(ProtocolConfig.Paths.NAV, data) { payload ->
+            parseNavState(payload ?: error("nav 缺少 data"), keys)
+        }
+    }
+
+    override suspend fun fingerSpi(): AppResult<BuvidPair> = getPayload(
+        path = ProtocolConfig.Paths.FINGER_SPI,
+    ) { payload ->
+        val data = payload ?: error("finger/spi 缺少 data")
+        val buvid3 = data.string("b_3")
+        val buvid4 = data.string("b_4")
+        if (buvid3.isNotBlank()) {
+            cookieJar.putCookie(
+                StoredCookie(
+                    name = "buvid3",
+                    value = buvid3,
+                    domain = ProtocolConfig.COOKIE_DOMAIN,
+                    path = "/",
+                ),
+            )
+        }
+        if (buvid4.isNotBlank()) {
+            cookieJar.putCookie(
+                StoredCookie(
+                    name = "buvid4",
+                    value = buvid4,
+                    domain = ProtocolConfig.COOKIE_DOMAIN,
+                    path = "/",
+                ),
+            )
+        }
+        BuvidPair(buvid3 = buvid3, buvid4 = buvid4)
+    }
+
+    override suspend fun genWebTicket(csrf: String?): AppResult<BiliTicketResult> {
+        val ts = clockSeconds()
+        val query = BiliTicket.params(ts, csrf.orEmpty()).map { it.key to it.value }
+        val result = postFormPayload(
+            path = ProtocolConfig.Paths.WEB_TICKET,
+            form = emptyList(),
+            query = query,
+            baseUrl = ProtocolConfig.API_BASE,
+        ) { data ->
+            BiliTicket.parsePayload(data) ?: error("GenWebTicket 缺少 ticket")
+        }
+        if (result is AppResult.Success) {
+            val ticket = result.value
+            val createdAtSec = ticket.createdAtSec ?: ts
+            val ttlSec = ticket.ttlSec ?: ProtocolConfig.BILI_TICKET_TTL_SECONDS
+            cookieJar.putCookie(
+                StoredCookie(
+                    name = "bili_ticket",
+                    value = ticket.ticket,
+                    domain = ProtocolConfig.COOKIE_DOMAIN,
+                    path = "/",
+                    expiresAtEpochMs = (createdAtSec + ttlSec) * 1000L,
+                ),
+            )
+        }
+        return result
+    }
+
+    override suspend fun cookieRefresh(): AppResult<CookieRefreshResult> {
+        val csrf = cookieJar.cookieValue("bili_jct").orEmpty()
+        val info = when (
+            val result = getPayload(
+                path = ProtocolConfig.Paths.COOKIE_INFO,
+                params = listOf("csrf" to csrf),
+                baseUrl = ProtocolConfig.PASSPORT_BASE,
+            ) { data -> parseCookieRefreshInfo(data) }
+        ) {
+            is AppResult.Failure -> return result
+            is AppResult.Success -> result.value
+        }
+        if (!info.refresh) return AppResult.Success(CookieRefreshResult(refreshed = false, info = info))
+
+        val refreshCsrf = info.refreshCsrf ?: cookieJar.cookieValue("refresh_csrf")
+        val refreshToken = info.refreshToken
+        val timestamp = info.timestamp
+        if (refreshCsrf.isNullOrBlank() || refreshToken.isNullOrBlank() || timestamp == null) {
+            return AppResult.Failure(AppError.Api(-1, "Cookie 刷新参数不完整", ApiErrorKind.Unknown))
+        }
+
+        val refreshForm = listOf(
+            "csrf" to csrf,
+            "refresh_csrf" to refreshCsrf,
+            "source" to ProtocolConfig.LOGIN_SOURCE_WEB,
+            "refresh_token" to refreshToken,
+            "timestamp" to timestamp.toString(),
+        )
+        val refreshed = when (
+            val result = postFormPayload(
+                path = ProtocolConfig.Paths.COOKIE_REFRESH,
+                form = refreshForm,
+            ) { data -> parseCookieRefreshInfo(data) }
+        ) {
+            is AppResult.Failure -> return result
+            is AppResult.Success -> result.value
+        }
+
+        val confirmForm = listOf(
+            "csrf" to (cookieJar.cookieValue("bili_jct") ?: csrf),
+            "refresh_token" to (refreshed.refreshToken ?: refreshToken),
+            "timestamp" to (refreshed.timestamp ?: timestamp).toString(),
+        )
+        return when (
+            val result = postFormPayload(
+                path = ProtocolConfig.Paths.COOKIE_CONFIRM,
+                form = confirmForm,
+            ) { data -> parseCookieRefreshInfo(data) }
+        ) {
+            is AppResult.Failure -> result
+            is AppResult.Success -> AppResult.Success(CookieRefreshResult(refreshed = true, info = info))
+        }
+    }
+
+    // ---- 扫码登录 ----
+
+    override suspend fun qrGenerate(): AppResult<QrGenerate> = getPayload(
+        path = ProtocolConfig.Paths.QR_GENERATE,
+        params = listOf("source" to "main-fe-header"),
+        baseUrl = ProtocolConfig.PASSPORT_BASE,
+    ) { data ->
+        val obj = data ?: error("qrcode/generate 缺少 data")
+        QrGenerate(url = obj.string("url"), qrcodeKey = obj.string("qrcode_key"))
+    }
+
+    override suspend fun qrPoll(key: String): AppResult<QrPoll> = getPayload(
+        path = ProtocolConfig.Paths.QR_POLL,
+        params = listOf("qrcode_key" to key),
+        baseUrl = ProtocolConfig.PASSPORT_BASE,
+    ) { data -> parseQrPoll(data) }
+
+    // ---- 密码与短信登录 ----
+
+    override suspend fun captcha(): AppResult<CaptchaInfo> = getPayload(
+        path = ProtocolConfig.Paths.CAPTCHA,
+        params = listOf("source" to ProtocolConfig.LOGIN_SOURCE_WEB),
+        baseUrl = ProtocolConfig.PASSPORT_BASE,
+    ) { data -> parseCaptchaInfo(data) }
+
+    override suspend fun passwordKey(): AppResult<PasswordKey> = getPayload(
+        path = ProtocolConfig.Paths.PASSWORD_KEY,
+        baseUrl = ProtocolConfig.PASSPORT_BASE,
+    ) { data ->
+        val key = parsePasswordKey(data)
+        if (key.hash.isBlank() || key.key.isBlank()) error("web/key 缺少 hash 或 key")
+        key
+    }
+
+    override suspend fun passwordLogin(
+        username: String,
+        password: String,
+        geetest: GeetestResult,
+        passwordKey: PasswordKey?,
+        keep: Boolean,
+        goUrl: String?,
+        source: String,
+    ): AppResult<LoginResult> {
+        val key = if (passwordKey != null) {
+            passwordKey
+        } else {
+            when (val result = passwordKey()) {
+                is AppResult.Failure -> return result
+                is AppResult.Success -> result.value
+            }
+        }
+        val encrypted = try {
+            PasswordCrypto.encryptPassword(password = password, hash = key.hash, publicKeyPem = key.key)
+        } catch (throwable: Throwable) {
+            return AppResult.Failure(AppError.Unknown(throwable))
+        }
+        val form = buildList {
+            add("username" to username)
+            add("password" to encrypted)
+            add("keep" to if (keep) "1" else "0")
+            add("token" to geetest.token)
+            add("challenge" to geetest.challenge)
+            add("validate" to geetest.validate)
+            add("seccode" to geetest.seccode)
+            if (!goUrl.isNullOrBlank()) add("go_url" to goUrl)
+            if (source.isNotBlank()) add("source" to source)
+        }
+        return postFormPayload(ProtocolConfig.Paths.PASSWORD_LOGIN, form) { data -> parseLoginResult(data) }
+    }
+
+    override suspend fun smsCountryList(): AppResult<SmsCountries> = getPayload(
+        path = ProtocolConfig.Paths.SMS_COUNTRY_LIST,
+        baseUrl = ProtocolConfig.PASSPORT_BASE,
+    ) { data -> parseSmsCountries(data) }
+
+    override suspend fun smsSend(
+        cid: String,
+        tel: String,
+        geetest: GeetestResult,
+        source: String,
+    ): AppResult<SmsSendResult> {
+        val form = listOf(
+            "cid" to cid,
+            "tel" to tel,
+            "source" to source,
+            "token" to geetest.token,
+            "challenge" to geetest.challenge,
+            "validate" to geetest.validate,
+            "seccode" to geetest.seccode,
+        )
+        return postFormPayload(ProtocolConfig.Paths.SMS_SEND, form) { data ->
+            val obj = data ?: error("sms/send 缺少 data")
+            val captchaKey = obj.string("captcha_key")
+            if (captchaKey.isBlank()) error("sms/send 缺少 captcha_key")
+            SmsSendResult(captchaKey = captchaKey)
+        }
+    }
+
+    override suspend fun smsLogin(
+        cid: String,
+        tel: String,
+        code: String,
+        captchaKey: String,
+        source: String,
+        keep: Boolean,
+        goUrl: String?,
+    ): AppResult<LoginResult> {
+        val form = buildList {
+            add("cid" to cid)
+            add("tel" to tel)
+            add("code" to code)
+            add("source" to source)
+            add("captcha_key" to captchaKey)
+            add("keep" to if (keep) "1" else "0")
+            if (!goUrl.isNullOrBlank()) add("go_url" to goUrl)
+        }
+        return postFormPayload(ProtocolConfig.Paths.SMS_LOGIN, form) { data -> parseLoginResult(data) }
+    }
+
+    // ---- 风控二次验证 ----
+
+    override suspend fun riskCaptcha(): AppResult<RiskCaptcha> = postFormPayload(
+        path = ProtocolConfig.Paths.RISK_CAPTCHA,
+        form = listOf("source" to "risk"),
+    ) { data -> parseRiskCaptcha(data) }
+
+    override suspend fun riskSmsSend(
+        tmpCode: String,
+        recaptchaToken: String,
+        geeChallenge: String,
+        geeValidate: String,
+        geeSeccode: String,
+    ): AppResult<RiskSmsSendResult> {
+        val form = listOf(
+            "tmp_code" to tmpCode,
+            "sms_type" to "loginTelCheck",
+            "recaptcha_token" to recaptchaToken,
+            "gee_challenge" to geeChallenge,
+            "gee_validate" to geeValidate,
+            "gee_seccode" to geeSeccode,
+        )
+        return postFormPayload(ProtocolConfig.Paths.RISK_SMS_SEND, form) { data ->
+            val obj = data ?: error("safecenter sms/send 缺少 data")
+            val captchaKey = obj.string("captcha_key")
+            if (captchaKey.isBlank()) error("safecenter sms/send 缺少 captcha_key")
+            RiskSmsSendResult(captchaKey = captchaKey)
+        }
+    }
+
+    override suspend fun riskTelVerify(
+        tmpCode: String,
+        captchaKey: String,
+        code: String,
+        requestId: String,
+    ): AppResult<RiskTelVerify> {
+        val form = listOf(
+            "tmp_code" to tmpCode,
+            "captcha_key" to captchaKey,
+            "type" to "loginTelCheck",
+            "code" to code,
+            "request_id" to requestId,
+            "source" to "risk",
+        )
+        return postFormPayload(ProtocolConfig.Paths.RISK_TEL_VERIFY, form) { data ->
+            parseRiskTelVerify(data)
+        }
+    }
+
+    override suspend fun exchangeCookie(code: String): AppResult<Unit> = postFormPayload(
+        path = ProtocolConfig.Paths.EXCHANGE_COOKIE,
+        form = listOf("code" to code, "source" to "risk"),
+    ) { Unit }
+
+    // ---- 内容接口 ----
+
+    override suspend fun feedRecommend(key: String?, refresh: Boolean): AppResult<FeedPage> {
+        val params = linkedMapOf(
+            "ps" to "12",
+            "fresh_type" to if (refresh) "4" else "3",
+            "feed_version" to "V8",
+            "web_location" to "1430650",
+        )
+        if (!key.isNullOrBlank()) params["key"] = key
+        return wbiPayload(ProtocolConfig.Paths.FEED_RECOMMEND, params) { data ->
+            parseFeedPage(data, popular = false)
+        }
+    }
+
+    override suspend fun popular(page: Int): AppResult<FeedPage> = getPayload(
+        path = ProtocolConfig.Paths.POPULAR,
+        params = listOf("pn" to page.toString(), "ps" to "20"),
+    ) { data -> parseFeedPage(data, popular = true) }
+
+    override suspend fun videoView(bvid: String): AppResult<VideoDetail> = getPayload(
+        path = ProtocolConfig.Paths.VIDEO_VIEW,
+        params = listOf("bvid" to bvid),
+    ) { data -> parseVideoDetail(data ?: error("view 缺少 data")) }
+
+    override suspend fun playUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> = wbiPayload(
+        path = ProtocolConfig.Paths.PLAY_URL,
+        params = linkedMapOf(
+            "bvid" to bvid,
+            "cid" to cid.toString(),
+            "qn" to qn.toString(),
+            "fnval" to "4048",
+            "fnver" to "0",
+            "fourk" to "1",
+        ),
+        scope = BiliCallScope.PlayUrl,
+    ) { data -> parsePlayUrlData(data ?: error("playurl 缺少 data")) }
+
+    override suspend fun playerV2(bvid: String, cid: Long): AppResult<PlayerV2Info> = wbiPayload(
+        path = ProtocolConfig.Paths.PLAYER_V2,
+        params = linkedMapOf("bvid" to bvid, "cid" to cid.toString()),
+    ) { data -> parsePlayerV2Data(data ?: JsonObject(emptyMap())) }
+
+    override suspend fun danmakuSegment(cid: Long, segIndex: Int, wbi: Boolean): AppResult<ByteArray> {
+        val params = listOf(
+            "type" to "1",
+            "oid" to cid.toString(),
+            "segment_index" to segIndex.toString(),
+        )
+        val transport = if (wbi) {
+            if (wbiKeyStore.get() == null) refreshWbiKeys()
+            val signedUrl = wbiSigner.sign(
+                apiUrl(ProtocolConfig.Paths.DANMAKU_SEGMENT_WBI),
+                params.toMap(),
+                clockSeconds(),
+            ) ?: return AppResult.Failure(AppError.Api(-1, "WBI key 不可用", ApiErrorKind.Unknown))
+            apiClient.get(signedUrl)
+        } else {
+            apiClient.get(apiUrl(ProtocolConfig.Paths.DANMAKU_SEGMENT), params)
+        }
+        val response = when (transport) {
+            is AppResult.Failure -> return transport
+            is AppResult.Success -> transport.value
+        }
+        if (looksLikeJson(response)) {
+            val parsed = parseEnvelope(response, ProtocolConfig.Paths.DANMAKU_SEGMENT)
+            val envelope = when (parsed) {
+                is AppResult.Failure -> return parsed
+                is AppResult.Success -> parsed.value
+            }
+            if (envelope.code != 0) return failure(envelope, BiliCallScope.General)
+            return AppResult.Failure(
+                AppError.Parse(ProtocolConfig.Paths.DANMAKU_SEGMENT, "seg.so 返回了 JSON 而非 protobuf"),
+            )
+        }
+        return AppResult.Success(response.body)
+    }
+
+    override suspend fun search(
+        keyword: String,
+        type: SearchType,
+        page: Int,
+    ): AppResult<SearchResult> {
+        val params = linkedMapOf(
+            "keyword" to keyword,
+            "page" to page.toString(),
+            "page_size" to "20",
+        )
+        val path = if (type == SearchType.All) {
+            ProtocolConfig.Paths.SEARCH_ALL
+        } else {
+            params["search_type"] = when (type) {
+                SearchType.Video -> "video"
+                SearchType.User -> "bili_user"
+                SearchType.All -> "all"
+            }
+            ProtocolConfig.Paths.SEARCH_TYPE
+        }
+        return wbiPayload(path, params) { data -> parseSearch(data, keyword, type, page) }
+    }
+
+    override suspend fun dynamicFeed(offset: String?): AppResult<DynamicPage> {
+        val params = mutableListOf(
+            "type" to "all",
+            "timezone_offset" to "-480",
+        )
+        if (!offset.isNullOrBlank()) params.add("offset" to offset)
+        return getPayload(ProtocolConfig.Paths.DYNAMIC_FEED, params) { data -> parseDynamicPage(data) }
+    }
+
+    override suspend fun comments(
+        oid: Long,
+        cursor: String?,
+        sort: CommentSort,
+    ): AppResult<CommentPage> {
+        val params = linkedMapOf(
+            "oid" to oid.toString(),
+            "type" to "1",
+            "mode" to sort.mode,
+            "plat" to "1",
+            "ps" to "20",
+        )
+        if (!cursor.isNullOrBlank()) {
+            params["pagination_str"] = JsonObject(mapOf("offset" to JsonPrimitive(cursor))).toString()
+        }
+        return wbiPayload(ProtocolConfig.Paths.COMMENTS_MAIN, params) { data ->
+            parseCommentPage(data, oid)
+        }
+    }
+
+    override suspend fun replies(
+        root: Long,
+        cursor: String?,
+        oid: Long?,
+    ): AppResult<ReplyPage> {
+        val page = cursor?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val params = mutableListOf(
+            "root" to root.toString(),
+            "type" to "1",
+            "pn" to page.toString(),
+            "ps" to "20",
+        )
+        if (oid != null && oid > 0L) params.add("oid" to oid.toString())
+        return getPayload(ProtocolConfig.Paths.REPLIES, params) { data ->
+            parseReplyPage(data, root)
+        }
+    }
+
+    override suspend fun userSpace(mid: Long, page: Int): AppResult<UserSpace> {
+        val user = when (
+            val result = wbiPayload(
+                path = ProtocolConfig.Paths.SPACE_ACC_INFO,
+                params = linkedMapOf("mid" to mid.toString()),
+            ) { data ->
+                parseUserSpaceInfo(data ?: error("acc/info 缺少 data"), mid)
+            }
+        ) {
+            is AppResult.Failure -> return result
+            is AppResult.Success -> result.value
+        }
+        val videos = when (
+            val result = wbiPayload(
+                path = ProtocolConfig.Paths.SPACE_ARC_SEARCH,
+                params = linkedMapOf(
+                    "mid" to mid.toString(),
+                    "pn" to page.toString(),
+                    "ps" to "30",
+                    "order" to "pubdate",
+                    "platform" to "web",
+                ),
+            ) { data -> parseUserSpaceVideos(data, user) }
+        ) {
+            is AppResult.Failure -> return result
+            is AppResult.Success -> result.value
+        }
+        return AppResult.Success(UserSpace(user = user, videos = videos))
+    }
+
+    override suspend fun favList(mediaId: String, page: Int): AppResult<FavoriteItemsPage> = getPayload(
+        path = ProtocolConfig.Paths.FAV_ITEMS,
+        params = listOf(
+            "media_id" to mediaId,
+            "pn" to page.toString(),
+            "ps" to "20",
+            "platform" to "web",
+        ),
+    ) { data -> parseFavoriteItems(data) }
+
+    override suspend fun favoriteFolders(mid: Long): AppResult<List<FavoriteFolder>> = getPayload(
+        path = ProtocolConfig.Paths.FAV_FOLDERS,
+        params = listOf("up_mid" to mid.toString()),
+    ) { data -> parseFavoriteFolders(data) }
+
+    override suspend fun history(cursor: String?): AppResult<HistoryPage> {
+        val params = mutableListOf(
+            "business" to "archive",
+            "ps" to "20",
+        )
+        if (!cursor.isNullOrBlank()) {
+            val parts = cursor.split(':')
+            parts.getOrNull(0)?.toLongOrNull()?.let { params.add("max" to it.toString()) }
+            parts.getOrNull(1)?.toLongOrNull()?.let { params.add("view_at" to it.toString()) }
+        }
+        return getPayload(ProtocolConfig.Paths.HISTORY_CURSOR, params) { data -> parseHistory(data) }
+    }
+
+    override suspend fun heartbeat(
+        aid: Long,
+        bvid: String,
+        cid: Long,
+        playedTimeSec: Long,
+        csrf: String?,
+    ): AppResult<Unit> {
+        val token = csrf?.takeIf { it.isNotBlank() } ?: cookieJar.cookieValue("bili_jct").orEmpty()
+        val form = listOf(
+            "aid" to aid.toString(),
+            "bvid" to bvid,
+            "cid" to cid.toString(),
+            "played_time" to playedTimeSec.toString(),
+            "csrf" to token,
+        )
+        return postFormPayload(
+            path = ProtocolConfig.Paths.HEARTBEAT,
+            form = form,
+            baseUrl = ProtocolConfig.API_BASE,
+        ) { Unit }
+    }
+
+    // ---- 内部请求与解析 ----
+
+    private fun apiUrl(path: String): String = ProtocolConfig.API_BASE + path
+
+    private suspend fun parseEnvelope(response: RawResponse, path: String): AppResult<BiliEnvelope> =
+        withContext(dispatcherProvider.default) {
+            BiliEnvelopeParser.parse(response.bodyText(), path)
+        }
+
+    private suspend fun fetchEnvelopeRaw(
+        url: String,
+        params: List<Pair<String, String>> = emptyList(),
+    ): AppResult<BiliEnvelope> = when (val transport = apiClient.get(url, params)) {
+        is AppResult.Failure -> transport
+        is AppResult.Success -> parseEnvelope(transport.value, url)
+    }
+
+    private suspend fun <T> getPayload(
+        path: String,
+        params: List<Pair<String, String>> = emptyList(),
+        baseUrl: String = ProtocolConfig.API_BASE,
+        scope: BiliCallScope = BiliCallScope.General,
+        transform: (JsonObject?) -> T,
+    ): AppResult<T> {
+        val envelope = when (val raw = fetchEnvelopeRaw(baseUrl + path, params)) {
+            is AppResult.Failure -> return raw
+            is AppResult.Success -> raw.value
+        }
+        if (envelope.code != 0) return failure(envelope, scope)
+        return parsePayload(path, envelope.payloadObject, transform)
+    }
+
+    private suspend fun <T> postFormPayload(
+        path: String,
+        form: List<Pair<String, String>>,
+        query: List<Pair<String, String>> = emptyList(),
+        baseUrl: String = ProtocolConfig.PASSPORT_BASE,
+        scope: BiliCallScope = BiliCallScope.General,
+        transform: (JsonObject?) -> T,
+    ): AppResult<T> {
+        val transport = apiClient.postForm(baseUrl + path, form = form, query = query)
+        val parsed = when (transport) {
+            is AppResult.Failure -> return transport
+            is AppResult.Success -> parseEnvelope(transport.value, path)
+        }
+        val envelope = when (parsed) {
+            is AppResult.Failure -> return parsed
+            is AppResult.Success -> parsed.value
+        }
+        if (envelope.code != 0) return failure(envelope, scope)
+        return parsePayload(path, envelope.payloadObject, transform)
+    }
+
+    private suspend fun <T> parsePayload(
+        path: String,
+        payload: JsonObject?,
+        transform: (JsonObject?) -> T,
+    ): AppResult<T> = withContext(dispatcherProvider.default) {
+        try {
+            AppResult.Success(transform(payload))
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            AppResult.Failure(AppError.Parse(path, throwable.message ?: throwable::class.simpleName.orEmpty()))
+        }
+    }
+
+    private suspend fun <T> wbiPayload(
+        path: String,
+        params: Map<String, String>,
+        scope: BiliCallScope = BiliCallScope.General,
+        transform: (JsonObject?) -> T,
+    ): AppResult<T> = when (val envelope = wbiEnvelope(path, params, scope)) {
+        is AppResult.Failure -> envelope
+        is AppResult.Success -> parsePayload(path, envelope.value.payloadObject, transform)
+    }
+
+    private suspend fun wbiEnvelope(
+        path: String,
+        params: Map<String, String>,
+        scope: BiliCallScope,
+    ): AppResult<BiliEnvelope> {
+        val url = apiUrl(path)
+        val first = when (val raw = signedRequest(url, params)) {
+            is AppResult.Failure -> return raw
+            is AppResult.Success -> raw.value
+        }
+        if (first.code == 0) return AppResult.Success(first)
+        if (first.code == ProtocolConfig.CODE_FORBIDDEN && isSignatureFailure(first.message)) {
+            refreshWbiKeys()
+            val retried = when (val raw = signedRequest(url, params)) {
+                is AppResult.Failure -> return raw
+                is AppResult.Success -> raw.value
+            }
+            if (retried.code == 0) return AppResult.Success(retried)
+            return failure(retried, scope)
+        }
+        return failure(first, scope)
+    }
+
+    private suspend fun signedRequest(url: String, params: Map<String, String>): AppResult<BiliEnvelope> {
+        if (wbiKeyStore.get() == null) refreshWbiKeys()
+        val signedUrl = wbiSigner.sign(url, params, clockSeconds())
+            ?: return AppResult.Failure(AppError.Api(-1, "WBI key 不可用", ApiErrorKind.Unknown))
+        return fetchEnvelopeRaw(signedUrl)
+    }
+
+    private suspend fun refreshWbiKeys(): WbiKeys? {
+        val raw = fetchEnvelopeRaw(apiUrl(ProtocolConfig.Paths.NAV))
+        val envelope = (raw as? AppResult.Success)?.value ?: return null
+        val data = envelope.payloadObject ?: return null
+        val keys = parseWbiKeys(data, clockMillis()) ?: return null
+        wbiKeyStore.save(keys)
+        return keys
+    }
+
+    private fun failure(envelope: BiliEnvelope, scope: BiliCallScope): AppResult.Failure {
+        val error = BiliErrorMapper.map(envelope.code, envelope.message, scope)
+            ?: AppError.Api(envelope.code, envelope.message, ApiErrorKind.Unknown)
+        if (error.requiresAuthCallback()) onAuthRequired(error)
+        return AppResult.Failure(error)
+    }
+
+    private fun AppError.requiresAuthCallback(): Boolean = when (this) {
+        is AppError.Api -> code == ProtocolConfig.CODE_NOT_LOGGED_IN || code == ProtocolConfig.CODE_CSRF_FAILED
+        is AppError.Media -> kind == MediaErrorKind.LoginRequired
+        else -> false
+    }
+
+    private fun isSignatureFailure(message: String): Boolean {
+        val lower = message.lowercase()
+        return "签名" in message || "sign" in lower || "w_rid" in lower || "wts" in lower
+    }
+
+    private fun looksLikeJson(response: RawResponse): Boolean {
+        val contentType = response.contentType
+        if (contentType != null && contentType.contains("json", ignoreCase = true)) return true
+        val first = response.body.firstOrNull { !it.toInt().toChar().isWhitespace() } ?: return false
+        return first.toInt().toChar() == '{'
+    }
+}

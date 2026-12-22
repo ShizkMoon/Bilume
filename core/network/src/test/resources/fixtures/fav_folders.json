@@ -1,0 +1,12 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "list": [
+      {"id": 123, "media_id": 7000, "title": "默认收藏夹", "media_count": 2, "mtime": 1700005000, "unknown": 1},
+      {"fid": 456, "title": "合成收藏夹", "count": 9, "ctime": 1700001000}
+    ],
+    "unknown_extra": true
+  }
+}

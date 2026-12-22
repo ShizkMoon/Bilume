@@ -1,0 +1,779 @@
+package app.bilume.core.network
+
+import app.bilume.core.common.ApiErrorKind
+import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
+import app.bilume.core.common.DefaultDispatcherProvider
+import app.bilume.core.common.MediaErrorKind
+import app.bilume.core.model.CommentKind
+import app.bilume.core.model.FeedItem
+import app.bilume.core.model.SearchType
+import app.bilume.core.model.VideoDetail
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import java.io.Closeable
+import java.security.KeyPairGenerator
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class KtorBiliApiTest {
+    private val nowSec = 1_702_204_169L
+    private val keys = WbiKeys(
+        imgKey = "7cd084941338484aae1ad9425b84077c",
+        subKey = "4932caff0ff746eab6f01bf08b70ac45",
+        fetchedAtEpochMs = nowSec * 1000L,
+    )
+    private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+
+    private fun fixture(name: String): String =
+        checkNotNull(javaClass.getResourceAsStream("/fixtures/$name")) { "缺少 fixture: $name" }
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+
+    private class Harness(
+        val api: KtorBiliApi,
+        val apiClient: ApiClient,
+        val jar: BiliCookieJar,
+        val store: InMemoryCookieStore,
+        val wbiStore: InMemoryWbiKeyStore,
+        val requests: MutableList<HttpRequestData>,
+    ) : Closeable {
+        override fun close() {
+            apiClient.close()
+        }
+    }
+
+    private fun harness(
+        initialKeys: WbiKeys? = null,
+        initialCookies: List<StoredCookie> = emptyList(),
+        onAuthRequired: (AppError) -> Unit = {},
+        handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
+    ): Harness {
+        val store = InMemoryCookieStore(initialCookies)
+        val jar = BiliCookieJar(store, nowMs = { nowSec * 1000L })
+        val wbiStore = InMemoryWbiKeyStore(initialKeys)
+        val requests = mutableListOf<HttpRequestData>()
+        val engine = MockEngine { request ->
+            requests.add(request)
+            handler(request)
+        }
+        val httpClient = ApiClientFactory.createHttpClient(cookieJar = jar, engine = engine)
+        val apiClient = ApiClient(
+            httpClient = httpClient,
+            retryPolicy = RetryPolicy(),
+            sleeper = {},
+            jitter = { 0L },
+        )
+        val api = KtorBiliApi(
+            apiClient = apiClient,
+            cookieJar = jar,
+            wbiKeyStore = wbiStore,
+            dispatcherProvider = DefaultDispatcherProvider(),
+            clockSeconds = { nowSec },
+            clockMillis = { nowSec * 1000L },
+            onAuthRequired = onAuthRequired,
+        )
+        return Harness(api, apiClient, jar, store, wbiStore, requests)
+    }
+
+    private fun MockRequestHandleScope.json(content: String, status: HttpStatusCode = HttpStatusCode.OK) =
+        respond(content = content, status = status, headers = jsonHeaders)
+
+    private fun MockRequestHandleScope.jsonFixture(name: String) = json(fixture(name))
+
+    private fun formParams(bodyText: String): Map<String, String> =
+        bodyText.split("&").filter { it.isNotEmpty() }.associate { pair ->
+            val index = pair.indexOf('=')
+            val rawKey = if (index >= 0) pair.substring(0, index) else pair
+            val rawValue = if (index >= 0) pair.substring(index + 1) else ""
+            java.net.URLDecoder.decode(rawKey, Charsets.UTF_8) to
+                java.net.URLDecoder.decode(rawValue, Charsets.UTF_8)
+        }
+
+    @Test
+    fun `nav parses login profile wbi keys and caches them`() = runTest {
+        val h = harness { jsonFixture("nav_login.json") }
+        val result = h.api.nav()
+        val state = assertIs<AppResult.Success<NavState>>(result).value
+        assertTrue(state.isLogin)
+        assertEquals(900_000_001L, state.mid)
+        assertEquals("测试用户", state.uname)
+        assertEquals("https://i0.hdslb.com/bfs/face/test.jpg", state.face)
+        assertEquals(6, state.level)
+        assertTrue(state.isVip)
+        assertEquals("大会员", state.vipLabel)
+        assertEquals(keys, state.wbiKeys)
+        assertEquals(keys, h.wbiStore.get())
+
+        val request = h.requests.single()
+        assertEquals("api.bilibili.com", request.url.host)
+        assertEquals("/x/web-interface/nav", request.url.encodedPath)
+        assertEquals(HttpMethod.Get, request.method)
+        assertEquals(ProtocolConfig.DEFAULT_USER_AGENT, request.headers[HttpHeaders.UserAgent])
+        assertEquals(ProtocolConfig.DEFAULT_REFERER, request.headers["Referer"])
+        assertNull(request.headers["Origin"])
+        h.close()
+    }
+
+    @Test
+    fun `nav -101 still caches wbi keys and reports login required`() = runTest {
+        val h = harness { jsonFixture("nav_guest.json") }
+        val result = h.api.nav()
+        val failure = assertIs<AppResult.Failure>(result)
+        val error = assertIs<AppError.Api>(failure.error)
+        assertEquals(-101, error.code)
+        assertEquals(ApiErrorKind.Unauthorized, error.kind)
+        assertTrue(error.loginRequired)
+        assertEquals(keys, h.wbiStore.get())
+        h.close()
+    }
+
+    @Test
+    fun `feed recommend signs with wbi keys and parses cards`() = runTest {
+        val h = harness(initialKeys = keys) { jsonFixture("feed_recommend.json") }
+        val page = assertIs<AppResult.Success<app.bilume.core.model.FeedPage>>(h.api.feedRecommend()).value
+        assertEquals(3, page.items.size)
+        assertIs<FeedItem.Video>(page.items[0])
+        assertIs<FeedItem.Unknown>(page.items[1])
+        assertEquals("next-key-001", page.nextKey)
+        assertEquals(false, page.end)
+
+        val url = h.requests.single().url
+        assertEquals("api.bilibili.com", url.host)
+        assertEquals("/x/web-interface/wbi/index/top/feed/rcmd", url.encodedPath)
+        assertEquals("12", url.parameters["ps"])
+        assertEquals("4", url.parameters["fresh_type"])
+        assertEquals("V8", url.parameters["feed_version"])
+        assertEquals("1430650", url.parameters["web_location"])
+        assertEquals("1702204169", url.parameters["wts"])
+        assertEquals("7b6624a044271f3bcccd83ad1756446d", url.parameters["w_rid"])
+
+        val second = assertIs<AppResult.Success<app.bilume.core.model.FeedPage>>(
+            h.api.feedRecommend(key = "next-key-001", refresh = false),
+        ).value
+        assertNotNull(second)
+        val secondUrl = h.requests[1].url
+        assertEquals("3", secondUrl.parameters["fresh_type"])
+        assertEquals("next-key-001", secondUrl.parameters["key"])
+        assertEquals("1702204169", secondUrl.parameters["wts"])
+        assertEquals("75545721046f61b91a9f925a36fcdf82", secondUrl.parameters["w_rid"])
+        h.close()
+    }
+
+    @Test
+    fun `feed recommend fetches nav first when wbi keys are missing`() = runTest {
+        val h = harness(initialKeys = null) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.NAV -> jsonFixture("nav_login.json")
+                ProtocolConfig.Paths.FEED_RECOMMEND -> jsonFixture("feed_recommend.json")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val result = h.api.feedRecommend()
+        assertIs<AppResult.Success<*>>(result)
+        assertEquals(listOf(ProtocolConfig.Paths.NAV, ProtocolConfig.Paths.FEED_RECOMMEND), h.requests.map { it.url.encodedPath })
+        assertEquals(keys, h.wbiStore.get())
+        assertEquals("7b6624a044271f3bcccd83ad1756446d", h.requests[1].url.parameters["w_rid"])
+        h.close()
+    }
+
+    @Test
+    fun `signature 403 refreshes wbi keys once and retries`() = runTest {
+        val staleKeys = WbiKeys(imgKey = "a".repeat(32), subKey = "b".repeat(32), fetchedAtEpochMs = 1L)
+        var feedCalls = 0
+        val h = harness(initialKeys = staleKeys) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.NAV -> jsonFixture("nav_login.json")
+                ProtocolConfig.Paths.FEED_RECOMMEND -> {
+                    feedCalls += 1
+                    if (feedCalls == 1) {
+                        json("""{"code":-403,"message":"请求被拦截，签名校验失败"}""")
+                    } else {
+                        jsonFixture("feed_recommend.json")
+                    }
+                }
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val result = h.api.feedRecommend()
+        assertIs<AppResult.Success<*>>(result)
+        assertEquals(
+            listOf(ProtocolConfig.Paths.FEED_RECOMMEND, ProtocolConfig.Paths.NAV, ProtocolConfig.Paths.FEED_RECOMMEND),
+            h.requests.map { it.url.encodedPath },
+        )
+        assertEquals(keys, h.wbiStore.get())
+        assertEquals("7b6624a044271f3bcccd83ad1756446d", h.requests[2].url.parameters["w_rid"])
+        h.close()
+    }
+
+    @Test
+    fun `signature 403 does not loop when retry still fails`() = runTest {
+        val h = harness(initialKeys = keys) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.NAV -> jsonFixture("nav_login.json")
+                ProtocolConfig.Paths.FEED_RECOMMEND -> json("""{"code":-403,"message":"签名错误"}""")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val failure = assertIs<AppResult.Failure>(h.api.feedRecommend())
+        val error = assertIs<AppError.Api>(failure.error)
+        assertEquals(-403, error.code)
+        assertEquals(ApiErrorKind.Forbidden, error.kind)
+        assertEquals(3, h.requests.size)
+        h.close()
+    }
+
+    @Test
+    fun `playUrl -101 is media login required with wbi params`() = runTest {
+        val h = harness(initialKeys = keys) { json("""{"code":-101,"message":"账号未登录"}""") }
+        val failure = assertIs<AppResult.Failure>(h.api.playUrl("BV1TEST000001", 10001001L, 80))
+        assertEquals(AppError.Media(-101, MediaErrorKind.LoginRequired), failure.error)
+
+        val url = h.requests.single().url
+        assertEquals("/x/player/wbi/playurl", url.encodedPath)
+        assertEquals("BV1TEST000001", url.parameters["bvid"])
+        assertEquals("10001001", url.parameters["cid"])
+        assertEquals("80", url.parameters["qn"])
+        assertEquals("4048", url.parameters["fnval"])
+        assertEquals("0", url.parameters["fnver"])
+        assertEquals("1", url.parameters["fourk"])
+        assertEquals("1702204169", url.parameters["wts"])
+        assertEquals("d48a235eefadbe75ce7e6b5f31cfbd98", url.parameters["w_rid"])
+        h.close()
+    }
+
+    @Test
+    fun `account endpoints map -101 to unauthorized and -352 to risk control`() = runTest {
+        val h = harness { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.POPULAR -> json("""{"code":-101,"message":"账号未登录"}""")
+                ProtocolConfig.Paths.VIDEO_VIEW -> json("""{"code":-352,"message":"风控校验失败"}""")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val unauthorized = assertIs<AppResult.Failure>(h.api.popular(1))
+        val apiError = assertIs<AppError.Api>(unauthorized.error)
+        assertEquals(-101, apiError.code)
+        assertEquals(ApiErrorKind.Unauthorized, apiError.kind)
+        assertTrue(apiError.loginRequired)
+
+        val risk = assertIs<AppResult.Failure>(h.api.videoView("BV1TEST000001"))
+        val riskError = assertIs<AppError.Api>(risk.error)
+        assertEquals(-352, riskError.code)
+        assertEquals(ApiErrorKind.RiskControl, riskError.kind)
+        h.close()
+    }
+
+    @Test
+    fun `account -101 and -111 notify onAuthRequired once with the mapped error`() = runTest {
+        val notified = mutableListOf<AppError>()
+        val h = harness(onAuthRequired = { notified += it }) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.POPULAR -> json("""{"code":-101,"message":"账号未登录"}""")
+                ProtocolConfig.Paths.VIDEO_VIEW -> json("""{"code":-111,"message":"csrf 校验失败"}""")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val first = assertIs<AppResult.Failure>(h.api.popular(1))
+        val second = assertIs<AppResult.Failure>(h.api.videoView("BV1TEST000001"))
+
+        assertEquals(listOf(first.error, second.error), notified)
+        assertEquals(AppError.Api(-101, "账号未登录", ApiErrorKind.Unauthorized), notified[0])
+        assertEquals(AppError.Api(-111, "csrf 校验失败", ApiErrorKind.Unauthorized), notified[1])
+        h.close()
+    }
+
+    @Test
+    fun `playUrl -101 notifies onAuthRequired with media login required`() = runTest {
+        val notified = mutableListOf<AppError>()
+        val h = harness(initialKeys = keys, onAuthRequired = { notified += it }) {
+            json("""{"code":-101,"message":"账号未登录"}""")
+        }
+        val failure = assertIs<AppResult.Failure>(h.api.playUrl("BV1TEST000001", 10001001L, 80))
+
+        assertEquals(AppError.Media(-101, MediaErrorKind.LoginRequired), failure.error)
+        assertEquals(listOf(failure.error), notified)
+        h.close()
+    }
+
+    @Test
+    fun `non auth failures and successful nav do not notify onAuthRequired`() = runTest {
+        val notified = mutableListOf<AppError>()
+        val h = harness(onAuthRequired = { notified += it }) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.NAV -> jsonFixture("nav_login.json")
+                ProtocolConfig.Paths.POPULAR -> json("""{"code":-352,"message":"风控校验失败"}""")
+                ProtocolConfig.Paths.VIDEO_VIEW -> json("""{"code":-403,"message":"访问权限不足"}""")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        assertIs<AppResult.Success<NavState>>(h.api.nav())
+        assertIs<AppResult.Failure>(h.api.popular(1))
+        assertIs<AppResult.Failure>(h.api.videoView("BV1TEST000001"))
+
+        assertTrue(notified.isEmpty())
+        h.close()
+    }
+
+    @Test
+    fun `wbi retry notifies onAuthRequired only for the final auth failure`() = runTest {
+        val notified = mutableListOf<AppError>()
+        var feedCalls = 0
+        val h = harness(initialKeys = keys, onAuthRequired = { notified += it }) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.NAV -> jsonFixture("nav_login.json")
+                ProtocolConfig.Paths.FEED_RECOMMEND -> {
+                    feedCalls += 1
+                    if (feedCalls == 1) {
+                        json("""{"code":-403,"message":"请求被拦截，签名校验失败"}""")
+                    } else {
+                        json("""{"code":-101,"message":"账号未登录"}""")
+                    }
+                }
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val failure = assertIs<AppResult.Failure>(h.api.feedRecommend())
+
+        assertEquals(AppError.Api(-101, "账号未登录", ApiErrorKind.Unauthorized), failure.error)
+        assertEquals(listOf<AppError>(failure.error), notified)
+        assertEquals(3, h.requests.size)
+        h.close()
+    }
+
+    @Test
+    fun `comments sends pagination_str and parses heterogeneous comments`() = runTest {
+        val h = harness(initialKeys = keys) { jsonFixture("comments.json") }
+        val page = assertIs<AppResult.Success<CommentPage>>(
+            h.api.comments(oid = 900001L, cursor = "cursor-2", sort = CommentSort.Hot),
+        ).value
+        assertEquals(5, page.comments.size)
+        assertEquals("cursor-2", page.nextCursor)
+        assertEquals(false, page.end)
+        assertTrue(page.comments[0].isPinned)
+        assertEquals(CommentKind.Unknown, page.comments[3].kind)
+        assertEquals("[暂不支持的内容]", page.comments[3].content)
+
+        val url = h.requests.single().url
+        assertEquals("/x/v2/reply/wbi/main", url.encodedPath)
+        assertEquals("900001", url.parameters["oid"])
+        assertEquals("1", url.parameters["type"])
+        assertEquals("3", url.parameters["mode"])
+        assertEquals("1", url.parameters["plat"])
+        assertEquals("20", url.parameters["ps"])
+        assertEquals("""{"offset":"cursor-2"}""", url.parameters["pagination_str"])
+        assertEquals("1702204169", url.parameters["wts"])
+        assertEquals("93c3670ccf8c56574e9b8db378fc03d3", url.parameters["w_rid"])
+        h.close()
+    }
+
+    @Test
+    fun `qr poll maps scanning codes through passport endpoint`() = runTest {
+        val responses = listOf(
+            """{"code":0,"data":{"code":86101,"message":"未扫码"}}""",
+            """{"code":0,"data":{"code":86090,"message":"已扫码未确认"}}""",
+            """{"code":0,"data":{"code":0,"message":"","url":"https://passport.biligame.com/x?a=1","refresh_token":"refresh-fixture","timestamp":1700000000}}""",
+            """{"code":0,"data":{"code":86038,"message":"二维码已失效"}}""",
+        )
+        val index = AtomicInteger(0)
+        val h = harness { request ->
+            assertEquals("passport.bilibili.com", request.url.host)
+            assertEquals(ProtocolConfig.Paths.QR_POLL, request.url.encodedPath)
+            assertEquals("qr-key-fixture", request.url.parameters["qrcode_key"])
+            json(responses[index.getAndIncrement()])
+        }
+        val expected = listOf(QrPollStatus.NotScanned, QrPollStatus.Scanned, QrPollStatus.Success, QrPollStatus.Expired)
+        for (status in expected) {
+            val poll = assertIs<AppResult.Success<QrPoll>>(h.api.qrPoll("qr-key-fixture")).value
+            assertEquals(status, poll.status)
+            if (status == QrPollStatus.Success) {
+                assertEquals("https://passport.biligame.com/x?a=1", poll.url)
+                assertEquals("refresh-fixture", poll.refreshToken)
+                assertEquals(1_700_000_000L, poll.timestamp)
+            }
+            if (status == QrPollStatus.Expired) {
+                assertEquals(86038, poll.code)
+            }
+        }
+        assertEquals(4, h.requests.size)
+        h.close()
+    }
+
+    @Test
+    fun `passwordLogin encrypts password with fetched password key`() = runTest {
+        val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val pem = "-----BEGIN PUBLIC KEY-----\n" +
+            Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(keyPair.public.encoded) +
+            "\n-----END PUBLIC KEY-----\n"
+        val hash = "0123456789abcdef0123456789abcdef"
+        var capturedForm: Map<String, String>? = null
+        val h = harness { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.PASSWORD_KEY -> json("""{"code":0,"data":{"hash":"$hash","key":${kotlinx.serialization.json.JsonPrimitive(pem)}}}""")
+                ProtocolConfig.Paths.PASSWORD_LOGIN -> {
+                    capturedForm = formParams(request.body.toByteArray().decodeToString())
+                    json("""{"code":0,"data":{"status":0,"message":"","url":"https://www.bilibili.com","refresh_token":"rt","timestamp":1700000001}}""")
+                }
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val login = assertIs<AppResult.Success<LoginResult>>(
+            h.api.passwordLogin(
+                username = "user-fixture",
+                password = "pass 中",
+                geetest = GeetestResult(token = "t", challenge = "c", validate = "v"),
+            ),
+        ).value
+        assertTrue(login.isSuccess)
+        assertEquals("rt", login.refreshToken)
+        assertEquals(
+            listOf(ProtocolConfig.Paths.PASSWORD_KEY, ProtocolConfig.Paths.PASSWORD_LOGIN),
+            h.requests.map { it.url.encodedPath },
+        )
+        val loginRequest = h.requests[1]
+        assertEquals(HttpMethod.Post, loginRequest.method)
+        assertEquals("passport.bilibili.com", loginRequest.url.host)
+        assertEquals(ProtocolConfig.DEFAULT_ORIGIN, loginRequest.headers["Origin"])
+
+        val form = assertNotNull(capturedForm)
+        assertEquals("user-fixture", form["username"])
+        assertEquals("0", form["keep"])
+        assertEquals("t", form["token"])
+        assertEquals("c", form["challenge"])
+        assertEquals("v", form["validate"])
+        assertEquals("v|jordan", form["seccode"])
+        assertEquals("main_web", form["source"])
+
+        val encrypted = assertNotNull(form["password"])
+        val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, keyPair.private)
+        val decrypted = String(cipher.doFinal(Base64.getDecoder().decode(encrypted)), Charsets.UTF_8)
+        assertEquals(hash + "pass 中", decrypted)
+        h.close()
+    }
+
+    @Test
+    fun `passwordLogin uses injected password key without fetching`() = runTest {
+        val h = harness { request ->
+            if (request.url.encodedPath == ProtocolConfig.Paths.PASSWORD_LOGIN) {
+                json("""{"code":0,"data":{"status":2,"message":"需要验证"}}""")
+            } else {
+                error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val dummyPem = PasswordCryptoTestSupport.pem()
+        val result = h.api.passwordLogin(
+            username = "user-fixture",
+            password = "secret",
+            geetest = GeetestResult("t", "c", "v"),
+            passwordKey = PasswordKey(hash = "hash-fixture", key = dummyPem),
+            keep = true,
+            goUrl = "https://www.bilibili.com/",
+        )
+        val login = assertIs<AppResult.Success<LoginResult>>(result).value
+        assertEquals(2, login.status)
+        assertTrue(login.requiresRiskChallenge)
+        assertEquals(1, h.requests.size)
+        h.close()
+    }
+
+    @Test
+    fun `danmaku segment returns binary and maps json error`() = runTest {
+        val bytes = byteArrayOf(0x08, 0x01, 0x12, 0x03, 0x61, 0x62, 0x63)
+        var jsonResponse = false
+        val h = harness(initialKeys = keys) { request ->
+            if (jsonResponse) {
+                json("""{"code":-404,"message":"啥都木有"}""")
+            } else {
+                respond(content = bytes, status = HttpStatusCode.OK, headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"))
+            }
+        }
+        val segment = assertIs<AppResult.Success<ByteArray>>(h.api.danmakuSegment(10001001L, 1)).value
+        assertContentEquals(bytes, segment)
+        val url = h.requests[0].url
+        assertEquals("/x/v2/dm/web/seg.so", url.encodedPath)
+        assertEquals("1", url.parameters["type"])
+        assertEquals("10001001", url.parameters["oid"])
+        assertEquals("1", url.parameters["segment_index"])
+
+        val wbiSegment = assertIs<AppResult.Success<ByteArray>>(
+            h.api.danmakuSegment(10001001L, 2, wbi = true),
+        ).value
+        assertContentEquals(bytes, wbiSegment)
+        val wbiUrl = h.requests[1].url
+        assertEquals("/x/v2/dm/wbi/web/seg.so", wbiUrl.encodedPath)
+        assertEquals("2", wbiUrl.parameters["segment_index"])
+        assertEquals("1702204169", wbiUrl.parameters["wts"])
+        assertNotNull(wbiUrl.parameters["w_rid"])
+
+        jsonResponse = true
+        val failure = assertIs<AppResult.Failure>(h.api.danmakuSegment(10001001L, 3))
+        val error = assertIs<AppError.Api>(failure.error)
+        assertEquals(-404, error.code)
+        assertEquals(ApiErrorKind.NotFound, error.kind)
+        h.close()
+    }
+
+    @Test
+    fun `fingerSpi and genWebTicket persist cookies`() = runTest {
+        val h = harness { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.FINGER_SPI -> json("""{"code":0,"data":{"b_3":"buvid3-fixture","b_4":"buvid4-fixture"}}""")
+                ProtocolConfig.Paths.WEB_TICKET -> {
+                    assertEquals("api.bilibili.com", request.url.host)
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertEquals("ec02", request.url.parameters["key_id"])
+                    assertEquals(
+                        "4899d09c73cc357c191a77c41562ea9a7b07e858e534040cf2a24bbadbecbbbf",
+                        request.url.parameters["hexsign"],
+                    )
+                    assertEquals("1702204169", request.url.parameters["context[ts]"])
+                    assertEquals("", request.url.parameters["csrf"])
+                    json("""{"code":0,"data":{"ticket":"ticket-fixture","created_at":1702204169,"ttl":259200,"nav":{"img":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}""")
+                }
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val pair = assertIs<AppResult.Success<BuvidPair>>(h.api.fingerSpi()).value
+        assertEquals("buvid3-fixture", pair.buvid3)
+        assertEquals("buvid4-fixture", pair.buvid4)
+        assertEquals("buvid3-fixture", h.jar.cookieValue("buvid3"))
+        assertEquals("buvid4-fixture", h.jar.cookieValue("buvid4"))
+
+        val ticket = assertIs<AppResult.Success<BiliTicketResult>>(h.api.genWebTicket()).value
+        assertEquals("ticket-fixture", ticket.ticket)
+        assertEquals(259_200L, ticket.ttlSec)
+        assertEquals(keys.imgKey, ticket.navImgKey)
+        assertEquals(keys.subKey, ticket.navSubKey)
+        assertEquals("ticket-fixture", h.jar.cookieValue("bili_ticket"))
+        val stored = h.store.readAll().single { it.name == "bili_ticket" }
+        assertEquals((1_702_204_169L + 259_200L) * 1000L, stored.expiresAtEpochMs)
+        h.close()
+    }
+
+    @Test
+    fun `cookie refresh chains info refresh and confirm`() = runTest {
+        var confirmForm: Map<String, String>? = null
+        var refreshForm: Map<String, String>? = null
+        val h = harness(
+            initialCookies = listOf(
+                StoredCookie(name = "bili_jct", value = "csrf-fixture", domain = "bilibili.com"),
+                StoredCookie(name = "refresh_csrf", value = "rcsrf-cookie", domain = "bilibili.com"),
+            ),
+        ) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.COOKIE_INFO -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    assertEquals("csrf-fixture", request.url.parameters["csrf"])
+                    json("""{"code":0,"data":{"refresh":true,"timestamp":1700001111,"refresh_csrf":"rcsrf","refresh_token":"rtoken"}}""")
+                }
+                ProtocolConfig.Paths.COOKIE_REFRESH -> {
+                    refreshForm = formParams(request.body.toByteArray().decodeToString())
+                    json("""{"code":0,"data":{"refresh":true,"timestamp":1700002222,"refresh_csrf":"rcsrf2","refresh_token":"rtoken2"}}""")
+                }
+                ProtocolConfig.Paths.COOKIE_CONFIRM -> {
+                    confirmForm = formParams(request.body.toByteArray().decodeToString())
+                    json("""{"code":0,"data":{"refresh":false}}""")
+                }
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val result = assertIs<AppResult.Success<CookieRefreshResult>>(h.api.cookieRefresh()).value
+        assertTrue(result.refreshed)
+        assertEquals("rtoken", result.info.refreshToken)
+        assertEquals(
+            listOf(ProtocolConfig.Paths.COOKIE_INFO, ProtocolConfig.Paths.COOKIE_REFRESH, ProtocolConfig.Paths.COOKIE_CONFIRM),
+            h.requests.map { it.url.encodedPath },
+        )
+        assertEquals("csrf-fixture", refreshForm?.get("csrf"))
+        assertEquals("rcsrf", refreshForm?.get("refresh_csrf"))
+        assertEquals("main_web", refreshForm?.get("source"))
+        assertEquals("rtoken", refreshForm?.get("refresh_token"))
+        assertEquals("1700001111", refreshForm?.get("timestamp"))
+        assertEquals("csrf-fixture", confirmForm?.get("csrf"))
+        assertEquals("rtoken2", confirmForm?.get("refresh_token"))
+        assertEquals("1700002222", confirmForm?.get("timestamp"))
+        h.close()
+    }
+
+    @Test
+    fun `cookie refresh no-op and incomplete parameters`() = runTest {
+        val noop = harness { json("""{"code":0,"data":{"refresh":false}}""") }
+        val noopResult = assertIs<AppResult.Success<CookieRefreshResult>>(noop.api.cookieRefresh()).value
+        assertEquals(false, noopResult.refreshed)
+        assertEquals(1, noop.requests.size)
+        noop.close()
+
+        val incomplete = harness { json("""{"code":0,"data":{"refresh":true,"timestamp":1700001111}}""") }
+        val failure = assertIs<AppResult.Failure>(incomplete.api.cookieRefresh())
+        val error = assertIs<AppError.Api>(failure.error)
+        assertEquals(-1, error.code)
+        assertEquals(ApiErrorKind.Unknown, error.kind)
+        assertTrue(error.message.contains("Cookie 刷新参数不完整"))
+        assertEquals(1, incomplete.requests.size)
+        incomplete.close()
+    }
+
+    @Test
+    fun `search dispatches all and video endpoints with wbi`() = runTest {
+        val h = harness(initialKeys = keys) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.SEARCH_ALL -> jsonFixture("search_all.json")
+                ProtocolConfig.Paths.SEARCH_TYPE -> json("""{"code":0,"data":{"page":1,"numPages":1,"numResults":1,"result":[{"bvid":"BV1TEST000001","aid":1,"title":"视频","duration":"01:00"}]}}""")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val all = assertIs<AppResult.Success<app.bilume.core.model.SearchResult>>(
+            h.api.search("测试", SearchType.All, 1),
+        ).value
+        assertEquals(4, all.items.size)
+        val allUrl = h.requests[0].url
+        assertEquals("测试", allUrl.parameters["keyword"])
+        assertEquals("20", allUrl.parameters["page_size"])
+        assertNull(allUrl.parameters["search_type"])
+        assertNotNull(allUrl.parameters["w_rid"])
+
+        val video = assertIs<AppResult.Success<app.bilume.core.model.SearchResult>>(
+            h.api.search("测试", SearchType.Video, 1),
+        ).value
+        assertEquals(1, video.items.size)
+        assertEquals("video", h.requests[1].url.parameters["search_type"])
+        assertTrue(video.end)
+        h.close()
+    }
+
+    @Test
+    fun `dynamic feed comments replies history favorites and userSpace parse endpoints`() = runTest {
+        val h = harness(initialKeys = keys) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.DYNAMIC_FEED -> jsonFixture("dynamic_feed.json")
+                ProtocolConfig.Paths.REPLIES -> jsonFixture("replies.json")
+                ProtocolConfig.Paths.HISTORY_CURSOR -> jsonFixture("history.json")
+                ProtocolConfig.Paths.FAV_FOLDERS -> jsonFixture("fav_folders.json")
+                ProtocolConfig.Paths.FAV_ITEMS -> jsonFixture("fav_items.json")
+                ProtocolConfig.Paths.SPACE_ACC_INFO -> json("""{"code":0,"data":{"mid":900000002,"name":"UP主甲","face":"//i0.hdslb.com/bfs/face/up1.jpg","sign":"签名","level":6,"vip":{"status":1,"label":{"text":"年度大会员"}}}}""")
+                ProtocolConfig.Paths.SPACE_ARC_SEARCH -> json("""{"code":0,"data":{"list":{"vlist":[{"bvid":"BV1TEST000001","aid":900001,"title":"投稿一","pic":"//i0.hdslb.com/bfs/archive/cover1.jpg","length":"05:12","play":100,"danmaku":2,"created":1700000000}]}}}""")
+                ProtocolConfig.Paths.PLAYER_V2 -> jsonFixture("player_v2.json")
+                ProtocolConfig.Paths.PLAY_URL -> jsonFixture("playurl.json")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val dynamic = assertIs<AppResult.Success<DynamicPage>>(h.api.dynamicFeed("offset-1")).value
+        assertEquals(6, dynamic.items.size)
+        assertEquals("offset-1", h.requests[0].url.parameters["offset"])
+        assertEquals("all", h.requests[0].url.parameters["type"])
+        assertEquals("-480", h.requests[0].url.parameters["timezone_offset"])
+
+        val replies = assertIs<AppResult.Success<ReplyPage>>(h.api.replies(root = 5003L, cursor = "2", oid = 900001L)).value
+        assertEquals(2, replies.replies.size)
+        assertEquals("2", h.requests[1].url.parameters["pn"])
+        assertEquals("900001", h.requests[1].url.parameters["oid"])
+        assertEquals("5003", h.requests[1].url.parameters["root"])
+
+        val history = assertIs<AppResult.Success<HistoryPage>>(h.api.history("1700009000:1700008000")).value
+        assertEquals(2, history.items.size)
+        assertEquals("1700009000", h.requests[2].url.parameters["max"])
+        assertEquals("1700008000", h.requests[2].url.parameters["view_at"])
+        assertEquals("archive", h.requests[2].url.parameters["business"])
+
+        val folders = assertIs<AppResult.Success<List<app.bilume.core.model.FavoriteFolder>>>(h.api.favoriteFolders(900000002L)).value
+        assertEquals(2, folders.size)
+        assertEquals("900000002", h.requests[3].url.parameters["up_mid"])
+
+        val favItems = assertIs<AppResult.Success<FavoriteItemsPage>>(h.api.favList("7000", 2)).value
+        assertEquals(2, favItems.items.size)
+        assertEquals("7000", h.requests[4].url.parameters["media_id"])
+        assertEquals("2", h.requests[4].url.parameters["pn"])
+
+        val space = assertIs<AppResult.Success<app.bilume.core.model.UserSpace>>(h.api.userSpace(900000002L, 1)).value
+        assertEquals("UP主甲", space.user.name)
+        assertTrue(space.user.isVip)
+        assertEquals(1, space.videos.size)
+        assertEquals("投稿一", space.videos[0].title)
+        assertEquals("UP主甲", space.videos[0].up.name)
+        assertEquals("900000002", h.requests[5].url.parameters["mid"])
+        assertEquals("1", h.requests[6].url.parameters["pn"])
+
+        val player = assertIs<AppResult.Success<PlayerV2Info>>(h.api.playerV2("BV1TEST000001", 10001001L)).value
+        assertEquals(1, player.subtitles.size)
+        assertEquals(2, player.viewPoints.size)
+        assertNotNull(h.requests[7].url.parameters["w_rid"])
+
+        val play = assertIs<AppResult.Success<PlayUrl>>(h.api.playUrl("BV1TEST000001", 10001001L, 80)).value
+        assertEquals(80, play.quality)
+        assertNotNull(play.dash)
+        assertEquals("d48a235eefadbe75ce7e6b5f31cfbd98", h.requests[8].url.parameters["w_rid"])
+        h.close()
+    }
+
+    @Test
+    fun `video view popular heartbeat and exchangeCookie wire requests`() = runTest {
+        var heartbeatForm: Map<String, String>? = null
+        val h = harness(
+            initialCookies = listOf(StoredCookie(name = "bili_jct", value = "csrf-cookie", domain = "bilibili.com")),
+        ) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.VIDEO_VIEW -> jsonFixture("video_view.json")
+                ProtocolConfig.Paths.POPULAR -> json("""{"code":0,"data":{"list":[{"id":1,"bvid":"BV1TEST000009","goto":"av","title":"热门视频","duration":30,"owner":{"mid":1,"name":"UP"},"stat":{"view":9}}],"no_more":true}}""")
+                ProtocolConfig.Paths.HEARTBEAT -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    heartbeatForm = formParams(request.body.toByteArray().decodeToString())
+                    json("""{"code":0,"message":"0"}""")
+                }
+                ProtocolConfig.Paths.EXCHANGE_COOKIE -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertEquals("passport.bilibili.com", request.url.host)
+                    assertEquals("code-fixture", formParams(request.body.toByteArray().decodeToString())["code"])
+                    json("""{"code":0,"data":{"status":0}}""")
+                }
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val detail: VideoDetail = assertIs<AppResult.Success<VideoDetail>>(h.api.videoView("BV1TEST000001")).value
+        assertEquals("BV1TEST000001", detail.bvid)
+
+        val popular = assertIs<AppResult.Success<app.bilume.core.model.FeedPage>>(h.api.popular(2)).value
+        assertEquals(1, popular.items.size)
+        assertTrue(popular.end)
+        assertEquals("2", h.requests[1].url.parameters["pn"])
+        assertEquals("20", h.requests[1].url.parameters["ps"])
+
+        val heartbeat = h.api.heartbeat(aid = 900001L, bvid = "BV1TEST000001", cid = 10001001L, playedTimeSec = 12L)
+        assertIs<AppResult.Success<Unit>>(heartbeat)
+        val form = assertNotNull(heartbeatForm)
+        assertEquals("900001", form["aid"])
+        assertEquals("BV1TEST000001", form["bvid"])
+        assertEquals("10001001", form["cid"])
+        assertEquals("12", form["played_time"])
+        assertEquals("csrf-cookie", form["csrf"])
+        assertEquals("api.bilibili.com", h.requests[2].url.host)
+
+        assertIs<AppResult.Success<Unit>>(h.api.exchangeCookie("code-fixture"))
+        h.close()
+    }
+}
+
+/** 测试内共享的 RSA 公钥 PEM 生成器（不包含任何真实密钥）。 */
+internal object PasswordCryptoTestSupport {
+    private val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+
+    fun pem(): String = "-----BEGIN PUBLIC KEY-----\n" +
+        Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(keyPair.public.encoded) +
+        "\n-----END PUBLIC KEY-----\n"
+}

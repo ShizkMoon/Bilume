@@ -1,0 +1,1326 @@
+package app.bilume.feature.video
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import app.bilume.core.common.AppResult
+import app.bilume.core.common.PagingState
+import app.bilume.core.data.action.ActionState
+import app.bilume.core.data.danmaku.DanmakuSendState
+import app.bilume.core.data.timeline.TimelineSkipPolicy
+import app.bilume.core.datastore.AppPreferences
+import app.bilume.core.datastore.CodecPreference
+import app.bilume.core.datastore.DanmakuPreferences
+import app.bilume.core.datastore.VideoQuality
+import app.bilume.core.player.AutoSkipPolicy
+import app.bilume.core.player.AutoSkipState
+import app.bilume.core.danmaku.Danmaku
+import app.bilume.core.danmaku.DanmakuConfig
+import app.bilume.core.danmaku.DanmakuMode
+import app.bilume.core.danmaku.DanmakuProtocolConfig
+import app.bilume.core.model.Comment
+import app.bilume.core.model.VideoDetail
+import app.bilume.core.model.VideoPage
+import app.bilume.core.model.VideoSummary
+import app.bilume.core.navigation.VideoRoute
+import app.bilume.core.player.DefaultCdnCandidateSelector
+import app.bilume.core.player.PlaybackController
+import app.bilume.core.player.PlaybackQueueItem
+import app.bilume.core.player.PlayerEngine
+import app.bilume.core.player.PlayerState
+import app.bilume.core.player.SubtitleController
+import app.bilume.core.player.SubtitleState
+import app.bilume.core.player.TimelineMark
+import app.bilume.core.ui.UiMessage
+import app.bilume.core.ui.UiNextAction
+import app.bilume.core.ui.toUiMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private data class SelectionSnapshot(
+    val quality: VideoQuality,
+    val cid: Long,
+    val page: Int,
+)
+
+/**
+ * 视频详情与播放页 ViewModel。
+ *
+ * 播放控制委托给 core:player 的 [PlaybackController]；本类负责详情/分P、续播策略、
+ * 清晰度/编码/倍速、字幕、弹幕分段与发送、时间轴跳过、评论与互动、自动连播与资源释放。
+ */
+class VideoViewModel(
+    private val initialRoute: VideoRoute,
+    private val deps: VideoDependencies,
+) : ViewModel() {
+
+    private val engine: PlayerEngine = deps.playerFactory.create()
+    val playerEngine: PlayerEngine get() = engine
+
+    private val controller = PlaybackController(
+        engine = engine,
+        resolver = deps.playbackResolver,
+        history = deps.historyStore,
+        queue = deps.queueSource,
+        cdnSelector = DefaultCdnCandidateSelector(),
+        scope = viewModelScope,
+        clock = deps.clockMs,
+        config = deps.controllerConfig,
+    )
+
+    private val subtitleController = SubtitleController()
+    val subtitleState: StateFlow<SubtitleState> = subtitleController.state
+
+    private val _uiState = MutableStateFlow(VideoUiState(bvid = initialRoute.bvid, isLoggedIn = deps.isLoggedIn.value))
+    val uiState: StateFlow<VideoUiState> = _uiState.asStateFlow()
+
+    val playerState: StateFlow<PlayerState> = controller.state
+    val positionMs: StateFlow<Long> = controller.positionMs
+
+    private val _danmakuPreferences = MutableStateFlow(DanmakuPreferences())
+    val danmakuPreferences: StateFlow<DanmakuPreferences> = _danmakuPreferences.asStateFlow()
+
+    private val _danmakuConfig = MutableStateFlow(DanmakuConfig())
+    val danmakuConfig: StateFlow<DanmakuConfig> = _danmakuConfig.asStateFlow()
+
+    private val _danmakuSegments = MutableStateFlow<Map<Int, List<Danmaku>>>(emptyMap())
+    val danmakuSegments: StateFlow<Map<Int, List<Danmaku>>> = _danmakuSegments.asStateFlow()
+
+    private val _currentDanmakuSegment = MutableStateFlow(0)
+    val currentDanmakuSegment: StateFlow<Int> = _currentDanmakuSegment.asStateFlow()
+
+    private val _danmakuSendState = MutableStateFlow(DanmakuSendState(cid = 0L))
+    val danmakuSendState: StateFlow<DanmakuSendState> = _danmakuSendState.asStateFlow()
+
+    private val _skippableMark = MutableStateFlow<TimelineMark?>(null)
+    val skippableMark: StateFlow<TimelineMark?> = _skippableMark.asStateFlow()
+
+    private val _commentSheet = MutableStateFlow(CommentSheetUiState())
+    val commentSheet: StateFlow<CommentSheetUiState> = _commentSheet.asStateFlow()
+
+    private val _events = Channel<VideoEvent>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
+
+    private val resumePolicy = ResumePolicy()
+    private var preferences = AppPreferences()
+    private var userSelectedQuality = false
+    private var speedInitialized = false
+    private var pendingSelection: SelectionSnapshot? = null
+
+    private var detailJob: Job? = null
+    private var marksJob: Job? = null
+    private var danmakuCacheJob: Job? = null
+    private var danmakuSendJob: Job? = null
+    private var pendingExpiryJob: Job? = null
+    private var danmakuSubmitJob: Job? = null
+    private var previewJob: Job? = null
+    private var sheetJob: Job? = null
+    private var commentSendJob: Job? = null
+
+    private var previewPager: VideoCommentPager? = null
+    private var sheetPager: VideoCommentPager? = null
+    private var previewBase: List<Comment> = emptyList()
+    private var sheetBase: List<Comment> = emptyList()
+
+    private var serverSegments: Map<Int, List<Danmaku>> = emptyMap()
+    private var immediateMarks: List<TimelineMark> = emptyList()
+    private var storedMarks: List<TimelineMark> = emptyList()
+    private var autoSkipState = AutoSkipState()
+    private var endedHandled = false
+    private var lastPrefetchKey: Triple<Long, Int, Boolean>? = null
+    private val attemptedSubtitleLans = HashSet<String>()
+    private val inFlightActions = HashSet<String>()
+
+    init {
+        observePreferences()
+        observeLogin()
+        observePlayerState()
+        observeSubtitles()
+        observeComments()
+        observePosition()
+        viewModelScope.launch {
+            preferences = try {
+                deps.settings.current()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                AppPreferences()
+            }
+            applyPreferences(preferences)
+            loadDetail(initialRoute.bvid, initialRoute.cid, initialRoute.page, force = false)
+        }
+    }
+
+    private fun observePreferences() {
+        viewModelScope.launch {
+            deps.settings.preferences.collect { prefs ->
+                applyPreferences(prefs)
+            }
+        }
+    }
+
+    private fun applyPreferences(prefs: AppPreferences) {
+        preferences = prefs
+        val applyStoredSpeed = !speedInitialized
+        speedInitialized = true
+        _danmakuPreferences.value = prefs.danmaku
+        _danmakuConfig.value = prefs.danmaku.toDanmakuConfig()
+        _uiState.update { state ->
+            state.copy(
+                isLoggedIn = deps.isLoggedIn.value,
+                selectedQuality = if (!userSelectedQuality) prefs.playback.defaultQuality else state.selectedQuality,
+                codecPreference = prefs.playback.codecPreference,
+                autoplay = prefs.playback.autoplay,
+                autoNext = prefs.playback.autoNext,
+                gesturesEnabled = prefs.playback.gesturesEnabled,
+                pipAutoEnter = prefs.playback.pipAutoEnter,
+                speed = if (applyStoredSpeed && prefs.playback.rememberSpeed) {
+                    prefs.playback.lastSpeed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
+                } else {
+                    state.speed
+                },
+                danmakuEnabled = prefs.danmaku.enabled,
+                marksEnabled = prefs.timeline.marksEnabled,
+                autoSkipCategories = prefs.timeline.autoSkipCategories,
+                subtitleFontScale = prefs.subtitles.fontScale,
+                subtitleBackgroundOpacity = prefs.subtitles.backgroundOpacity,
+                subtitleAtTop = prefs.subtitles.position == app.bilume.core.datastore.SubtitlePosition.Top,
+            )
+        }
+        applySubtitlePreferences()
+        publishMarks()
+    }
+
+    private fun observeLogin() {
+        viewModelScope.launch {
+            deps.isLoggedIn.collect { loggedIn ->
+                _uiState.update { it.copy(isLoggedIn = loggedIn) }
+                val state = controller.state.value
+                if (loggedIn && state is PlayerState.Error && state.error.isLoginRelated()) {
+                    retry()
+                }
+            }
+        }
+    }
+
+    private fun observePlayerState() {
+        viewModelScope.launch {
+            controller.state.collect { state ->
+                when (state) {
+                    is PlayerState.Ready -> pendingSelection = null
+                    is PlayerState.Error -> rollbackSelectionOnFailure()
+                    is PlayerState.Ended -> maybeAutoNext()
+                    else -> Unit
+                }
+            }
+        }
+        viewModelScope.launch {
+            controller.subtitles.collect { tracks ->
+                subtitleController.setTracks(tracks)
+                applySubtitlePreferences()
+            }
+        }
+    }
+
+    private fun observeSubtitles() {
+        viewModelScope.launch {
+            subtitleController.state.collect { state ->
+                _uiState.update {
+                    it.copy(
+                        subtitlesEnabled = state.enabled,
+                        subtitleTracks = state.tracks,
+                        selectedSubtitleLan = state.selectedTrack?.lan,
+                    )
+                }
+                val track = state.selectedTrack
+                if (state.enabled && track != null && state.cues.isEmpty() && attemptedSubtitleLans.add(track.lan)) {
+                    viewModelScope.launch {
+                        when (val result = deps.subtitleLoader.load(track.url)) {
+                            is AppResult.Success -> subtitleController.setCues(track.lan, result.value)
+                            is AppResult.Failure -> Unit
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applySubtitlePreferences() {
+        val state = subtitleController.state.value
+        if (state.tracks.isEmpty()) {
+            subtitleController.setEnabled(false)
+            return
+        }
+        val subtitlePrefs = preferences.subtitles
+        if (!subtitlePrefs.enabled) {
+            subtitleController.setEnabled(false)
+            return
+        }
+        val preferred = subtitlePrefs.preferredLanguage
+        if (preferred != null && state.tracks.any { it.lan == preferred }) {
+            subtitleController.selectLanguage(preferred)
+        } else {
+            subtitleController.setEnabled(true)
+        }
+    }
+
+    private fun observeComments() {
+        viewModelScope.launch {
+            combine(deps.comments.interactions, deps.comments.pendingComments) { _, _ -> Unit }
+                .collect { rebuildCommentViews() }
+        }
+    }
+
+    private fun observePosition() {
+        viewModelScope.launch {
+            controller.positionMs.collect { position -> handlePosition(position) }
+        }
+    }
+
+    private fun handlePosition(position: Long) {
+        val state = _uiState.value
+        val cid = state.selectedCid
+        if (cid <= 0L) return
+        val safePosition = position.coerceAtLeast(0L)
+        val segmentIndex = DanmakuProtocolConfig.segmentIndexAt(safePosition)
+        if (_currentDanmakuSegment.value != segmentIndex) {
+            _currentDanmakuSegment.value = segmentIndex
+            val currentItems = serverSegments[segmentIndex].orEmpty()
+            if (currentItems.isNotEmpty()) {
+                deps.danmakuSend.reconcileSegment(cid, currentItems)
+            }
+        }
+        val speed = effectiveSpeed()
+        val duration = controller.state.value.durationOrZero(engine.durationMs)
+        val segmentEnd = (segmentIndex + 1).toLong() * DanmakuProtocolConfig.SEGMENT_DURATION_MS
+        val remaining = segmentEnd - safePosition
+        val threshold = if (speed >= DanmakuProtocolConfig.FAST_PLAYBACK_SPEED) {
+            DanmakuProtocolConfig.PREFETCH_SECOND_REMAINING_MS
+        } else {
+            DanmakuProtocolConfig.PREFETCH_NEXT_REMAINING_MS
+        }
+        val near = remaining <= threshold
+        val key = Triple(cid, segmentIndex, near)
+        if (key != lastPrefetchKey) {
+            lastPrefetchKey = key
+            viewModelScope.launch {
+                deps.danmaku.prefetch(cid, safePosition, duration, speed)
+            }
+        }
+
+        val marks = state.timelineMarks
+        if (state.marksEnabled && marks.isNotEmpty()) {
+            val eligible = marks.firstOrNull {
+                AutoSkipPolicy.isEligible(it) && safePosition >= it.startMs && safePosition < it.endMs
+            }
+            if (_skippableMark.value != eligible) _skippableMark.value = eligible
+            if (state.autoSkipCategories.isNotEmpty() && controller.state.value is PlayerState.Ready) {
+                val decision = TimelineSkipPolicy.decide(
+                    positionMs = safePosition,
+                    marks = marks,
+                    enabledCategories = state.autoSkipCategories,
+                    state = autoSkipState,
+                    nowMs = deps.clockMs(),
+                )
+                if (decision != null) {
+                    autoSkipState = decision.nextState
+                    controller.seekTo(decision.targetPositionMs)
+                    emitMessage("已跳过：${decision.mark.label}")
+                }
+            }
+        } else if (_skippableMark.value != null) {
+            _skippableMark.value = null
+        }
+    }
+
+    private fun loadDetail(bvid: String, cid: Long?, page: Int, force: Boolean) {
+        if (bvid.isBlank()) return
+        detailJob?.cancel()
+        val switchingVideo = _uiState.value.bvid != bvid
+        if (switchingVideo) {
+            engine.pause()
+            resetPerItemState()
+        }
+        _uiState.update { state ->
+            if (switchingVideo || state.detail == null) {
+                state.copy(
+                    bvid = bvid,
+                    detail = null,
+                    detailLoading = true,
+                    detailError = null,
+                    related = emptyList(),
+                    selectedCid = 0L,
+                    selectedPage = page,
+                    commentsPreview = emptyList(),
+                    commentsPreviewLoading = false,
+                    commentsPreviewError = null,
+                    timelineMarks = emptyList(),
+                )
+            } else {
+                state.copy(detailLoading = true, detailError = null)
+            }
+        }
+        detailJob = viewModelScope.launch {
+            when (val result = deps.detailSource.detail(bvid, force)) {
+                is AppResult.Success -> {
+                    val detail = result.value
+                    val selectedPage = resolvePage(detail, cid, page)
+                    _uiState.update { state ->
+                        state.copy(
+                            bvid = detail.bvid.ifBlank { bvid },
+                            detail = detail,
+                            detailLoading = false,
+                            detailError = null,
+                            related = detail.related,
+                            selectedCid = selectedPage.cid,
+                            selectedPage = selectedPage.page,
+                            actionState = videoDefaults(detail),
+                            upActionState = ActionState(),
+                        )
+                    }
+                    refreshActionStates()
+                    deps.registerVideo?.invoke(
+                        detail.bvid.ifBlank { bvid },
+                        detail.aid,
+                        detail.title,
+                        detail.coverUrl,
+                        detail.up.name,
+                    )
+                    loadCommentsPreview(detail.aid)
+                    observeMarksFor(detail.bvid.ifBlank { bvid })
+                    startPlayback(detail, selectedPage)
+                }
+                is AppResult.Failure -> {
+                    _uiState.update { state ->
+                        state.copy(detailLoading = false, detailError = result.error.toUiMessage())
+                    }
+                }
+            }
+        }
+    }
+
+    private fun resolvePage(detail: VideoDetail, cid: Long?, page: Int): VideoPage {
+        val fallback = VideoPage(
+            cid = detail.cid,
+            page = page.coerceAtLeast(1),
+            title = detail.title,
+            durationSec = detail.durationSec,
+        )
+        if (cid != null && cid > 0L) {
+            detail.pages.firstOrNull { it.cid == cid }?.let { return it }
+            if (detail.cid == cid) return fallback.copy(page = page.coerceAtLeast(1))
+            detail.pages.firstOrNull { it.page == page }?.let { return it }
+            return detail.pages.firstOrNull() ?: fallback
+        }
+        return detail.pages.firstOrNull { it.page == page }
+            ?: detail.pages.firstOrNull()
+            ?: fallback
+    }
+
+    private fun currentPage(detail: VideoDetail, state: VideoUiState): VideoPage? {
+        detail.pages.firstOrNull { it.cid == state.selectedCid }?.let { return it }
+        if (state.selectedCid > 0L) {
+            return VideoPage(
+                cid = state.selectedCid,
+                page = state.selectedPage,
+                title = detail.title,
+                durationSec = detail.durationSec,
+            )
+        }
+        return detail.pages.firstOrNull { it.page == state.selectedPage }
+            ?: detail.pages.firstOrNull()
+            ?: if (detail.cid > 0L) {
+                VideoPage(cid = detail.cid, page = 1, title = detail.title, durationSec = detail.durationSec)
+            } else {
+                null
+            }
+    }
+
+    private fun pageTitle(detail: VideoDetail, page: VideoPage): String =
+        if (detail.pages.size > 1) "${detail.title} P${page.page}" else detail.title
+
+    private suspend fun startPlayback(detail: VideoDetail, page: VideoPage) {
+        val cid = page.cid
+        if (cid <= 0L) return
+        resetPerItemState()
+        val item = PlaybackQueueItem(
+            bvid = detail.bvid,
+            cid = cid,
+            qn = _uiState.value.selectedQuality.qn,
+            title = pageTitle(detail, page),
+        )
+        val stored = try {
+            deps.historyStore.loadProgress(detail.bvid, cid)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            null
+        }
+        val durationMs = (page.durationSec.takeIf { it > 0L } ?: detail.durationSec) * 1000L
+        val startPosition = resumePolicy.resumePosition(stored, durationMs)
+        loadItem(item, playWhenReady = _uiState.value.autoplay, startPositionMs = startPosition)
+        startDanmakuForCid(cid, durationMs)
+    }
+
+    private fun loadItem(item: PlaybackQueueItem, playWhenReady: Boolean, startPositionMs: Long) {
+        endedHandled = false
+        autoSkipState = AutoSkipState()
+        val previous = controller.currentItem.value
+        if (previous != null && previous.bvid == item.bvid && previous.cid == item.cid) {
+            controller.pause()
+        } else {
+            engine.pause()
+        }
+        // pause() 会同步发出 playWhenReady=false 的引擎状态；先让控制器消费该状态再发起新加载，
+        // 避免旧状态覆盖本次的 playWhenReady。
+        viewModelScope.launch {
+            controller.load(item, playWhenReady = playWhenReady, startPositionMs = startPositionMs)
+            controller.setSpeed(effectiveSpeed())
+        }
+    }
+
+    private fun reloadCurrentPreservingPosition() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        val page = currentPage(detail, state) ?: return
+        val playWhenReady = when (val current = controller.state.value) {
+            is PlayerState.Ready -> current.playWhenReady
+            else -> state.autoplay
+        }
+        val start = engine.currentPositionMs().coerceAtLeast(0L)
+        val item = PlaybackQueueItem(
+            bvid = detail.bvid,
+            cid = page.cid,
+            qn = state.selectedQuality.qn,
+            title = pageTitle(detail, page),
+        )
+        loadItem(item, playWhenReady = playWhenReady, startPositionMs = start)
+    }
+
+    private fun resetPerItemState() {
+        danmakuCacheJob?.cancel()
+        danmakuSendJob?.cancel()
+        pendingExpiryJob?.cancel()
+        danmakuCacheJob = null
+        danmakuSendJob = null
+        pendingExpiryJob = null
+        serverSegments = emptyMap()
+        _danmakuSegments.value = emptyMap()
+        _currentDanmakuSegment.value = 0
+        _skippableMark.value = null
+        _danmakuSendState.value = DanmakuSendState(cid = _uiState.value.selectedCid)
+        autoSkipState = AutoSkipState()
+        endedHandled = false
+        lastPrefetchKey = null
+        attemptedSubtitleLans.clear()
+        subtitleController.setTracks(emptyList())
+    }
+
+    private fun startDanmakuForCid(cid: Long, durationMs: Long) {
+        danmakuCacheJob?.cancel()
+        danmakuSendJob?.cancel()
+        pendingExpiryJob?.cancel()
+        _currentDanmakuSegment.value = DanmakuProtocolConfig.segmentIndexAt(engine.currentPositionMs().coerceAtLeast(0L))
+        _danmakuSendState.value = DanmakuSendState(cid = cid)
+        danmakuSendJob = viewModelScope.launch {
+            deps.danmakuSend.observeState(cid).collect { state ->
+                _danmakuSendState.value = state
+                recomputeDanmakuSegments()
+                schedulePendingExpiry(state)
+            }
+        }
+        danmakuCacheJob = viewModelScope.launch {
+            deps.danmaku.cachedFlow(cid).collect { cached ->
+                serverSegments = cached
+                recomputeDanmakuSegments()
+                val current = _currentDanmakuSegment.value
+                cached[current]?.let { items ->
+                    deps.danmakuSend.reconcileSegment(cid, items)
+                }
+            }
+        }
+        viewModelScope.launch {
+            deps.danmaku.prefetch(cid, engine.currentPositionMs().coerceAtLeast(0L), durationMs, effectiveSpeed())
+        }
+    }
+
+    private fun recomputeDanmakuSegments() {
+        val cid = _uiState.value.selectedCid
+        if (cid <= 0L) return
+        _danmakuSegments.value = mergePendingDanmaku(
+            segments = serverSegments,
+            pending = _danmakuSendState.value.pending,
+            nowMs = deps.clockMs(),
+        )
+    }
+
+    private fun schedulePendingExpiry(state: DanmakuSendState) {
+        pendingExpiryJob?.cancel()
+        val earliest = state.pending.minOfOrNull { it.expiresAtMs } ?: return
+        pendingExpiryJob = viewModelScope.launch {
+            delay((earliest - deps.clockMs()).coerceAtLeast(0L))
+            recomputeDanmakuSegments()
+        }
+    }
+
+    private fun observeMarksFor(bvid: String) {
+        marksJob?.cancel()
+        marksJob = viewModelScope.launch {
+            val stored = deps.timelineMarks?.observeMarks(bvid) ?: flowOf(emptyList())
+            combine(controller.timelineMarks, stored) { immediate, saved -> immediate to saved }
+                .collect { (immediate, saved) ->
+                    immediateMarks = immediate
+                    storedMarks = saved
+                    publishMarks()
+                }
+        }
+    }
+
+    private fun publishMarks() {
+        val enabled = preferences.timeline.marksEnabled
+        val marks = if (enabled) mergeTimelineMarks(immediateMarks, storedMarks) else emptyList()
+        _uiState.update {
+            it.copy(
+                timelineMarks = marks,
+                marksEnabled = enabled,
+                autoSkipCategories = preferences.timeline.autoSkipCategories,
+            )
+        }
+        if (marks.isEmpty()) _skippableMark.value = null
+    }
+
+    private fun loadCommentsPreview(aid: Long) {
+        previewJob?.cancel()
+        previewPager = null
+        previewBase = emptyList()
+        if (aid <= 0L) {
+            _uiState.update {
+                it.copy(commentsPreview = emptyList(), commentsPreviewLoading = false, commentsPreviewError = null)
+            }
+            return
+        }
+        val pager = deps.comments.createPager(viewModelScope, aid, VideoCommentSort.Hot)
+        previewPager = pager
+        _uiState.update { it.copy(commentsPreviewLoading = true, commentsPreviewError = null) }
+        previewJob = viewModelScope.launch {
+            pager.state.collect { paging ->
+                previewBase = paging.items.take(COMMENT_PREVIEW_LIMIT)
+                rebuildCommentViews()
+                _uiState.update { state ->
+                    state.copy(
+                        commentsPreviewLoading = paging.refreshing && paging.items.isEmpty(),
+                        commentsPreviewError = paging.refreshError?.toUiMessage(),
+                    )
+                }
+            }
+        }
+        pager.refresh()
+    }
+
+    private fun rebuildCommentViews() {
+        val pending = deps.comments.pendingComments.value
+        val preview = (pending + previewBase)
+            .distinctBy { it.rpid }
+            .map { deps.comments.effectiveComment(it) }
+            .take(COMMENT_PREVIEW_LIMIT)
+        _uiState.update { it.copy(commentsPreview = preview) }
+        val sheet = (pending + sheetBase)
+            .distinctBy { it.rpid }
+            .map { deps.comments.effectiveComment(it) }
+        _commentSheet.update { if (it.visible) it.copy(items = sheet) else it }
+    }
+
+    private fun createSheetPager(aid: Long, sort: VideoCommentSort) {
+        sheetJob?.cancel()
+        sheetBase = emptyList()
+        val pager = deps.comments.createPager(viewModelScope, aid, sort)
+        sheetPager = pager
+        _commentSheet.update {
+            it.copy(
+                items = emptyList(),
+                initialized = false,
+                refreshing = true,
+                loadingMore = false,
+                end = false,
+                refreshError = null,
+                loadMoreError = null,
+            )
+        }
+        sheetJob = viewModelScope.launch {
+            pager.state.collect { paging ->
+                sheetBase = paging.items
+                rebuildCommentViews()
+                _commentSheet.update { state ->
+                    state.copy(
+                        initialized = paging.initialized,
+                        refreshing = paging.refreshing,
+                        loadingMore = paging.loadingMore,
+                        end = paging.end,
+                        refreshError = paging.refreshError?.toUiMessage(),
+                        loadMoreError = paging.loadMoreError?.toUiMessage(),
+                    )
+                }
+            }
+        }
+        pager.refresh()
+    }
+
+    private fun videoDefaults(detail: VideoDetail): ActionState = ActionState(
+        likeCount = detail.stat.likeCount.toInt(),
+        coinCount = detail.stat.coinCount.toInt(),
+        favoriteCount = detail.stat.favoriteCount.toInt(),
+        forwardCount = detail.stat.shareCount.toInt(),
+    )
+
+    private fun refreshActionStates() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        val defaults = videoDefaults(detail)
+        val upDefaults = ActionState()
+        _uiState.update {
+            it.copy(
+                actionState = deps.actions.videoState(detail.bvid, defaults),
+                upActionState = deps.actions.userState(detail.up.mid, upDefaults),
+            )
+        }
+    }
+
+    private fun effectiveSpeed(): Float = if (_uiState.value.temporarySpeed) TEMPORARY_SPEED else _uiState.value.speed
+
+    private fun emitMessage(text: String) {
+        _events.trySend(VideoEvent.Message(text))
+    }
+
+    private fun emitLoginRequest() {
+        _events.trySend(VideoEvent.RequestLogin)
+    }
+
+    // ---- 播放控制 ----
+
+    fun togglePlayPause() {
+        when (val state = controller.state.value) {
+            is PlayerState.Ended -> replay()
+            is PlayerState.Ready -> if (state.isPlaying) controller.pause() else controller.play()
+            is PlayerState.Error -> controller.retry()
+            else -> controller.play()
+        }
+    }
+
+    fun play() = controller.play()
+
+    fun pause() = controller.pause()
+
+    fun seekTo(positionMs: Long) {
+        val state = controller.state.value
+        val item = controller.currentItem.value
+        if (state is PlayerState.Ended && item != null) {
+            loadItem(item, playWhenReady = true, startPositionMs = positionMs.coerceAtLeast(0L))
+        } else {
+            controller.seekTo(positionMs)
+        }
+    }
+
+    fun replay() {
+        val item = controller.currentItem.value ?: return
+        loadItem(item, playWhenReady = true, startPositionMs = 0L)
+    }
+
+    fun retry() {
+        val state = _uiState.value
+        if (state.detail == null && state.detailError != null) {
+            loadDetail(state.bvid, state.selectedCid.takeIf { it > 0L }, state.selectedPage, force = true)
+        } else if (controller.currentItem.value == null) {
+            // 首次解析失败（如 -101/-111 需要登录）时控制器尚未持有条目，重新走一次加载流程。
+            reloadCurrentPreservingPosition()
+        } else {
+            controller.retry()
+        }
+    }
+
+    fun retryDetail() {
+        val state = _uiState.value
+        loadDetail(state.bvid, state.selectedCid.takeIf { it > 0L }, state.selectedPage, force = true)
+    }
+
+    fun setSpeed(speed: Float) {
+        val safe = quantizePlaybackSpeed(speed)
+        speedInitialized = true
+        _uiState.update { it.copy(speed = safe) }
+        if (!_uiState.value.temporarySpeed) {
+            controller.setSpeed(safe)
+            if (preferences.playback.rememberSpeed) {
+                viewModelScope.launch {
+                    deps.settings.updatePlayback { it.copy(lastSpeed = safe) }
+                }
+            }
+        }
+    }
+
+    fun beginTemporarySpeed() {
+        if (_uiState.value.temporarySpeed) return
+        _uiState.update { it.copy(temporarySpeed = true) }
+        controller.setSpeed(TEMPORARY_SPEED)
+    }
+
+    fun endTemporarySpeed() {
+        if (!_uiState.value.temporarySpeed) return
+        _uiState.update { it.copy(temporarySpeed = false) }
+        controller.setSpeed(_uiState.value.speed)
+    }
+
+    fun selectQuality(quality: VideoQuality) {
+        val option = qualityOptions.firstOrNull { it.quality == quality } ?: return
+        if (option.requiresLogin && !deps.isLoggedIn.value) {
+            emitLoginRequest()
+            return
+        }
+        if (_uiState.value.selectedQuality == quality && controller.currentItem.value != null) return
+        userSelectedQuality = true
+        if (pendingSelection == null) {
+            val state = _uiState.value
+            pendingSelection = SelectionSnapshot(state.selectedQuality, state.selectedCid, state.selectedPage)
+        }
+        _uiState.update { it.copy(selectedQuality = quality) }
+        reloadCurrentPreservingPosition()
+    }
+
+    fun setCodecPreference(codec: CodecPreference) {
+        if (_uiState.value.codecPreference == codec) return
+        _uiState.update { it.copy(codecPreference = codec) }
+        viewModelScope.launch {
+            deps.settings.updatePlayback { it.copy(codecPreference = codec) }
+            reloadCurrentPreservingPosition()
+        }
+    }
+
+    fun selectPage(page: VideoPage) {
+        val detail = _uiState.value.detail ?: return
+        if (page.cid == _uiState.value.selectedCid && page.page == _uiState.value.selectedPage) return
+        if (pendingSelection == null) {
+            val state = _uiState.value
+            pendingSelection = SelectionSnapshot(state.selectedQuality, state.selectedCid, state.selectedPage)
+        }
+        _uiState.update { it.copy(selectedCid = page.cid, selectedPage = page.page) }
+        viewModelScope.launch { startPlayback(detail, page) }
+    }
+
+    /** 清晰度/分 P 切流失败时恢复切换前的选中状态与弹幕会话，避免 UI 与实际播放不一致。 */
+    private fun rollbackSelectionOnFailure() {
+        val pending = pendingSelection ?: return
+        pendingSelection = null
+        val current = controller.currentItem.value
+        val stillPrevious = current == null ||
+            (current.cid == pending.cid && current.qn == pending.quality.qn)
+        if (!stillPrevious) return
+        val previousCid = _uiState.value.selectedCid
+        _uiState.update { state ->
+            state.copy(
+                selectedQuality = pending.quality,
+                selectedCid = pending.cid,
+                selectedPage = pending.page,
+            )
+        }
+        if (pending.cid != previousCid && pending.cid > 0L) {
+            val detail = _uiState.value.detail
+            val page = detail?.pages?.firstOrNull { it.cid == pending.cid }
+            val durationMs = (page?.durationSec?.takeIf { it > 0L } ?: detail?.durationSec ?: 0L) * 1000L
+            startDanmakuForCid(pending.cid, durationMs)
+        }
+        emitMessage("切换播放源失败，已恢复原选择")
+    }
+
+    fun openVideo(bvid: String) {
+        if (bvid.isBlank() || bvid == _uiState.value.bvid) return
+        loadDetail(bvid, cid = null, page = 1, force = false)
+    }
+
+    /** 路由变化时同步页面：不同 bvid 重新加载详情，同 bvid 切换指定分 P。 */
+    fun syncRoute(route: VideoRoute) {
+        val state = _uiState.value
+        if (route.bvid != state.bvid) {
+            loadDetail(route.bvid, route.cid, route.page, force = false)
+            return
+        }
+        val detail = state.detail ?: return
+        val target = resolvePage(detail, route.cid, route.page)
+        if (target.cid != state.selectedCid || target.page != state.selectedPage) {
+            selectPage(target)
+        }
+    }
+
+    fun playNext() {
+        viewModelScope.launch {
+            val currentItem = controller.currentItem.value
+            val nextFromQueue = if (currentItem != null) controller.nextInQueue() else null
+            val state = _uiState.value
+            val next = nextFromQueue ?: state.related
+                .firstOrNull { it.bvid.isNotBlank() && it.bvid != state.bvid }
+                ?.let { summary ->
+                    PlaybackQueueItem(
+                        bvid = summary.bvid,
+                        cid = summary.cid,
+                        qn = state.selectedQuality.qn,
+                        title = summary.title,
+                    )
+                }
+            if (next == null) {
+                emitMessage("没有下一个视频")
+                return@launch
+            }
+            val detail = state.detail
+            if (detail != null && next.bvid == state.bvid) {
+                val page = detail.pages.firstOrNull { it.cid == next.cid }
+                    ?: VideoPage(
+                        cid = next.cid,
+                        page = detail.pages.maxOfOrNull { it.page }?.plus(1) ?: 1,
+                        title = next.title,
+                        durationSec = 0L,
+                    )
+                selectPage(page)
+            } else {
+                loadDetail(next.bvid, cid = next.cid.takeIf { it > 0L }, page = 1, force = false)
+            }
+        }
+    }
+
+    private fun maybeAutoNext() {
+        if (endedHandled) return
+        endedHandled = true
+        if (_uiState.value.autoNext) {
+            playNext()
+        }
+    }
+
+    /** 离开页面（返回/停止）：立即暂停并补报进度。 */
+    fun onLeave() {
+        controller.pause()
+    }
+
+    // ---- 字幕 ----
+
+    fun toggleSubtitles() {
+        val state = subtitleController.state.value
+        if (state.tracks.isEmpty()) {
+            emitMessage("该视频暂无字幕")
+            return
+        }
+        val enable = !state.enabled
+        if (enable) {
+            val preferred = preferences.subtitles.preferredLanguage
+            if (preferred != null && state.tracks.any { it.lan == preferred }) {
+                subtitleController.selectLanguage(preferred)
+            } else {
+                subtitleController.setEnabled(true)
+            }
+        } else {
+            subtitleController.setEnabled(false)
+        }
+        viewModelScope.launch {
+            deps.settings.updateSubtitles { it.copy(enabled = enable) }
+        }
+    }
+
+    fun selectSubtitle(lan: String?) {
+        if (lan == null) {
+            subtitleController.setEnabled(false)
+            viewModelScope.launch {
+                deps.settings.updateSubtitles { it.copy(enabled = false) }
+            }
+            return
+        }
+        if (subtitleController.state.value.tracks.none { it.lan == lan }) return
+        subtitleController.selectLanguage(lan)
+        viewModelScope.launch {
+            deps.settings.updateSubtitles { it.copy(enabled = true, preferredLanguage = lan) }
+        }
+    }
+
+    // ---- 弹幕 ----
+
+    fun setDanmakuEnabled(enabled: Boolean) {
+        updateDanmaku { it.copy(enabled = enabled) }
+    }
+
+    fun toggleDanmaku() {
+        setDanmakuEnabled(!_uiState.value.danmakuEnabled)
+    }
+
+    fun updateDanmaku(transform: (DanmakuPreferences) -> DanmakuPreferences) {
+        val updated = transform(_danmakuPreferences.value).sanitized()
+        _danmakuPreferences.value = updated
+        _danmakuConfig.value = updated.toDanmakuConfig()
+        _uiState.update { it.copy(danmakuEnabled = updated.enabled) }
+        viewModelScope.launch {
+            deps.settings.updateDanmaku { transform(it).sanitized() }
+        }
+    }
+
+    fun updateDanmakuDraft(content: String, mode: DanmakuMode) {
+        val cid = _uiState.value.selectedCid
+        if (cid <= 0L) return
+        deps.danmakuSend.updateDraft(cid, content, engine.currentPositionMs().coerceAtLeast(0L).toInt(), mode)
+    }
+
+    fun clearDanmakuDraft() {
+        val cid = _uiState.value.selectedCid
+        if (cid > 0L) deps.danmakuSend.clearDraft(cid)
+    }
+
+    fun sendDanmaku(content: String, mode: DanmakuMode) {
+        val cid = _uiState.value.selectedCid
+        if (cid <= 0L) return
+        val text = content.trim()
+        if (text.isEmpty()) return
+        val progressMs = engine.currentPositionMs().coerceAtLeast(0L).toInt()
+        deps.danmakuSend.updateDraft(cid, text, progressMs, mode)
+        if (danmakuSubmitJob?.isActive == true) return
+        danmakuSubmitJob = viewModelScope.launch {
+            when (val result = deps.danmakuSend.submit(cid, text, progressMs, mode)) {
+                is AppResult.Success -> emitMessage("弹幕已发送")
+                is AppResult.Failure -> {
+                    if (result.error.isLoginRelated()) {
+                        emitLoginRequest()
+                    } else {
+                        emitMessage("弹幕发送暂不可用，草稿已保留")
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- 时间轴 ----
+
+    fun skipMark(mark: TimelineMark) {
+        autoSkipState = AutoSkipState(
+            skipped = autoSkipState.skipped + AutoSkipPolicy.keyOf(mark),
+            lastSkipAtMs = deps.clockMs(),
+        )
+        _skippableMark.value = null
+        controller.seekTo(mark.endMs)
+    }
+
+    fun skipCurrentMark() {
+        val mark = _skippableMark.value ?: return
+        skipMark(mark)
+    }
+
+    // ---- 互动 ----
+
+    private fun runAction(key: String, block: suspend () -> Unit) {
+        if (!inFlightActions.add(key)) return
+        viewModelScope.launch {
+            try {
+                block()
+            } finally {
+                inFlightActions.remove(key)
+            }
+        }
+    }
+
+    fun toggleLike() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        if (!deps.isLoggedIn.value) {
+            emitLoginRequest()
+            return
+        }
+        if (inFlightActions.contains(ACTION_LIKE)) return
+        runAction(ACTION_LIKE) {
+            val before = _uiState.value.actionState
+            val liked = !before.liked
+            val optimistic = before.copy(
+                liked = liked,
+                likeCount = (before.likeCount + if (liked) 1 else -1).coerceAtLeast(0),
+            )
+            _uiState.update { it.copy(actionState = optimistic) }
+            when (val result = deps.actions.toggleLike(detail.bvid, detail.aid, before.liked, before.likeCount)) {
+                is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }
+                is AppResult.Failure -> {
+                    _uiState.update { it.copy(actionState = before) }
+                    emitMessage("操作失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    fun addCoin() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        if (!deps.isLoggedIn.value) {
+            emitLoginRequest()
+            return
+        }
+        if (inFlightActions.contains(ACTION_COIN)) return
+        runAction(ACTION_COIN) {
+            val before = _uiState.value.actionState
+            _uiState.update {
+                it.copy(actionState = before.copy(coinCount = before.coinCount + 1))
+            }
+            when (val result = deps.actions.addCoin(detail.bvid, detail.aid, 1, before.coinCount)) {
+                is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }
+                is AppResult.Failure -> {
+                    _uiState.update { it.copy(actionState = before) }
+                    emitMessage("操作失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    fun toggleFavorite() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        if (!deps.isLoggedIn.value) {
+            emitLoginRequest()
+            return
+        }
+        if (inFlightActions.contains(ACTION_FAVORITE)) return
+        runAction(ACTION_FAVORITE) {
+            val before = _uiState.value.actionState
+            val favorited = !before.favorited
+            _uiState.update {
+                it.copy(
+                    actionState = before.copy(
+                        favorited = favorited,
+                        favoriteCount = (before.favoriteCount + if (favorited) 1 else -1).coerceAtLeast(0),
+                    ),
+                )
+            }
+            when (
+                val result = deps.actions.toggleFavorite(
+                    detail.bvid,
+                    detail.aid,
+                    before.favorited,
+                    before.favoriteCount,
+                )
+            ) {
+                is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }
+                is AppResult.Failure -> {
+                    _uiState.update { it.copy(actionState = before) }
+                    emitMessage("操作失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    fun toggleFollow() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        if (!deps.isLoggedIn.value) {
+            emitLoginRequest()
+            return
+        }
+        if (inFlightActions.contains(ACTION_FOLLOW)) return
+        runAction(ACTION_FOLLOW) {
+            val before = _uiState.value.upActionState
+            val followed = !before.followed
+            _uiState.update {
+                it.copy(
+                    upActionState = before.copy(
+                        followed = followed,
+                        followerCount = (before.followerCount + if (followed) 1 else -1).coerceAtLeast(0),
+                    ),
+                )
+            }
+            when (val result = deps.actions.toggleFollow(detail.up.mid, before.followed, before.followerCount)) {
+                is AppResult.Success -> _uiState.update { it.copy(upActionState = result.value) }
+                is AppResult.Failure -> {
+                    _uiState.update { it.copy(upActionState = before) }
+                    emitMessage("操作失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    fun forwardVideo() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        if (!deps.isLoggedIn.value) {
+            emitLoginRequest()
+            return
+        }
+        if (inFlightActions.contains(ACTION_FORWARD)) return
+        runAction(ACTION_FORWARD) {
+            val before = _uiState.value.actionState
+            _uiState.update {
+                it.copy(actionState = before.copy(forwardCount = before.forwardCount + 1))
+            }
+            when (val result = deps.actions.forward(detail.bvid, detail.aid, null, before.forwardCount)) {
+                is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }
+                is AppResult.Failure -> {
+                    _uiState.update { it.copy(actionState = before) }
+                    emitMessage("操作失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    // ---- 评论 ----
+
+    fun openComments() {
+        val aid = _uiState.value.detail?.aid ?: return
+        if (aid <= 0L) return
+        _commentSheet.update { it.copy(visible = true) }
+        createSheetPager(aid, _commentSheet.value.sort)
+    }
+
+    fun closeComments() {
+        _commentSheet.update { it.copy(visible = false, replyTarget = null) }
+    }
+
+    fun setCommentSort(sort: VideoCommentSort) {
+        if (_commentSheet.value.sort == sort) return
+        _commentSheet.update { it.copy(sort = sort) }
+        val aid = _uiState.value.detail?.aid ?: return
+        if (_commentSheet.value.visible) createSheetPager(aid, sort)
+    }
+
+    fun refreshComments() {
+        sheetPager?.refresh()
+    }
+
+    fun loadMoreComments() {
+        sheetPager?.loadMore()
+    }
+
+    fun refreshCommentsPreview() {
+        previewPager?.refresh()
+    }
+
+    fun setCommentDraft(text: String) {
+        _commentSheet.update { it.copy(draft = text, sendError = null) }
+    }
+
+    fun setReplyTarget(comment: Comment?) {
+        _commentSheet.update { it.copy(replyTarget = comment) }
+    }
+
+    fun sendComment() {
+        val sheet = _commentSheet.value
+        val text = sheet.draft.trim()
+        val aid = _uiState.value.detail?.aid ?: return
+        if (aid <= 0L || text.isEmpty() || sheet.sending || commentSendJob?.isActive == true) return
+        if (!deps.isLoggedIn.value) {
+            _commentSheet.update {
+                it.copy(sendError = UiMessage("需要登录", "登录后发表评论", canRetry = false, nextAction = UiNextAction.Login))
+            }
+            emitLoginRequest()
+            return
+        }
+        val target = sheet.replyTarget
+        _commentSheet.update { it.copy(sending = true, sendError = null) }
+        commentSendJob = viewModelScope.launch {
+            val rootId = target?.let { if (it.rootId > 0L) it.rootId else it.rpid } ?: 0L
+            val parentId = target?.rpid ?: 0L
+            when (val result = deps.comments.sendComment(aid, text, rootId, parentId)) {
+                is AppResult.Success -> {
+                    _commentSheet.update {
+                        it.copy(sending = false, draft = "", replyTarget = null, sendError = null)
+                    }
+                    emitMessage("评论已发送")
+                }
+                is AppResult.Failure -> {
+                    val error = result.error
+                    val message = if (error.isLoginRelated()) {
+                        UiMessage("需要登录", "登录后发表评论", canRetry = false, nextAction = UiNextAction.Login)
+                    } else {
+                        error.toUiMessage()
+                    }
+                    _commentSheet.update { it.copy(sending = false, sendError = message) }
+                    if (error.isLoginRelated()) emitLoginRequest() else emitMessage("评论发送失败，草稿已保留")
+                }
+            }
+        }
+    }
+
+    fun toggleCommentLike(comment: Comment) {
+        val aid = _uiState.value.detail?.aid ?: return
+        if (aid <= 0L) return
+        if (!deps.isLoggedIn.value) {
+            emitLoginRequest()
+            return
+        }
+        val key = "comment-like:${comment.rpid}"
+        if (!inFlightActions.add(key)) return
+        val beforeLiked = comment.liked
+        val beforeCount = comment.likeCount
+        val newLiked = !beforeLiked
+        val newCount = (beforeCount + if (newLiked) 1 else -1).coerceAtLeast(0)
+        updateCommentLikeLocally(comment.rpid, newLiked, newCount)
+        viewModelScope.launch {
+            try {
+                when (val result = deps.comments.toggleLike(aid, comment.rpid, beforeLiked, beforeCount)) {
+                    is AppResult.Success -> updateCommentLikeLocally(comment.rpid, result.value.liked, result.value.likeCount)
+                    is AppResult.Failure -> {
+                        updateCommentLikeLocally(comment.rpid, beforeLiked, beforeCount)
+                        emitMessage("操作失败，请稍后重试")
+                    }
+                }
+            } finally {
+                inFlightActions.remove(key)
+            }
+        }
+    }
+
+    private fun updateCommentLikeLocally(rpid: Long, liked: Boolean, likeCount: Int) {
+        _uiState.update { state ->
+            state.copy(
+                commentsPreview = state.commentsPreview.map {
+                    if (it.rpid == rpid) it.copy(liked = liked, likeCount = likeCount) else it
+                },
+            )
+        }
+        _commentSheet.update { state ->
+            state.copy(
+                items = state.items.map {
+                    if (it.rpid == rpid) it.copy(liked = liked, likeCount = likeCount) else it
+                },
+            )
+        }
+    }
+
+    override fun onCleared() {
+        detailJob?.cancel()
+        marksJob?.cancel()
+        danmakuCacheJob?.cancel()
+        danmakuSendJob?.cancel()
+        pendingExpiryJob?.cancel()
+        danmakuSubmitJob?.cancel()
+        previewJob?.cancel()
+        sheetJob?.cancel()
+        commentSendJob?.cancel()
+        controller.release()
+        super.onCleared()
+    }
+
+    companion object {
+        private const val COMMENT_PREVIEW_LIMIT = 5
+        private const val TEMPORARY_SPEED = 2f
+        private const val ACTION_LIKE = "like"
+        private const val ACTION_COIN = "coin"
+        private const val ACTION_FAVORITE = "favorite"
+        private const val ACTION_FOLLOW = "follow"
+        private const val ACTION_FORWARD = "forward"
+
+        fun factory(route: VideoRoute, dependencies: VideoDependencies): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    require(modelClass.isAssignableFrom(VideoViewModel::class.java)) {
+                        "Unknown ViewModel class: ${modelClass.name}"
+                    }
+                    return VideoViewModel(route, dependencies) as T
+                }
+            }
+    }
+}

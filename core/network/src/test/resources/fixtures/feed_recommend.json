@@ -1,0 +1,43 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "item": [
+      {
+        "id": 1001,
+        "bvid": "BV1TEST000001",
+        "cid": 10001001,
+        "goto": "av",
+        "title": "<em class=\"keyword\">测试</em>视频 &amp; 演示",
+        "pic": "//i0.hdslb.com/bfs/archive/cover1.jpg",
+        "duration": 125,
+        "pubdate": 1700000000,
+        "desc": "合成简介",
+        "owner": {"mid": 900000002, "name": "UP主甲", "face": "https://i0.hdslb.com/bfs/face/up1.jpg"},
+        "stat": {"view": 12000, "like": 300, "danmaku": 40, "reply": 12, "favorite": 20, "coin": 5, "share": 2},
+        "rcmd_reason": {"content": "合成推荐理由", "unknown_nested": 1},
+        "unknown_card_field": "ignored"
+      },
+      {
+        "id": 2002,
+        "goto": "ad",
+        "title": "合成广告卡片",
+        "uri": "https://example.invalid/ad/2002",
+        "unknown": [1, 2, 3]
+      },
+      {
+        "id": "3003",
+        "bvid": "BV1TEST000003",
+        "goto": "av",
+        "title": "无统计视频",
+        "owner": {"mid": 900000003, "name": "UP主乙"},
+        "stat": {"view": "42", "like": "7"},
+        "duration": "03:05"
+      }
+    ],
+    "next_key": "next-key-001",
+    "has_more": true,
+    "unknown_top": {"x": 1}
+  }
+}

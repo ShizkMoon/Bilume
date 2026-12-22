@@ -1,0 +1,18 @@
+# Gradle
+.gradle/
+build/
+**/build/
+.kotlin/
+
+# Local configuration
+local.properties
+*.iml
+.idea/
+
+# Signing material (never commit)
+*.keystore
+*.jks
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/

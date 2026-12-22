@@ -1,0 +1,542 @@
+package app.bilume.feature.bangumi
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.bilume.core.data.pgc.PgcRepository
+import app.bilume.core.designsystem.BilumeCard
+import app.bilume.core.designsystem.BilumeIcon
+import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
+import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.BilumeTheme
+import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.LocalBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.ui.SectionHeader
+import app.bilume.core.ui.SemanticBadge
+import app.bilume.core.ui.SkeletonGrid
+import app.bilume.core.ui.StatusPage
+import app.bilume.core.ui.StatusPageState
+import app.bilume.core.ui.UiMessage
+import app.bilume.core.ui.UiNextAction
+
+/**
+ * 番剧页公开入口：由调用方提供 [PgcRepository] 和可选的追番 season 列表。
+ *
+ * 创建并持有 [BangumiViewModel]；点击列表条目时通过 [onBangumiClick] 回传 seasonId。
+ * 没有编造时间表数据，T26 门禁期间显示“番剧接口待校验，暂不可用”。
+ *
+ * @param repository 番剧仓库。
+ * @param onBangumiClick 点击番剧条目回调，参数为 seasonId。
+ * @param modifier 页面布局修饰符。
+ * @param seasonIds 要展示的 season 标识列表；为空时进入门禁/空态。
+ */
+@Composable
+fun BangumiScreen(
+    repository: PgcRepository,
+    onBangumiClick: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    seasonIds: List<Long> = emptyList(),
+) {
+    val viewModel: BangumiViewModel = viewModel(
+        factory = BangumiViewModel.factory(repository = repository, seasonIds = seasonIds),
+    )
+    BangumiScreen(
+        viewModel = viewModel,
+        onBangumiClick = onBangumiClick,
+        modifier = modifier,
+    )
+}
+
+/** 番剧页公开入口：由调用方提供 [BangumiViewModel]，便于预览与测试。 */
+@Composable
+fun BangumiScreen(
+    viewModel: BangumiViewModel,
+    onBangumiClick: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    BangumiScreenContent(
+        state = state,
+        onRetry = viewModel::retry,
+        onRefresh = viewModel::refresh,
+        onBangumiClick = onBangumiClick,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun BangumiScreenContent(
+    state: BangumiUiState,
+    onRetry: () -> Unit,
+    onRefresh: () -> Unit,
+    onBangumiClick: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val widthClass = currentBilumeWidthClass
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = { BilumeMediumFlexibleTopAppBar(title = "番剧") },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
+        ) {
+            when (val content = state.content) {
+                BangumiContent.Loading -> BangumiLoading(widthClass)
+                BangumiContent.GateUnavailable -> StatusPage(
+                    state = StatusPageState.Error(
+                        title = PGC_GATE_TITLE,
+                        description = PGC_GATE_DESCRIPTION,
+                        canRetry = true,
+                    ),
+                    onRetry = onRetry,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                BangumiContent.Empty -> StatusPage(
+                    state = StatusPageState.Empty(
+                        title = PGC_EMPTY_TITLE,
+                        description = PGC_EMPTY_DESCRIPTION,
+                        icon = BilumeIcons.OndemandVideo,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                is BangumiContent.Error -> StatusPage(
+                    state = content.message.toStatusError(),
+                    onRetry = onRetry,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                is BangumiContent.Seasons -> BangumiList(
+                    state = state,
+                    widthClass = widthClass,
+                    onRefresh = onRefresh,
+                    onRetry = onRetry,
+                    onBangumiClick = onBangumiClick,
+                )
+            }
+        }
+    }
+}
+
+internal fun UiMessage.toStatusError(): StatusPageState = if (nextAction == UiNextAction.CheckNetwork) {
+    StatusPageState.Offline(title = title, description = description, canRetry = canRetry)
+} else {
+    StatusPageState.Error(title = title, description = description, canRetry = canRetry)
+}
+
+@Composable
+private fun BangumiLoading(widthClass: BilumeWidthClass) {
+    val columns = when (widthClass) {
+        BilumeWidthClass.Compact -> 1
+        BilumeWidthClass.Medium -> 2
+        else -> 3
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = widthClass.horizontalPadding, vertical = BilumeSpacing.ListItemGap)
+            .clearAndSetSemantics { contentDescription = "正在加载番剧" },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        SkeletonGrid(
+            columns = columns,
+            modifier = Modifier
+                .widthIn(max = 1280.dp)
+                .fillMaxWidth(),
+            rows = 3,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BangumiList(
+    state: BangumiUiState,
+    widthClass: BilumeWidthClass,
+    onRefresh: () -> Unit,
+    onRetry: () -> Unit,
+    onBangumiClick: (Long) -> Unit,
+) {
+    val content = state.content as? BangumiContent.Seasons ?: return
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .widthIn(max = 1280.dp)
+                .fillMaxSize(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = widthClass.horizontalPadding),
+            ) {
+                state.refreshError?.let { message ->
+                    RefreshErrorBanner(
+                        message = message,
+                        onRetry = onRetry,
+                        modifier = Modifier.padding(top = BilumeSpacing.ListItemGap),
+                    )
+                }
+                val listModifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                when (widthClass) {
+                    BilumeWidthClass.Compact -> BangumiCompactList(
+                        items = content.items,
+                        onBangumiClick = onBangumiClick,
+                        modifier = listModifier,
+                    )
+
+                    else -> BangumiGrid(
+                        items = content.items,
+                        columns = if (widthClass == BilumeWidthClass.Medium) 2 else 3,
+                        onBangumiClick = onBangumiClick,
+                        modifier = listModifier,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BangumiListHeader(modifier: Modifier = Modifier) {
+    SectionHeader(
+        title = "我的追番",
+        subtitle = PGC_DEGRADED_LABEL,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun BangumiCompactList(
+    items: List<BangumiItemUi>,
+    onBangumiClick: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(vertical = BilumeSpacing.ListItemGap),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+    ) {
+        item(key = "bangumi-header") {
+            BangumiListHeader(modifier = Modifier.fillMaxWidth())
+        }
+        items(items, key = { it.seasonId }) { item ->
+            BangumiCompactRow(
+                item = item,
+                onClick = { onBangumiClick(item.seasonId) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BangumiGrid(
+    items: List<BangumiItemUi>,
+    columns: Int,
+    onBangumiClick: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        modifier = modifier,
+        contentPadding = PaddingValues(vertical = BilumeSpacing.ListItemGap),
+        horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+    ) {
+        item(
+            key = "bangumi-header",
+            span = { GridItemSpan(maxLineSpan) },
+        ) {
+            BangumiListHeader(modifier = Modifier.fillMaxWidth())
+        }
+        items(items, key = { it.seasonId }) { item ->
+            BangumiGridCard(
+                item = item,
+                onClick = { onBangumiClick(item.seasonId) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BangumiCompactRow(
+    item: BangumiItemUi,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BilumeCard(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
+        contentPadding = PaddingValues(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            BangumiCoverPlaceholder(modifier = Modifier.width(136.dp))
+            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                BangumiMetaRow(item = item)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BangumiGridCard(
+    item: BangumiItemUi,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BilumeCard(
+        onClick = onClick,
+        modifier = modifier.semantics(mergeDescendants = true) {},
+        contentPadding = PaddingValues(12.dp),
+    ) {
+        BangumiCoverPlaceholder(modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(BilumeSpacing.ListItemGap))
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(8.dp))
+        BangumiMetaRow(item = item)
+    }
+}
+
+@Composable
+private fun BangumiCoverPlaceholder(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 10f),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            BilumeIcon(
+                icon = BilumeIcons.OndemandVideo,
+                contentDescription = null,
+                size = 40.dp,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BangumiMetaRow(item: BangumiItemUi) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item.statusLabel?.let { label ->
+            SemanticBadge(text = label)
+        }
+        item.episodeLabel?.let { label ->
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 刷新失败提示条：保留旧内容，只在顶部显示错误与重试。 */
+@Composable
+internal fun RefreshErrorBanner(
+    message: UiMessage,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BilumeIcon(
+                icon = BilumeIcons.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 8.dp),
+            ) {
+                Text(
+                    text = message.title,
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = message.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (message.canRetry) {
+                TextButton(onClick = onRetry) {
+                    Text(
+                        text = "重试",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val previewBangumiItems = listOf(
+    BangumiItemUi(
+        seasonId = 1001L,
+        title = "示例番剧：已完结的十二集短篇",
+        episodeLabel = "全 12 集",
+        statusLabel = "已完结",
+    ),
+    BangumiItemUi(
+        seasonId = 1002L,
+        title = "示例番剧：每周更新的连载新番",
+        episodeLabel = "共 24 集",
+        statusLabel = "连载中",
+    ),
+    BangumiItemUi(
+        seasonId = 1003L,
+        title = "示例番剧：标题较长时最多显示两行并在末尾省略",
+        episodeLabel = "全 6 集",
+        statusLabel = "已完结",
+    ),
+)
+
+@Composable
+private fun BangumiPreview(widthClass: BilumeWidthClass, state: BangumiUiState) {
+    BilumeTheme(dynamicColor = false) {
+        CompositionLocalProvider(LocalBilumeWidthClass provides widthClass) {
+            BangumiScreenContent(
+                state = state,
+                onRetry = {},
+                onRefresh = {},
+                onBangumiClick = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "番剧 Compact 列表", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+private fun BangumiCompactPreview() {
+    BangumiPreview(
+        widthClass = BilumeWidthClass.Compact,
+        state = BangumiUiState(content = BangumiContent.Seasons(previewBangumiItems)),
+    )
+}
+
+@Preview(name = "番剧 Expanded 网格", widthDp = 1280, heightDp = 900, showBackground = true)
+@Composable
+private fun BangumiExpandedPreview() {
+    BangumiPreview(
+        widthClass = BilumeWidthClass.Expanded,
+        state = BangumiUiState(content = BangumiContent.Seasons(previewBangumiItems)),
+    )
+}
+
+@Preview(name = "番剧门禁", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+private fun BangumiGatePreview() {
+    BangumiPreview(
+        widthClass = BilumeWidthClass.Compact,
+        state = BangumiUiState(content = BangumiContent.GateUnavailable),
+    )
+}
+
+@Preview(name = "番剧空态", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+private fun BangumiEmptyPreview() {
+    BangumiPreview(
+        widthClass = BilumeWidthClass.Compact,
+        state = BangumiUiState(content = BangumiContent.Empty),
+    )
+}

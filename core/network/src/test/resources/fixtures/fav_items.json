@@ -1,0 +1,13 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "medias": [
+      {"id": 7001, "bvid": "BV1TEST000001", "title": "收藏视频一", "cover": "//i0.hdslb.com/bfs/archive/cover1.jpg", "upper": {"mid": 900000002, "name": "UP主甲"}, "ctime": 1700005000, "unknown": 1},
+      {"id": 7002, "bvid": "BV1TEST000002", "title": "收藏视频二", "cover": "http://i0.hdslb.com/bfs/archive/cover2.jpg", "author": "UP主乙", "ctime": 1700004000}
+    ],
+    "has_more": true,
+    "unknown_extra": true
+  }
+}

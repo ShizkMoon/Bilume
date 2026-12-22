@@ -1,0 +1,154 @@
+package app.bilume.core.datastore
+
+import app.bilume.core.network.StoredCookie
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class EncryptedCookieStoreTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private fun newFile(): File = File(tempFolder.newFolder(), "cookies.enc")
+
+    private val sampleCookies = listOf(
+        StoredCookie(
+            name = "SESSDATA",
+            value = "sess-value-1",
+            domain = "bilibili.com",
+            path = "/",
+            expiresAtEpochMs = 99_999_999_999L,
+            hostOnly = false,
+            secure = true,
+            httpOnly = true,
+        ),
+        StoredCookie(
+            name = "bili_jct",
+            value = "csrf-token",
+            domain = "api.bilibili.com",
+            path = "/x",
+            expiresAtEpochMs = null,
+            hostOnly = true,
+            secure = false,
+            httpOnly = false,
+        ),
+    )
+
+    @Test
+    fun missingFileReturnsEmpty() {
+        val store = EncryptedCookieStore(newFile(), FakeSecretCipher())
+
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+    }
+
+    @Test
+    fun persistsCookiesAcrossInstances() {
+        val file = newFile()
+        val first = EncryptedCookieStore(file, FakeSecretCipher())
+        first.writeAll(sampleCookies)
+
+        val second = EncryptedCookieStore(file, FakeSecretCipher())
+
+        assertEquals(sampleCookies, second.readAll())
+        assertEquals(sampleCookies.first(), second.readAll().first())
+    }
+
+    @Test
+    fun persistedFileDoesNotContainPlaintext() {
+        val file = newFile()
+        val store = EncryptedCookieStore(file, FakeSecretCipher())
+        store.writeAll(sampleCookies)
+
+        val raw = String(file.readBytes(), Charsets.ISO_8859_1)
+
+        assertFalse(raw.contains("SESSDATA"))
+        assertFalse(raw.contains("sess-value-1"))
+        assertFalse(raw.contains("csrf-token"))
+    }
+
+    @Test
+    fun writeAllKeepsIndependentSnapshot() {
+        val store = EncryptedCookieStore(newFile(), FakeSecretCipher())
+        val mutable = sampleCookies.toMutableList()
+        store.writeAll(mutable)
+
+        mutable.clear()
+        val read = store.readAll()
+
+        assertEquals(sampleCookies, read)
+    }
+
+    @Test
+    fun writingEmptyListDeletesPersistedFile() {
+        val file = newFile()
+        val store = EncryptedCookieStore(file, FakeSecretCipher())
+        store.writeAll(sampleCookies)
+        assertTrue(file.exists())
+
+        store.writeAll(emptyList())
+
+        assertFalse(file.exists())
+        assertEquals(emptyList<StoredCookie>(), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
+    @Test
+    fun clearDeletesPersistedCookies() {
+        val file = newFile()
+        val store = EncryptedCookieStore(file, FakeSecretCipher())
+        store.writeAll(sampleCookies)
+
+        store.clear()
+
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+        assertFalse(file.exists())
+        assertEquals(emptyList<StoredCookie>(), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
+    @Test
+    fun decryptFailureFallsBackToEmptyAndDeletesFile() {
+        val file = newFile()
+        EncryptedCookieStore(file, FakeSecretCipher()).writeAll(sampleCookies)
+        val brokenCipher = FakeSecretCipher().apply { failDecrypt = true }
+        val store = EncryptedCookieStore(file, brokenCipher)
+
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+        assertFalse(file.exists())
+
+        val recovered = EncryptedCookieStore(file, FakeSecretCipher())
+        recovered.writeAll(sampleCookies.take(1))
+        assertEquals(sampleCookies.take(1), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
+    @Test
+    fun malformedPayloadFallsBackToEmptyAndDeletesFile() {
+        val file = newFile()
+        file.writeBytes(FakeSecretCipher().encrypt("not-a-cookie-array".toByteArray(Charsets.UTF_8)))
+        val store = EncryptedCookieStore(file, FakeSecretCipher())
+
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun writeFailureKeepsInMemoryStateAndOldPersistedValue() {
+        val file = newFile()
+        val cipher = FakeSecretCipher()
+        val store = EncryptedCookieStore(file, cipher)
+        store.writeAll(sampleCookies)
+
+        cipher.failEncrypt = true
+        val updated = sampleCookies.take(1) + sampleCookies.first().copy(name = "buvid3", value = "new")
+        store.writeAll(updated)
+
+        assertEquals(updated, store.readAll())
+        assertEquals(sampleCookies, EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+
+        cipher.failEncrypt = false
+        store.writeAll(updated)
+        assertEquals(updated, EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+}

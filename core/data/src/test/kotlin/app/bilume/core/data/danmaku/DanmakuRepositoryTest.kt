@@ -1,0 +1,205 @@
+package app.bilume.core.data.danmaku
+
+import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
+import app.bilume.core.data.support.fakeBiliApi
+import app.bilume.core.data.support.testDispatchers
+import app.bilume.core.danmaku.Danmaku
+import app.bilume.core.danmaku.DanmakuMode
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+
+private fun writeVarint(out: ByteArrayOutputStream, value: Long) {
+    var current = value
+    while (true) {
+        if ((current and 0x7FL.inv()) == 0L) {
+            out.write(current.toInt())
+            return
+        }
+        out.write(((current and 0x7F) or 0x80).toInt())
+        current = current ushr 7
+    }
+}
+
+private fun writeField(out: ByteArrayOutputStream, fieldNumber: Int, value: Long) {
+    writeVarint(out, ((fieldNumber shl 3) or 0).toLong())
+    writeVarint(out, value)
+}
+
+private fun writeStringField(out: ByteArrayOutputStream, fieldNumber: Int, value: String) {
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    writeVarint(out, ((fieldNumber shl 3) or 2).toLong())
+    writeVarint(out, bytes.size.toLong())
+    out.write(bytes)
+}
+
+private fun encodeSegment(items: List<Triple<Long, Int, String>>): ByteArray {
+    val out = ByteArrayOutputStream()
+    for ((id, progressMs, content) in items) {
+        val entry = ByteArrayOutputStream()
+        writeField(entry, 1, id)
+        writeField(entry, 2, progressMs.toLong())
+        writeField(entry, 3, 1L)
+        writeStringField(entry, 7, content)
+        val bytes = entry.toByteArray()
+        writeVarint(out, (1 shl 3) or 2)
+        writeVarint(out, bytes.size.toLong())
+        out.write(bytes)
+    }
+    return out.toByteArray()
+}
+
+class DanmakuRepositoryTest {
+    @Test
+    fun loadSegment_cachesDecodedItems_andUsesOneBasedApiIndex() = runTest {
+        val dispatchers = testDispatchers()
+        val calls = ArrayList<Pair<Long, Int>>()
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val cid = args[0] as Long
+                    val segIndex = args[1] as Int
+                    calls += cid to segIndex
+                    AppResult.Success(
+                        encodeSegment(
+                            listOf(
+                                Triple(1L, 1_000, "seg-$segIndex"),
+                                Triple(2L, 500, "earlier"),
+                            ),
+                        ),
+                    )
+                },
+            ),
+        )
+        val repository = DanmakuRepository(api = api, scope = backgroundScope, dispatcherProvider = dispatchers)
+
+        val first = repository.loadSegment(cid = 99L, segmentIndex = 0)
+        val second = repository.loadSegment(cid = 99L, segmentIndex = 0)
+
+        val segment = (first as AppResult.Success).value
+        assertEquals(99L, segment.cid)
+        assertEquals(0, segment.segmentIndex)
+        assertEquals(listOf("earlier", "seg-1"), segment.items.map { it.content })
+        assertEquals(DanmakuMode.Scroll, segment.items.first().mode)
+        assertTrue(second is AppResult.Success)
+        assertEquals(listOf(99L to 1), calls)
+        assertEquals(2, repository.cachedItemCount(99L))
+        assertNotNull(repository.cached(99L, 0))
+    }
+
+    @Test
+    fun loadSegment_failureIsNotCached_andForceRefetches() = runTest {
+        val dispatchers = testDispatchers()
+        var calls = 0
+        var fail = true
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to {
+                    calls++
+                    if (fail) {
+                        AppResult.Failure(AppError.NetworkUnavailable)
+                    } else {
+                        AppResult.Success(encodeSegment(listOf(Triple(1L, 100, "ok"))))
+                    }
+                },
+            ),
+        )
+        val repository = DanmakuRepository(api = api, scope = backgroundScope, dispatcherProvider = dispatchers)
+
+        val failed = repository.loadSegment(7L, 0)
+        assertTrue(failed is AppResult.Failure)
+        assertNull(repository.cached(7L, 0))
+
+        fail = false
+        assertTrue(repository.loadSegment(7L, 0) is AppResult.Success)
+        assertEquals(2, calls)
+
+        assertTrue(repository.loadSegment(7L, 0) is AppResult.Success)
+        assertEquals(2, calls)
+
+        assertTrue(repository.loadSegment(7L, 0, force = true) is AppResult.Success)
+        assertEquals(3, calls)
+    }
+
+    @Test
+    fun cache_lruKeepsAtMostEightSegmentsPerCid() = runTest {
+        val dispatchers = testDispatchers()
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val segIndex = args[1] as Int
+                    AppResult.Success(encodeSegment(listOf(Triple(segIndex.toLong(), segIndex * 1000, "s$segIndex"))))
+                },
+            ),
+        )
+        val repository = DanmakuRepository(api = api, scope = backgroundScope, dispatcherProvider = dispatchers)
+
+        for (index in 0..8) {
+            assertTrue(repository.loadSegment(5L, index) is AppResult.Success)
+        }
+        advanceUntilIdle()
+
+        assertEquals(8, repository.cachedSegments(5L).size)
+        assertNull(repository.cached(5L, 0))
+        assertNotNull(repository.cached(5L, 8))
+        repository.clear(5L)
+        assertTrue(repository.cachedSegments(5L).isEmpty())
+    }
+
+    @Test
+    fun prefetch_loadsNextSegmentOnlyNearSegmentEnd() = runTest {
+        val dispatchers = testDispatchers()
+        val requested = ArrayList<Int>()
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val segIndex = args[1] as Int
+                    requested += segIndex
+                    AppResult.Success(encodeSegment(emptyList()))
+                },
+            ),
+        )
+        val repository = DanmakuRepository(api = api, scope = backgroundScope, dispatcherProvider = dispatchers)
+
+        repository.prefetch(cid = 1L, positionMs = 0L, durationMs = 1_200_000L)
+        assertEquals(listOf(1), requested)
+
+        repository.prefetch(cid = 1L, positionMs = 300_000L, durationMs = 1_200_000L)
+        assertEquals(listOf(1, 2), requested)
+    }
+
+    @Test
+    fun loadedProgressMs_onlyIncludesVisibleModes() = runTest {
+        val dispatchers = testDispatchers()
+        val bytes = ByteArrayOutputStream().apply {
+            fun addEntry(id: Long, progress: Int, mode: Int) {
+                val entry = ByteArrayOutputStream()
+                writeField(entry, 1, id)
+                writeField(entry, 2, progress.toLong())
+                writeField(entry, 3, mode.toLong())
+                writeStringField(entry, 7, "m$mode")
+                val raw = entry.toByteArray()
+                writeVarint(this, (1 shl 3) or 2)
+                writeVarint(this, raw.size.toLong())
+                write(raw)
+            }
+            addEntry(1L, 100, 1)
+            addEntry(2L, 200, 4)
+            addEntry(3L, 300, 5)
+            addEntry(4L, 400, 6)
+            addEntry(5L, 500, 7)
+        }.toByteArray()
+        val api = fakeBiliApi(mapOf("danmakuSegment" to { AppResult.Success(bytes) }))
+        val repository = DanmakuRepository(api = api, scope = backgroundScope, dispatcherProvider = dispatchers)
+
+        repository.loadSegment(3L, 0)
+
+        assertEquals(listOf(100L, 200L, 300L, 400L), repository.loadedProgressMs(3L))
+    }
+}

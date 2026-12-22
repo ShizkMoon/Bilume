@@ -1,0 +1,892 @@
+package app.bilume.feature.video
+
+import androidx.lifecycle.ViewModel
+import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
+import app.bilume.core.common.MediaErrorKind
+import app.bilume.core.common.PagingState
+import app.bilume.core.data.action.ActionState
+import app.bilume.core.data.comment.CommentInteraction
+import app.bilume.core.data.danmaku.DanmakuSendPhase
+import app.bilume.core.data.danmaku.DanmakuSendState
+import app.bilume.core.data.danmaku.PendingDanmaku
+import app.bilume.core.datastore.AppPreferences
+import app.bilume.core.ui.UiNextAction
+import app.bilume.core.datastore.CodecPreference
+import app.bilume.core.datastore.DanmakuPreferences
+import app.bilume.core.datastore.DanmakuType
+import app.bilume.core.datastore.PlaybackPreferences
+import app.bilume.core.datastore.SkipCategory
+import app.bilume.core.datastore.SubtitlePreferences
+import app.bilume.core.datastore.TimelinePreferences
+import app.bilume.core.datastore.VideoQuality
+import app.bilume.core.danmaku.Danmaku
+import app.bilume.core.danmaku.DanmakuMode
+import app.bilume.core.navigation.VideoRoute
+import app.bilume.core.player.PlayableMedia
+import app.bilume.core.player.PlayerState
+import app.bilume.core.player.ResolvedPlayback
+import app.bilume.core.player.SubtitleTrack
+import app.bilume.core.player.TimelineMark
+import app.bilume.core.player.TimelineMarkKind
+import app.bilume.core.player.TimelineMarkSource
+import app.bilume.core.model.VideoSummary
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainDispatcherRule(
+    val dispatcher: TestDispatcher = StandardTestDispatcher(),
+) : TestWatcher() {
+    override fun starting(description: Description) {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    override fun finished(description: Description) {
+        Dispatchers.resetMain()
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class VideoViewModelTest {
+
+    @get:Rule
+    val mainRule = MainDispatcherRule()
+
+    private val route = VideoRoute("BV1test00001", page = 1)
+
+    private fun createViewModel(h: VideoTestHarness, route: VideoRoute = this.route): VideoViewModel =
+        VideoViewModel(route, h.dependencies)
+
+    private fun releaseViewModel(vm: VideoViewModel) {
+        val method = ViewModel::class.java.getDeclaredMethod("onCleared")
+        method.isAccessible = true
+        method.invoke(vm)
+    }
+
+    @Test
+    fun `detail load resolves route page and starts playback with danmaku and comments`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h, VideoRoute("BV1test00001", cid = 1002L, page = 2))
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals("BV1test00001", state.bvid)
+        assertNotNull(state.detail)
+        assertEquals(1002L, state.selectedCid)
+        assertEquals(2, state.selectedPage)
+        assertFalse(state.detailLoading)
+
+        assertEquals(1, h.engine.loaded.size)
+        assertTrue(h.engine.loaded[0].media is PlayableMedia.Progressive)
+        assertEquals(0L, h.engine.loaded[0].startPositionMs)
+        assertTrue(h.engine.loaded[0].playWhenReady)
+        assertEquals(1002L, h.resolver.requests.single().cid)
+        assertEquals(VideoQuality.Auto.qn, h.resolver.requests.single().qn)
+
+        assertTrue(h.danmaku.prefetchCalls.isNotEmpty())
+        assertEquals(1002L, h.danmaku.prefetchCalls.first().cid)
+        assertEquals(1, h.comments.pagers.size)
+        assertEquals(100L, h.comments.pagers.single().first)
+        assertEquals(VideoCommentSort.Hot, h.comments.pagers.single().second)
+        assertEquals(1, state.commentsPreview.size)
+    }
+
+    @Test
+    fun `detail failure exposes error and retryDetail refreshes`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        var fail = true
+        h.detailSource.handler = { bvid, _ ->
+            if (fail) {
+                AppResult.Failure(AppError.NetworkUnavailable)
+            } else {
+                AppResult.Success(testDetail(bvid = bvid))
+            }
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.detail)
+        assertNotNull(vm.uiState.value.detailError)
+        assertFalse(vm.uiState.value.detailLoading)
+        assertTrue(h.engine.loaded.isEmpty())
+
+        fail = false
+        vm.retryDetail()
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.detail)
+        assertNull(vm.uiState.value.detailError)
+        assertEquals(2, h.detailSource.detailCalls.size)
+        assertTrue(h.detailSource.detailCalls[1].second)
+        assertEquals(1, h.engine.loaded.size)
+    }
+
+    @Test
+    fun `resolve login required surfaces login error and retries after login`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness(isLoggedIn = kotlinx.coroutines.flow.MutableStateFlow(false))
+        h.resolver.handler = {
+            AppResult.Failure(AppError.Media(code = -101, kind = MediaErrorKind.LoginRequired))
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        val errorState = vm.playerState.value
+        assertTrue(errorState is PlayerState.Error)
+        assertTrue((errorState as PlayerState.Error).error.isLoginRelated())
+        assertTrue(h.engine.loaded.isEmpty())
+
+        h.resolver.handler = { request ->
+            AppResult.Success(
+                ResolvedPlayback(
+                    media = PlayableMedia.Progressive("https://example.invalid/${request.cid}.mp4", audioUrl = null),
+                    durationMs = 600_000L,
+                ),
+            )
+        }
+        h.isLoggedIn.value = true
+        advanceUntilIdle()
+
+        assertEquals(1, h.engine.loaded.size)
+        assertEquals(2, h.resolver.requests.size)
+        assertTrue(vm.uiState.value.isLoggedIn)
+    }
+
+    @Test
+    fun `resolve failure can be retried manually`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        var fail = true
+        h.resolver.handler = { request ->
+            if (fail) {
+                AppResult.Failure(AppError.Timeout)
+            } else {
+                AppResult.Success(
+                    ResolvedPlayback(
+                        media = PlayableMedia.Progressive("https://example.invalid/${request.cid}.mp4", audioUrl = null),
+                        durationMs = 600_000L,
+                    ),
+                )
+            }
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        assertTrue(vm.playerState.value is PlayerState.Error)
+        assertTrue(h.engine.loaded.isEmpty())
+
+        fail = false
+        vm.retry()
+        advanceUntilIdle()
+
+        assertEquals(1, h.engine.loaded.size)
+        assertEquals(2, h.resolver.requests.size)
+        assertEquals(PlayerState.Preparing, vm.playerState.value)
+    }
+
+    @Test
+    fun `quality selection requires login for high quality and reloads preserving position`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+
+        h.isLoggedIn.value = false
+        advanceUntilIdle()
+        vm.selectQuality(VideoQuality.P4K)
+        advanceUntilIdle()
+        assertEquals(VideoQuality.Auto, vm.uiState.value.selectedQuality)
+        assertEquals(1, h.resolver.requests.size)
+
+        h.isLoggedIn.value = true
+        advanceUntilIdle()
+        h.engine.emitPosition(30_000L)
+        advanceUntilIdle()
+        vm.selectQuality(VideoQuality.P720)
+        advanceUntilIdle()
+
+        assertEquals(VideoQuality.P720, vm.uiState.value.selectedQuality)
+        assertEquals(2, h.resolver.requests.size)
+        assertEquals(VideoQuality.P720.qn, h.resolver.requests.last().qn)
+        assertEquals(2, h.engine.loaded.size)
+        assertEquals(30_000L, h.engine.loaded.last().startPositionMs)
+        assertTrue(h.engine.loaded.last().playWhenReady)
+    }
+
+    @Test
+    fun `codec preference persists and reloads`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        vm.setCodecPreference(CodecPreference.Hevc)
+        advanceUntilIdle()
+
+        assertEquals(CodecPreference.Hevc, vm.uiState.value.codecPreference)
+        assertEquals(CodecPreference.Hevc, h.settings.state.value.playback.codecPreference)
+        assertEquals(2, h.engine.loaded.size)
+        assertEquals(2, h.resolver.requests.size)
+    }
+
+    @Test
+    fun `speed and temporary speed update engine`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        vm.setSpeed(1.5f)
+        assertEquals(1.5f, vm.uiState.value.speed)
+        assertEquals(1.5f, h.engine.speedCalls.last())
+
+        vm.beginTemporarySpeed()
+        assertTrue(vm.uiState.value.temporarySpeed)
+        assertEquals(2f, h.engine.speedCalls.last())
+
+        vm.endTemporarySpeed()
+        assertFalse(vm.uiState.value.temporarySpeed)
+        assertEquals(1.5f, h.engine.speedCalls.last())
+        assertEquals(1.5f, vm.uiState.value.speed)
+    }
+
+    @Test
+    fun `remember speed applies stored last speed on init only`() = runTest(mainRule.dispatcher) {
+        val remembered = VideoTestHarness(
+            settings = FakeSettingsRepository(
+                AppPreferences(playback = PlaybackPreferences(rememberSpeed = true, lastSpeed = 1.25f)),
+            ),
+        )
+        val vm = createViewModel(remembered)
+        advanceUntilIdle()
+        assertEquals(1.25f, vm.uiState.value.speed, 0.001f)
+        assertEquals(1.25f, remembered.engine.speedCalls.last(), 0.001f)
+
+        val ignored = VideoTestHarness(
+            settings = FakeSettingsRepository(
+                AppPreferences(playback = PlaybackPreferences(rememberSpeed = false, lastSpeed = 1.25f)),
+            ),
+        )
+        val vm2 = createViewModel(ignored)
+        advanceUntilIdle()
+        assertEquals(1f, vm2.uiState.value.speed, 0.001f)
+        assertEquals(1f, ignored.engine.speedCalls.last(), 0.001f)
+    }
+
+    @Test
+    fun `setSpeed clamps quantizes and persists only when remember speed enabled`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        vm.setSpeed(0.1f)
+        assertEquals(0.5f, vm.uiState.value.speed, 0.001f)
+        vm.setSpeed(3f)
+        assertEquals(2f, vm.uiState.value.speed, 0.001f)
+        vm.setSpeed(1.33f)
+        assertEquals(1.35f, vm.uiState.value.speed, 0.001f)
+        assertEquals(1.35f, h.engine.speedCalls.last(), 0.001f)
+        advanceUntilIdle()
+        assertEquals(1f, h.settings.state.value.playback.lastSpeed, 0.001f)
+
+        val remembering = VideoTestHarness(
+            settings = FakeSettingsRepository(
+                AppPreferences(playback = PlaybackPreferences(rememberSpeed = true, lastSpeed = 1f)),
+            ),
+        )
+        val vm2 = createViewModel(remembering)
+        advanceUntilIdle()
+
+        vm2.setSpeed(1.33f)
+        advanceUntilIdle()
+        assertEquals(1.35f, vm2.uiState.value.speed, 0.001f)
+        assertEquals(1.35f, remembering.settings.state.value.playback.lastSpeed, 0.001f)
+
+        vm2.beginTemporarySpeed()
+        advanceUntilIdle()
+        vm2.endTemporarySpeed()
+        advanceUntilIdle()
+        assertEquals(1.35f, remembering.settings.state.value.playback.lastSpeed, 0.001f)
+
+        vm2.beginTemporarySpeed()
+        vm2.setSpeed(0.75f)
+        advanceUntilIdle()
+        assertEquals(2f, remembering.engine.speedCalls.last(), 0.001f)
+        assertEquals(1.35f, remembering.settings.state.value.playback.lastSpeed, 0.001f)
+        vm2.endTemporarySpeed()
+        advanceUntilIdle()
+        assertEquals(0.75f, remembering.engine.speedCalls.last(), 0.001f)
+    }
+
+    @Test
+    fun `quality switch failure rolls back selection and reports message`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+
+        h.resolver.handler = { request ->
+            if (request.qn == VideoQuality.P720.qn) {
+                AppResult.Failure(AppError.Timeout)
+            } else {
+                AppResult.Success(
+                    ResolvedPlayback(
+                        media = PlayableMedia.Progressive("https://example.invalid/${request.cid}.mp4", audioUrl = null),
+                        durationMs = 600_000L,
+                    ),
+                )
+            }
+        }
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+        vm.selectQuality(VideoQuality.P720)
+        advanceUntilIdle()
+
+        assertEquals(VideoQuality.Auto, vm.uiState.value.selectedQuality)
+        assertTrue(vm.playerState.value is PlayerState.Error)
+        assertTrue(events.contains(VideoEvent.Message("切换播放源失败，已恢复原选择")))
+        assertEquals(1, h.engine.loaded.size)
+
+        h.resolver.handler = { request ->
+            AppResult.Success(
+                ResolvedPlayback(
+                    media = PlayableMedia.Progressive("https://example.invalid/${request.cid}.mp4", audioUrl = null),
+                    durationMs = 600_000L,
+                ),
+            )
+        }
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(VideoQuality.Auto.qn, h.resolver.requests.last().qn)
+        assertEquals(2, h.engine.loaded.size)
+        collector.cancel()
+    }
+
+    @Test
+    fun `page switch failure rolls back page selection`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+        val page2 = testDetail().pages[1]
+
+        h.resolver.handler = { request ->
+            if (request.cid == page2.cid) {
+                AppResult.Failure(AppError.NetworkUnavailable)
+            } else {
+                AppResult.Success(
+                    ResolvedPlayback(
+                        media = PlayableMedia.Progressive("https://example.invalid/${request.cid}.mp4", audioUrl = null),
+                        durationMs = 600_000L,
+                    ),
+                )
+            }
+        }
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+        vm.selectPage(page2)
+        advanceUntilIdle()
+
+        assertEquals(1001L, vm.uiState.value.selectedCid)
+        assertEquals(1, vm.uiState.value.selectedPage)
+        assertTrue(vm.playerState.value is PlayerState.Error)
+        assertTrue(events.contains(VideoEvent.Message("切换播放源失败，已恢复原选择")))
+        collector.cancel()
+    }
+
+    @Test
+    fun `resume restores stored progress except short or near end`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        h.history.storedProgress = 120_000L
+        createViewModel(h)
+        advanceUntilIdle()
+        assertEquals(120_000L, h.engine.loaded.single().startPositionMs)
+
+        val nearEnd = VideoTestHarness()
+        nearEnd.history.storedProgress = 590_000L
+        createViewModel(nearEnd)
+        advanceUntilIdle()
+        assertEquals(0L, nearEnd.engine.loaded.single().startPositionMs)
+
+        val tooShort = VideoTestHarness()
+        tooShort.history.storedProgress = 3_000L
+        createViewModel(tooShort)
+        advanceUntilIdle()
+        assertEquals(0L, tooShort.engine.loaded.single().startPositionMs)
+    }
+
+    @Test
+    fun `progress heartbeat throttles and pause flushes`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+
+        h.nowMs = 16_000L
+        h.engine.emitPosition(16_000L)
+        advanceUntilIdle()
+        assertEquals(1, h.history.reports.size)
+        assertEquals(16_000L, h.history.reports.last().positionMs)
+
+        h.nowMs = 20_000L
+        h.engine.emitPosition(20_000L)
+        advanceUntilIdle()
+        assertEquals(1, h.history.reports.size)
+
+        h.nowMs = 21_000L
+        vm.onLeave()
+        advanceUntilIdle()
+        assertEquals(2, h.history.reports.size)
+        assertEquals(20_000L, h.history.reports.last().positionMs)
+        assertEquals(1001L, h.history.reports.last().cid)
+    }
+
+    @Test
+    fun `ended auto next loads related video when enabled`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val related = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "下一个")
+        h.detailSource.handler = { bvid, _ ->
+            AppResult.Success(testDetail(bvid = bvid, related = if (bvid == "BV1test00001") listOf(related) else emptyList()))
+        }
+        createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+
+        h.engine.emitEnded()
+        advanceUntilIdle()
+
+        assertEquals(2, h.detailSource.detailCalls.size)
+        assertEquals("BV1next00001", h.detailSource.detailCalls[1].first)
+        assertEquals(2, h.engine.loaded.size)
+        assertEquals("BV1next00001", h.resolver.requests.last().bvid)
+    }
+
+    @Test
+    fun `ended does not auto next when disabled`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness(
+            settings = FakeSettingsRepository(AppPreferences(playback = PlaybackPreferences(autoNext = false))),
+        )
+        val related = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "下一个")
+        h.detailSource.handler = { bvid, _ ->
+            AppResult.Success(testDetail(bvid = bvid, related = listOf(related)))
+        }
+        createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+
+        h.engine.emitEnded()
+        advanceUntilIdle()
+
+        assertEquals(1, h.detailSource.detailCalls.size)
+        assertEquals(1, h.engine.loaded.size)
+    }
+
+    @Test
+    fun `danmaku preferences map to config and toggle persists`() = runTest(mainRule.dispatcher) {
+        val prefs = DanmakuPreferences(
+            enabled = true,
+            opacity = 0.6f,
+            fontScale = 1.2f,
+            speed = 1.25f,
+            areaFraction = 0.5f,
+            blockedTypes = setOf(DanmakuType.Scroll, DanmakuType.Bas),
+            blockedKeywords = listOf("剧透"),
+            blockedRegex = listOf("^广告"),
+            blockedColors = setOf(0xFF0000),
+            minWeight = 3,
+            shadow = false,
+        )
+        val h = VideoTestHarness(settings = FakeSettingsRepository(AppPreferences(danmaku = prefs)))
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        val config = vm.danmakuConfig.value
+        assertEquals(0.6f, config.opacity, 0.001f)
+        assertEquals(1.2f, config.fontScale, 0.001f)
+        assertEquals(1.25f, config.speed, 0.001f)
+        assertEquals(0.5f, config.areaFraction, 0.001f)
+        assertEquals(setOf(DanmakuMode.Scroll, DanmakuMode.Bas), config.blockedModes)
+        assertEquals(listOf("剧透"), config.blockedKeywords)
+        assertEquals(listOf("^广告"), config.blockedRegex)
+        assertEquals(3, config.minWeight)
+        assertFalse(config.shadow)
+
+        vm.setDanmakuEnabled(false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.danmakuEnabled)
+        assertFalse(vm.danmakuConfig.value.enabled)
+        assertFalse(h.settings.state.value.danmaku.enabled)
+
+        vm.updateDanmaku { it.copy(opacity = 0.4f) }
+        advanceUntilIdle()
+        assertEquals(0.4f, vm.danmakuConfig.value.opacity, 0.001f)
+        assertEquals(0.4f, h.settings.state.value.danmaku.opacity, 0.001f)
+    }
+
+    @Test
+    fun `danmaku cache and pending merge into current segment`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.nowMs = 0L
+
+        h.danmaku.emitCache(
+            mapOf(0 to listOf(Danmaku(id = 1L, progressMs = 1_000, mode = DanmakuMode.Scroll, content = "hi"))),
+        )
+        advanceUntilIdle()
+        assertEquals(1, vm.danmakuSegments.value[0]?.size)
+
+        h.danmakuSend.emit(
+            DanmakuSendState(
+                cid = 1001L,
+                pending = listOf(
+                    PendingDanmaku(
+                        localId = -1L,
+                        cid = 1001L,
+                        content = "mine",
+                        progressMs = 2_000,
+                        mode = DanmakuMode.Scroll,
+                        createdAtMs = 0L,
+                        expiresAtMs = 100_000L,
+                        phase = DanmakuSendPhase.Submitting,
+                    ),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        val items = vm.danmakuSegments.value[0].orEmpty()
+        assertEquals(2, items.size)
+        assertEquals(listOf(1_000, 2_000), items.map { it.progressMs })
+        assertEquals(-1L, items[1].id)
+    }
+
+    @Test
+    fun `danmaku send failure keeps draft and success reports sent`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+        advanceUntilIdle()
+
+        vm.sendDanmaku("好耶", DanmakuMode.Scroll)
+        advanceUntilIdle()
+
+        assertEquals(1, h.danmakuSend.submitCalls)
+        assertEquals("好耶", h.danmakuSend.draftUpdates.last().content)
+        assertEquals(1001L, h.danmakuSend.draftUpdates.last().cid)
+        assertTrue(events.contains(VideoEvent.Message("弹幕发送暂不可用，草稿已保留")))
+        assertFalse(events.contains(VideoEvent.Message("弹幕已发送")))
+
+        h.danmakuSend.submitHandler = { cid, content, progress, mode ->
+            AppResult.Success(
+                PendingDanmaku(
+                    localId = -5L,
+                    cid = cid,
+                    content = content,
+                    progressMs = progress,
+                    mode = mode,
+                    createdAtMs = 0L,
+                    expiresAtMs = 60_000L,
+                    phase = DanmakuSendPhase.Confirmed,
+                    dmid = 9001L,
+                ),
+            )
+        }
+        vm.sendDanmaku("成功", DanmakuMode.Top)
+        advanceUntilIdle()
+        assertTrue(events.contains(VideoEvent.Message("弹幕已发送")))
+
+        h.danmakuSend.submitHandler = { _, _, _, _ -> AppResult.Failure(AppError.LoginRequired) }
+        vm.sendDanmaku("登录", DanmakuMode.Scroll)
+        advanceUntilIdle()
+        assertTrue(events.contains(VideoEvent.RequestLogin))
+        collector.cancel()
+    }
+
+    @Test
+    fun `like is optimistic and rolls back on failure`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        assertEquals(10, vm.uiState.value.actionState.likeCount)
+
+        val gate = CompletableDeferred<AppResult<ActionState>>()
+        h.actions.toggleLikeHandler = { _, _, _, _ -> gate.await() }
+        vm.toggleLike()
+        runCurrent()
+        assertTrue(vm.uiState.value.actionState.liked)
+        assertEquals(11, vm.uiState.value.actionState.likeCount)
+
+        gate.complete(AppResult.Failure(AppError.NetworkUnavailable))
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.actionState.liked)
+        assertEquals(10, vm.uiState.value.actionState.likeCount)
+
+        h.isLoggedIn.value = false
+        advanceUntilIdle()
+        vm.toggleLike()
+        advanceUntilIdle()
+        assertEquals(1, h.actions.calls.size)
+    }
+
+    @Test
+    fun `comment like is optimistic and rolls back on failure`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        val comment = vm.uiState.value.commentsPreview.single()
+        assertEquals(7, comment.likeCount)
+
+        val gate = CompletableDeferred<AppResult<CommentInteraction>>()
+        h.comments.toggleLikeHandler = { _, _, _, _ -> gate.await() }
+        vm.toggleCommentLike(comment)
+        runCurrent()
+        assertTrue(vm.uiState.value.commentsPreview.single().liked)
+        assertEquals(8, vm.uiState.value.commentsPreview.single().likeCount)
+
+        gate.complete(AppResult.Failure(AppError.NetworkUnavailable))
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.commentsPreview.single().liked)
+        assertEquals(7, vm.uiState.value.commentsPreview.single().likeCount)
+
+        h.comments.toggleLikeHandler = { _, _, liked, count ->
+            AppResult.Success(CommentInteraction(liked = !liked, likeCount = count + 1))
+        }
+        vm.toggleCommentLike(vm.uiState.value.commentsPreview.single())
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.commentsPreview.single().liked)
+        assertEquals(8, vm.uiState.value.commentsPreview.single().likeCount)
+    }
+
+    @Test
+    fun `comment send keeps draft on failure clears on success and gates login`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        vm.openComments()
+        advanceUntilIdle()
+        assertTrue(vm.commentSheet.value.visible)
+        assertEquals(1, vm.commentSheet.value.items.size)
+
+        vm.setCommentSort(VideoCommentSort.Latest)
+        advanceUntilIdle()
+        assertEquals(3, h.comments.pagers.size)
+        assertEquals(VideoCommentSort.Latest, h.comments.pagers.last().second)
+
+        h.comments.sendHandler = { _, _, _, _ -> AppResult.Failure(AppError.NetworkUnavailable) }
+        vm.setCommentDraft("我的评论")
+        vm.sendComment()
+        advanceUntilIdle()
+        assertEquals("我的评论", vm.commentSheet.value.draft)
+        assertNotNull(vm.commentSheet.value.sendError)
+        assertFalse(vm.commentSheet.value.sending)
+
+        h.comments.sendHandler = { _, content, _, _ -> AppResult.Success(testComment(rpid = 999L, content = content)) }
+        vm.sendComment()
+        advanceUntilIdle()
+        assertEquals("", vm.commentSheet.value.draft)
+        assertNull(vm.commentSheet.value.sendError)
+        assertNull(vm.commentSheet.value.replyTarget)
+
+        h.isLoggedIn.value = false
+        advanceUntilIdle()
+        vm.setCommentDraft("需要登录")
+        vm.sendComment()
+        advanceUntilIdle()
+        assertEquals(UiNextAction.Login, vm.commentSheet.value.sendError?.nextAction)
+    }
+
+    @Test
+    fun `page switch cancels previous resolve and keeps single load`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val gate = CompletableDeferred<Unit>()
+        h.resolver.handler = { request ->
+            if (request.cid == 1001L) gate.await()
+            AppResult.Success(
+                ResolvedPlayback(
+                    media = PlayableMedia.Progressive("https://example.invalid/${request.cid}.mp4", audioUrl = null),
+                    durationMs = 600_000L,
+                ),
+            )
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        assertTrue(h.engine.loaded.isEmpty())
+        assertTrue(h.engine.pauseCalls >= 1)
+
+        val page2 = testDetail().pages[1]
+        vm.selectPage(page2)
+        advanceUntilIdle()
+        assertEquals(1, h.engine.loaded.size)
+        val media = h.engine.loaded.single().media as PlayableMedia.Progressive
+        assertTrue(media.videoUrl.contains("1002"))
+        assertEquals(1002L, vm.uiState.value.selectedCid)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, h.engine.loaded.size)
+        assertEquals(2, h.resolver.requests.size)
+    }
+
+    @Test
+    fun `syncRoute switches page within same video`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        vm.syncRoute(VideoRoute("BV1test00001", cid = 1002L, page = 2))
+        advanceUntilIdle()
+
+        assertEquals(1002L, vm.uiState.value.selectedCid)
+        assertEquals(2, vm.uiState.value.selectedPage)
+        assertEquals(1002L, h.resolver.requests.last().cid)
+    }
+
+    @Test
+    fun `timeline marks expose skip button and auto skip only when opted in`() = runTest(mainRule.dispatcher) {
+        val sponsor = TimelineMark(
+            startMs = 10_000L,
+            endMs = 20_000L,
+            kind = TimelineMarkKind.Sponsor,
+            label = "赞助",
+            source = TimelineMarkSource.SponsorBlock,
+        )
+        val manual = VideoTestHarness()
+        manual.resolver.handler = {
+            AppResult.Success(
+                ResolvedPlayback(
+                    media = PlayableMedia.Progressive("https://example.invalid/v.mp4", audioUrl = null),
+                    durationMs = 600_000L,
+                    timelineMarks = listOf(sponsor),
+                ),
+            )
+        }
+        val manualVm = createViewModel(manual)
+        advanceUntilIdle()
+        manual.engine.emitReady()
+        advanceUntilIdle()
+        manual.nowMs = 12_000L
+        manual.engine.emitPosition(12_000L)
+        advanceUntilIdle()
+
+        assertEquals(sponsor, manualVm.skippableMark.value)
+        assertTrue(manual.engine.seekCalls.isEmpty())
+        manualVm.skipCurrentMark()
+        assertEquals(listOf(20_000L), manual.engine.seekCalls)
+
+        val auto = VideoTestHarness(
+            settings = FakeSettingsRepository(
+                AppPreferences(timeline = TimelinePreferences(autoSkipCategories = setOf(SkipCategory.Sponsor))),
+            ),
+        )
+        auto.resolver.handler = {
+            AppResult.Success(
+                ResolvedPlayback(
+                    media = PlayableMedia.Progressive("https://example.invalid/v.mp4", audioUrl = null),
+                    durationMs = 600_000L,
+                    timelineMarks = listOf(sponsor),
+                ),
+            )
+        }
+        val events = mutableListOf<VideoEvent>()
+        val autoVm = createViewModel(auto)
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { autoVm.events.collect { events += it } }
+        advanceUntilIdle()
+        auto.engine.emitReady()
+        advanceUntilIdle()
+        auto.nowMs = 12_000L
+        auto.engine.emitPosition(12_000L)
+        advanceUntilIdle()
+
+        assertTrue(auto.engine.seekCalls.contains(20_000L))
+        assertTrue(events.contains(VideoEvent.Message("已跳过：赞助")))
+        collector.cancel()
+    }
+
+    @Test
+    fun `subtitle toggle enables preferred track and loads cues`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness(
+            settings = FakeSettingsRepository(AppPreferences(subtitles = SubtitlePreferences(enabled = false))),
+        )
+        h.resolver.handler = { request ->
+            AppResult.Success(
+                ResolvedPlayback(
+                    media = PlayableMedia.Progressive("https://example.invalid/${request.cid}.mp4", audioUrl = null),
+                    durationMs = 600_000L,
+                    subtitles = listOf(SubtitleTrack(1L, "zh-CN", "中文", "https://example.invalid/zh.json")),
+                ),
+            )
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        assertEquals(1, vm.uiState.value.subtitleTracks.size)
+        assertFalse(vm.uiState.value.subtitlesEnabled)
+
+        vm.toggleSubtitles()
+        advanceUntilIdle()
+
+        assertTrue(vm.subtitleState.value.enabled)
+        assertEquals("zh-CN", vm.subtitleState.value.selectedTrack?.lan)
+        assertEquals(1, h.subtitleLoader.calls)
+        assertTrue(h.settings.state.value.subtitles.enabled)
+    }
+
+    @Test
+    fun `onCleared releases engine`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+
+        releaseViewModel(vm)
+        advanceUntilIdle()
+
+        assertEquals(1, h.engine.releaseCalls)
+        assertTrue(vm.playerState.value is PlayerState.Released)
+    }
+
+    @Test
+    fun `open video loads new detail and resets per item state`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        h.detailSource.handler = { bvid, _ ->
+            AppResult.Success(testDetail(bvid = bvid, aid = if (bvid == "BV1test00001") 100L else 200L))
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+
+        vm.openVideo("BV1other0001")
+        advanceUntilIdle()
+
+        assertEquals("BV1other0001", vm.uiState.value.bvid)
+        assertEquals(2, h.engine.loaded.size)
+        assertTrue(h.engine.pauseCalls >= 1)
+        assertEquals(2, h.danmaku.prefetchCalls.size)
+    }
+}

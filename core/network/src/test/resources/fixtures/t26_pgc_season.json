@@ -1,0 +1,19 @@
+{
+  "code": 0,
+  "message": "success",
+  "result": {
+    "season_id": 40001,
+    "title": "合成番剧",
+    "cover": "//i0.hdslb.com/bfs/bangumi/cover.jpg",
+    "rating": {"score": 9.6},
+    "evaluate": "合成简介",
+    "total": 2,
+    "publish": {"is_finish": 1},
+    "episodes": [
+      {"ep_id": 50001, "cid": 60001, "aid": 0, "title": "第1话", "long_title": "序幕", "pub_time": 1700000000, "status": 2},
+      {"ep_id": 50002, "cid": 60002, "title": "第2话", "long_title": "终章", "pub_time": 1700600000, "status": 2}
+    ],
+    "rights": {"allow_demand": 0, "allow_dm": 1, "allow_download": 0, "area_limit": 1, "is_preview": 1},
+    "unknown_future": 1
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "code": 0,
+  "message": "success",
+  "result": {
+    "video_info": {
+      "quality": 80,
+      "accept_quality": [80, 64],
+      "is_preview": 0,
+      "is_drm": 1,
+      "dash": {
+        "duration": 1440,
+        "video": [{"id": 80, "baseUrl": "https://upos.example.invalid/v.m4s", "bandwidth": 1000, "mimeType": "video/mp4", "codecs": "avc1.640032", "width": 1920, "height": 1080}],
+        "audio": []
+      }
+    },
+    "unknown_future": true
+  }
+}

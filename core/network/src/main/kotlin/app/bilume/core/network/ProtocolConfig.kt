@@ -1,0 +1,110 @@
+package app.bilume.core.network
+
+/**
+ * B 站网页协议常量集中处（docs/technical-design.md §5.1）。
+ *
+ * 线上若捕获到新的 WBI 表、bili_ticket 密钥或端点，只需修改本文件并更新单测。
+ */
+object ProtocolConfig {
+    const val API_BASE = "https://api.bilibili.com"
+    const val PASSPORT_BASE = "https://passport.bilibili.com"
+    const val WWW_BASE = "https://www.bilibili.com"
+    const val COOKIE_DOMAIN = "bilibili.com"
+
+    /**
+     * 桌面网页 UA。未由本项目线上验证；缺失或使用异常 UA 易触发 -352 风控。
+     */
+    const val DEFAULT_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/131.0.0.0 Safari/537.36"
+    const val DEFAULT_REFERER = "https://www.bilibili.com/"
+    const val DEFAULT_ORIGIN = "https://www.bilibili.com"
+
+    const val CONNECT_TIMEOUT_MS = 10_000L
+    const val REQUEST_TIMEOUT_MS = 15_000L
+    const val SOCKET_TIMEOUT_MS = 15_000L
+
+    /** 媒体/CDN 请求单独的超时：流式读取允许更长，且不设整次调用总时限。 */
+    const val CDN_CONNECT_TIMEOUT_MS = 10_000L
+    const val CDN_READ_TIMEOUT_MS = 30_000L
+    const val CDN_WRITE_TIMEOUT_MS = 15_000L
+    const val CDN_CALL_TIMEOUT_MS = 0L
+
+    const val MAX_GET_RETRIES = 2
+    val GET_RETRY_BACKOFF_MS: List<Long> = listOf(300L, 900L)
+    const val GET_RETRY_JITTER_MAX_MS = 100L
+
+    /** WBI 重排表，64 项，覆盖 0..63。来源于公开文档镜像（2026-01-25 前）。 */
+    val WBI_MIXIN_KEY_ENC_TAB: List<Int> = listOf(
+        46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+        27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+        37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+        22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+    )
+
+    const val WBI_KEY_TTL_MS = 24L * 60L * 60L * 1000L
+
+    const val BILI_TICKET_KEY_ID = "ec02"
+    const val BILI_TICKET_HMAC_SECRET = "XgwSnGZ1p"
+    const val BILI_TICKET_TTL_SECONDS = 259_200L
+
+    const val CODE_NOT_LOGGED_IN = -101
+    const val CODE_CSRF_FAILED = -111
+    val LOGIN_REQUIRED_CODES: Set<Int> = setOf(CODE_NOT_LOGGED_IN, CODE_CSRF_FAILED)
+    val RISK_CONTROL_CODES: Set<Int> = setOf(-352, -412, -799)
+    val NOT_FOUND_CODES: Set<Int> = setOf(-404, 62_002, 62_004)
+    const val CODE_FORBIDDEN = -403
+
+    const val LOGIN_SOURCE_WEB = "main_web"
+    const val LOGIN_SOURCE_MINI = "main_mini"
+    const val GEETEST_SECCODE_SUFFIX = "|jordan"
+
+    /**
+     * 端点路径。api 前缀使用 [API_BASE]，passport 前缀使用 [PASSPORT_BASE]。
+     */
+    object Paths {
+        const val NAV = "/x/web-interface/nav"
+        const val FINGER_SPI = "/x/frontend/finger/spi"
+        const val WEB_TICKET = "/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket"
+
+        const val QR_GENERATE = "/x/passport-login/web/qrcode/generate"
+        const val QR_POLL = "/x/passport-login/web/qrcode/poll"
+        const val CAPTCHA = "/x/passport-login/captcha"
+        const val PASSWORD_KEY = "/x/passport-login/web/key"
+        const val PASSWORD_LOGIN = "/x/passport-login/web/login"
+        const val SMS_COUNTRY_LIST = "/web/generic/country/list"
+        const val SMS_SEND = "/x/passport-login/web/sms/send"
+        const val SMS_LOGIN = "/x/passport-login/web/login/sms"
+        const val RISK_CAPTCHA = "/x/safecenter/captcha/pre"
+        const val RISK_SMS_SEND = "/x/safecenter/common/sms/send"
+        const val RISK_TEL_VERIFY = "/x/safecenter/login/tel/verify"
+        const val EXCHANGE_COOKIE = "/x/passport-login/web/exchange_cookie"
+        const val COOKIE_INFO = "/x/passport-login/web/cookie/info"
+        const val COOKIE_REFRESH = "/x/passport-login/web/cookie/refresh"
+        const val COOKIE_CONFIRM = "/x/passport-login/web/confirm/refresh"
+
+        const val FEED_RECOMMEND = "/x/web-interface/wbi/index/top/feed/rcmd"
+        const val POPULAR = "/x/web-interface/popular"
+        const val VIDEO_VIEW = "/x/web-interface/view"
+        const val PLAY_URL = "/x/player/wbi/playurl"
+        const val PLAYER_V2 = "/x/player/wbi/v2"
+        const val DANMAKU_SEGMENT = "/x/v2/dm/web/seg.so"
+        const val DANMAKU_SEGMENT_WBI = "/x/v2/dm/wbi/web/seg.so"
+        const val SEARCH_TYPE = "/x/web-interface/wbi/search/type"
+        const val SEARCH_ALL = "/x/web-interface/wbi/search/all/v2"
+        const val DYNAMIC_FEED = "/x/polymer/web-dynamic/v1/feed/all"
+        const val COMMENTS_MAIN = "/x/v2/reply/wbi/main"
+        const val REPLIES = "/x/v2/reply/reply"
+        const val SPACE_ACC_INFO = "/x/space/wbi/acc/info"
+        const val SPACE_ARC_SEARCH = "/x/space/wbi/arc/search"
+        const val FAV_FOLDERS = "/x/v3/fav/folder/created/list-all"
+        const val FAV_ITEMS = "/x/v3/fav/resource/list"
+        const val HISTORY_CURSOR = "/x/web-interface/history/cursor"
+        const val HEARTBEAT = "/x/click-interface/web/heartbeat"
+
+        // 以下端点为 T26 抓包冻结候选（docs/research-2026-12-22/login-pgc.md §4），不默认启用。
+        const val PGC_SEASON = "/pgc/view/web/season"
+        const val PGC_SECTION = "/pgc/web/season/section"
+        const val PGC_PLAY_URL = "/pgc/player/web/v2/playurl"
+    }
+}

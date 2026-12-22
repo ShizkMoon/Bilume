@@ -1,0 +1,574 @@
+package app.bilume.core.auth
+
+import app.bilume.core.common.ApiErrorKind
+import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
+import app.bilume.core.common.toAppError
+import app.bilume.core.datastore.SessionData
+import app.bilume.core.datastore.SessionManager
+import app.bilume.core.network.BiliApi
+import app.bilume.core.network.CaptchaInfo
+import app.bilume.core.network.CookieStore
+import app.bilume.core.network.GeetestResult
+import app.bilume.core.network.LoginResult
+import app.bilume.core.network.NavState
+import app.bilume.core.network.ProtocolConfig
+import app.bilume.core.network.QrPoll
+import app.bilume.core.network.QrPollStatus
+import app.bilume.core.network.RiskCaptcha
+import app.bilume.core.network.RiskSmsSendResult
+import app.bilume.core.network.RiskTelVerify
+import app.bilume.core.network.SmsCountries
+import app.bilume.core.network.SmsSendResult
+import app.bilume.core.network.loginRequired
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * [AuthRepository] 默认实现（docs/PRD.md AUTH-01..AUTH-10、docs/technical-design.md §5.1/§5.9）。
+ *
+ * 构造器注入 [BiliApi]、[SessionManager]、[CookieStore] 与 [GeetestSolver]，便于用 fake 测试。
+ * [cookieStore] 必须与网络层 `BiliCookieJar`、[SessionManager] 使用同一持久化存储，登录后
+ * Cookie 由 jar 自动写回，本类在保存会话时把 Cookie 快照同步进 [SessionData]。
+ */
+class DefaultAuthRepository(
+    private val api: BiliApi,
+    private val sessionManager: SessionManager,
+    private val cookieStore: CookieStore,
+    private val geetestSolver: GeetestSolver = NativeGeetestSolver(),
+) : AuthRepository {
+    private val _authState = MutableStateFlow<AuthState>(AuthState.Unknown)
+    override val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
+    // ---- 会话恢复与登出 ----
+
+    override suspend fun restore() {
+        val session = sessionManager.load()
+        val storedCookies = cookieStore.readAll()
+        if (session == null && storedCookies.isEmpty()) {
+            _authState.value = AuthState.Guest
+            return
+        }
+        val effectiveCookies = storedCookies.ifEmpty { session?.cookies.orEmpty() }
+        if (effectiveCookies.isEmpty()) {
+            clearSession()
+            return
+        }
+        if (storedCookies.isEmpty()) {
+            cookieStore.writeAll(effectiveCookies)
+        }
+        val cached = session?.toLoggedInOrNull()
+        if (cached != null) {
+            _authState.value = AuthState.Refreshing
+        }
+        val nav = callApi { api.nav() }
+        when (nav) {
+            is AppResult.Failure -> {
+                if (isLoginRequired(nav.error)) {
+                    clearSession()
+                } else {
+                    _authState.value = cached ?: AuthState.Guest
+                }
+            }
+
+            is AppResult.Success -> {
+                val state = nav.value
+                if (state.isLogin && state.mid > 0) {
+                    val merged = SessionData(
+                        mid = state.mid,
+                        uname = state.uname,
+                        avatarUrl = state.face,
+                        accessKey = session?.accessKey,
+                        refreshToken = session?.refreshToken,
+                        cookies = cookieStore.readAll().ifEmpty { effectiveCookies },
+                    )
+                    sessionManager.save(merged)
+                    _authState.value = state.toAuthState()
+                } else {
+                    clearSession()
+                }
+            }
+        }
+    }
+
+    override suspend fun logout() {
+        clearSession()
+    }
+
+    override suspend fun handleAuthError(error: AppError): Boolean {
+        if (!isLoginRequired(error)) return false
+        clearSession()
+        return true
+    }
+
+    // ---- 扫码登录 ----
+
+    override suspend fun requestQrLogin(): AppResult<QrLoginTicket> =
+        when (val result = callApi { api.qrGenerate() }) {
+            is AppResult.Failure -> result
+            is AppResult.Success -> {
+                val generated = result.value
+                if (generated.url.isBlank() || generated.qrcodeKey.isBlank()) {
+                    AppResult.Failure(
+                        AppError.Parse(
+                            ProtocolConfig.Paths.QR_GENERATE,
+                            "qrcode/generate 响应缺少 url 或 qrcode_key",
+                        ),
+                    )
+                } else {
+                    AppResult.Success(QrLoginTicket(qrUrl = generated.url, key = generated.qrcodeKey))
+                }
+            }
+        }
+
+    override suspend fun pollQrLogin(key: String): QrLoginState {
+        if (key.isBlank()) {
+            return QrLoginState.Error(
+                AppError.Api(-400, "qrcode_key 不能为空", ApiErrorKind.Unknown),
+            )
+        }
+        return when (val result = callApi { api.qrPoll(key) }) {
+            is AppResult.Failure -> QrLoginState.Error(result.error)
+            is AppResult.Success -> mapQrPoll(result.value)
+        }
+    }
+
+    override suspend fun awaitQrLogin(
+        ticket: QrLoginTicket,
+        pollIntervalMs: Long,
+        timeoutMs: Long,
+        onState: suspend (QrLoginState) -> Unit,
+    ): QrLoginState {
+        val interval = pollIntervalMs.coerceAtLeast(1L)
+        var lastNotified: QrLoginState? = null
+        suspend fun notify(state: QrLoginState) {
+            if (state != lastNotified) {
+                lastNotified = state
+                onState(state)
+            }
+        }
+
+        val terminal = withTimeoutOrNull(timeoutMs.coerceAtLeast(0L)) {
+            var finalState: QrLoginState? = null
+            while (finalState == null) {
+                val state = pollQrLogin(ticket.key)
+                notify(state)
+                when (state) {
+                    QrLoginState.Confirmed, QrLoginState.Expired, is QrLoginState.Error -> finalState = state
+                    QrLoginState.Waiting, QrLoginState.Scanned -> delay(interval)
+                }
+            }
+            finalState
+        }
+        if (terminal != null) return terminal
+        val expired = QrLoginState.Expired
+        notify(expired)
+        return expired
+    }
+
+    private suspend fun mapQrPoll(poll: QrPoll): QrLoginState = when (poll.code) {
+        QR_CODE_EXPIRED -> QrLoginState.Expired
+        QR_CODE_SCANNED -> QrLoginState.Scanned
+        QR_CODE_NOT_SCANNED -> QrLoginState.Waiting
+        0 -> confirmQrLogin(poll)
+        else -> when (poll.status) {
+            QrPollStatus.Expired -> QrLoginState.Expired
+            QrPollStatus.Scanned -> QrLoginState.Scanned
+            QrPollStatus.NotScanned -> QrLoginState.Waiting
+            QrPollStatus.Success -> confirmQrLogin(poll)
+            QrPollStatus.Unknown -> QrLoginState.Error(
+                AppError.Api(
+                    code = poll.code,
+                    message = poll.message.ifBlank { "未知扫码状态：${poll.code}" },
+                    kind = ApiErrorKind.Unknown,
+                ),
+            )
+        }
+    }
+
+    private suspend fun confirmQrLogin(poll: QrPoll): QrLoginState =
+        when (val outcome = completeLogin(refreshToken = poll.refreshToken)) {
+            is AuthResult.Success -> QrLoginState.Confirmed
+            is AuthResult.Failure -> QrLoginState.Error(outcome.error.toAppError())
+        }
+
+    // ---- 密码与短信登录 ----
+
+    override suspend fun getCaptcha(): AppResult<CaptchaInfo> = callApi { api.captcha() }
+
+    override suspend fun loginByPassword(
+        username: String,
+        password: String,
+        geetest: GeetestResult?,
+        keep: Boolean,
+        goUrl: String?,
+    ): AuthResult<AuthSession> {
+        if (username.isBlank() || password.isEmpty()) {
+            return AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.ParameterInvalid,
+                    error = AppError.Api(-653, "用户名或密码不能为空", ApiErrorKind.Unknown),
+                    message = "用户名或密码不能为空",
+                ),
+            )
+        }
+        val solved = when (val geetestResult = resolveGeetest(geetest)) {
+            is AuthResult.Failure -> return geetestResult
+            is AuthResult.Success -> geetestResult.value
+        }
+        val key = when (val keyResult = callApi { api.passwordKey() }) {
+            is AppResult.Failure -> return AuthResult.Failure(keyResult.error.toTypedAuthError())
+            is AppResult.Success -> keyResult.value
+        }
+        if (key.hash.isBlank() || key.key.isBlank()) {
+            return AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.KeyError,
+                    error = AppError.Parse(ProtocolConfig.Paths.PASSWORD_KEY, "web/key 缺少 hash 或 key"),
+                    message = "登录公钥无效",
+                ),
+            )
+        }
+        val login = callApi {
+            api.passwordLogin(
+                username = username,
+                password = password,
+                geetest = solved,
+                passwordKey = key,
+                keep = keep,
+                goUrl = goUrl,
+            )
+        }
+        return handleLoginResult(login)
+    }
+
+    override suspend fun getSmsCountries(): AppResult<SmsCountries> = callApi { api.smsCountryList() }
+
+    override suspend fun sendSmsCode(
+        cid: String,
+        tel: String,
+        geetest: GeetestResult?,
+        source: String,
+    ): AuthResult<SmsSendResult> {
+        if (cid.isBlank() || tel.isBlank()) {
+            return AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.PhoneInvalid,
+                    error = AppError.Api(1002, "手机号或区号不能为空", ApiErrorKind.Unknown),
+                    message = "手机号或区号不能为空",
+                ),
+            )
+        }
+        val solved = when (val geetestResult = resolveGeetest(geetest)) {
+            is AuthResult.Failure -> return geetestResult
+            is AuthResult.Success -> geetestResult.value
+        }
+        val sent = callApi { api.smsSend(cid = cid, tel = tel, geetest = solved, source = source) }
+        return when (sent) {
+            is AppResult.Failure -> AuthResult.Failure(sent.error.toTypedAuthError())
+            is AppResult.Success -> {
+                if (sent.value.captchaKey.isBlank()) {
+                    AuthResult.Failure(
+                        AuthError.TypedError(
+                            kind = AuthErrorKind.Parse,
+                            error = AppError.Parse(ProtocolConfig.Paths.SMS_SEND, "sms/send 缺少 captcha_key"),
+                            message = "短信发送响应无效",
+                        ),
+                    )
+                } else {
+                    AuthResult.Success(sent.value)
+                }
+            }
+        }
+    }
+
+    override suspend fun loginBySms(
+        cid: String,
+        tel: String,
+        code: String,
+        captchaKey: String,
+        source: String,
+        keep: Boolean,
+        goUrl: String?,
+    ): AuthResult<AuthSession> {
+        if (cid.isBlank() || tel.isBlank() || code.isBlank() || captchaKey.isBlank()) {
+            return AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.ParameterInvalid,
+                    error = AppError.Api(-653, "区号、手机号、验证码与 captcha_key 不能为空", ApiErrorKind.Unknown),
+                    message = "短信登录参数不完整",
+                ),
+            )
+        }
+        val login = callApi {
+            api.smsLogin(
+                cid = cid,
+                tel = tel,
+                code = code,
+                captchaKey = captchaKey,
+                source = source,
+                keep = keep,
+                goUrl = goUrl,
+            )
+        }
+        return handleLoginResult(login)
+    }
+
+    // ---- 会话刷新 ----
+
+    override suspend fun refreshCookieIfNeeded(): AppResult<Unit> {
+        val previous = _authState.value
+        if (previous !is AuthState.LoggedIn) {
+            return AppResult.Failure(AppError.LoginRequired)
+        }
+        _authState.value = AuthState.Refreshing
+        val refreshed = when (val result = callApi { api.cookieRefresh() }) {
+            is AppResult.Failure -> {
+                if (isLoginRequired(result.error)) clearSession() else _authState.value = previous
+                return result
+            }
+
+            is AppResult.Success -> result.value
+        }
+        val nav = callApi { api.nav() }
+        return when (nav) {
+            is AppResult.Failure -> {
+                if (isLoginRequired(nav.error)) clearSession() else _authState.value = previous
+                nav
+            }
+
+            is AppResult.Success -> {
+                val state = nav.value
+                if (!state.isLogin || state.mid <= 0) {
+                    clearSession()
+                    AppResult.Failure(AppError.LoginRequired)
+                } else {
+                    val existing = sessionManager.load()
+                    sessionManager.save(
+                        SessionData(
+                            mid = state.mid,
+                            uname = state.uname,
+                            avatarUrl = state.face,
+                            accessKey = existing?.accessKey,
+                            refreshToken = refreshed.info.refreshToken ?: existing?.refreshToken,
+                            cookies = cookieStore.readAll().ifEmpty { existing?.cookies.orEmpty() },
+                        ),
+                    )
+                    _authState.value = state.toAuthState()
+                    AppResult.Success(Unit)
+                }
+            }
+        }
+    }
+
+    override suspend fun refreshToken(): AppResult<Unit> = refreshCookieIfNeeded()
+
+    // ---- 风控二次验证原始能力 ----
+
+    override suspend fun riskCaptcha(): AppResult<RiskCaptcha> = callApi { api.riskCaptcha() }
+
+    override suspend fun riskSmsSend(
+        tmpCode: String,
+        recaptchaToken: String,
+        geeChallenge: String,
+        geeValidate: String,
+        geeSeccode: String,
+    ): AppResult<RiskSmsSendResult> = callApi {
+        api.riskSmsSend(
+            tmpCode = tmpCode,
+            recaptchaToken = recaptchaToken,
+            geeChallenge = geeChallenge,
+            geeValidate = geeValidate,
+            geeSeccode = geeSeccode,
+        )
+    }
+
+    override suspend fun riskTelVerify(
+        tmpCode: String,
+        captchaKey: String,
+        code: String,
+        requestId: String,
+    ): AppResult<RiskTelVerify> = callApi {
+        api.riskTelVerify(
+            tmpCode = tmpCode,
+            captchaKey = captchaKey,
+            code = code,
+            requestId = requestId,
+        )
+    }
+
+    override suspend fun exchangeRiskCookie(code: String): AuthResult<AuthSession> {
+        if (code.isBlank()) {
+            return AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.ParameterInvalid,
+                    error = AppError.Api(-653, "风控校验 code 不能为空", ApiErrorKind.Unknown),
+                    message = "风控校验码不能为空",
+                ),
+            )
+        }
+        return when (val exchange = callApi { api.exchangeCookie(code) }) {
+            is AppResult.Failure -> AuthResult.Failure(exchange.error.toTypedAuthError())
+            is AppResult.Success -> completeLogin(refreshToken = null)
+        }
+    }
+
+    // ---- 内部流程 ----
+
+    private suspend fun resolveGeetest(provided: GeetestResult?): AuthResult<GeetestResult> {
+        if (provided != null) return AuthResult.Success(provided)
+        val captcha = when (val result = getCaptcha()) {
+            is AppResult.Failure -> return AuthResult.Failure(result.error.toTypedAuthError())
+            is AppResult.Success -> result.value
+        }
+        val solved = try {
+            geetestSolver.solve(captcha)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            GeetestSolveResult.Failed(error = throwable.toAppError(), message = throwable.message)
+        }
+        return when (solved) {
+            is GeetestSolveResult.Solved -> AuthResult.Success(solved.result)
+            is GeetestSolveResult.Unsupported -> AuthResult.Failure(
+                AuthError.CaptchaRequired(
+                    captcha = captcha,
+                    reason = solved.reason,
+                    solverUnavailable = true,
+                ),
+            )
+
+            is GeetestSolveResult.Failed -> AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.GeetestFailed,
+                    error = solved.error ?: AppError.Unknown(null),
+                    message = solved.message,
+                ),
+            )
+
+            GeetestSolveResult.Cancelled -> AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.Cancelled,
+                    error = AppError.Unknown(null),
+                    message = "极验已取消",
+                ),
+            )
+        }
+    }
+
+    private suspend fun handleLoginResult(result: AppResult<LoginResult>): AuthResult<AuthSession> =
+        when (result) {
+            is AppResult.Failure -> AuthResult.Failure(result.error.toTypedAuthError())
+            is AppResult.Success -> {
+                val login = result.value
+                if (login.requiresRiskChallenge) {
+                    AuthResult.Failure(
+                        AuthError.TypedError(
+                            kind = AuthErrorKind.RiskChallenge,
+                            error = AppError.Api(
+                                code = 0,
+                                message = login.message ?: "登录环境存在风险，需要二次验证",
+                                kind = ApiErrorKind.RiskControl,
+                            ),
+                            message = login.message,
+                        ),
+                    )
+                } else {
+                    completeLogin(refreshToken = login.refreshToken)
+                }
+            }
+        }
+
+    /**
+     * 登录成功后的统一收尾：确认 Cookie 已由 CookieJar 写回，nav 校验后保存会话并更新状态。
+     * 任何失败都不假装登录成功；-101/-111 清除全部会话。
+     */
+    private suspend fun completeLogin(refreshToken: String?): AuthResult<AuthSession> {
+        val cookies = cookieStore.readAll()
+        if (cookies.isEmpty()) {
+            return AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.SessionInvalid,
+                    error = AppError.LoginRequired,
+                    message = "登录成功但未收到 Cookie",
+                ),
+            )
+        }
+        val nav = when (val result = callApi { api.nav() }) {
+            is AppResult.Failure -> {
+                if (isLoginRequired(result.error)) clearSession()
+                return AuthResult.Failure(result.error.toTypedAuthError())
+            }
+
+            is AppResult.Success -> result.value
+        }
+        if (!nav.isLogin || nav.mid <= 0) {
+            clearSession()
+            return AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.SessionInvalid,
+                    error = AppError.LoginRequired,
+                    message = "登录校验未通过",
+                ),
+            )
+        }
+        val existing = sessionManager.load()
+        val currentCookies = cookieStore.readAll().ifEmpty { cookies }
+        val session = SessionData(
+            mid = nav.mid,
+            uname = nav.uname,
+            avatarUrl = nav.face,
+            accessKey = existing?.accessKey,
+            refreshToken = refreshToken ?: existing?.refreshToken,
+            cookies = currentCookies,
+        )
+        sessionManager.save(session)
+        _authState.value = nav.toAuthState()
+        return AuthResult.Success(
+            AuthSession(
+                mid = nav.mid,
+                uname = nav.uname,
+                avatarUrl = nav.face.ifBlank { null },
+            ),
+        )
+    }
+
+    private fun clearSession() {
+        sessionManager.logout()
+        _authState.value = AuthState.Guest
+    }
+
+    private suspend fun <T> callApi(block: suspend () -> AppResult<T>): AppResult<T> = try {
+        block()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (throwable: Throwable) {
+        AppResult.Failure(throwable.toAppError())
+    }
+
+    private fun isLoginRequired(error: AppError): Boolean = when (error) {
+        is AppError.Api -> error.loginRequired
+        AppError.LoginRequired -> true
+        else -> false
+    }
+
+    private fun SessionData.toLoggedInOrNull(): AuthState.LoggedIn? =
+        if (mid > 0) {
+            AuthState.LoggedIn(mid = mid, uname = uname, avatarUrl = avatarUrl.ifBlank { null })
+        } else {
+            null
+        }
+
+    private fun NavState.toAuthState(): AuthState.LoggedIn =
+        AuthState.LoggedIn(mid = mid, uname = uname, avatarUrl = face.ifBlank { null })
+
+    private companion object {
+        const val QR_CODE_EXPIRED = 86038
+        const val QR_CODE_SCANNED = 86090
+        const val QR_CODE_NOT_SCANNED = 86101
+    }
+}

@@ -1,0 +1,14 @@
+{
+  "code": 0,
+  "message": "success",
+  "result": {
+    "main_section": {
+      "episodes": [
+        {"id": 50001, "ep_id": 50001, "cid": 60001, "title": "第1话", "long_title": "序幕", "status": 2, "badge": "会员", "badge_type": 1, "badge_info": "仅大会员"}
+      ]
+    },
+    "section": [
+      {"type": 1, "title": "预告", "episodes": [{"id": 50090, "cid": 60090, "title": "预告片", "status": 2}]}
+    ]
+  }
+}

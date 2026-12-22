@@ -1,0 +1,115 @@
+package app.bilume.core.data.action
+
+import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class RecordingActionApi(
+    var fail: Boolean = false,
+    var gate: CompletableDeferred<Unit>? = null,
+) : ActionApi {
+    val calls = ArrayList<String>()
+
+    override suspend fun like(bvid: String, aid: Long, liked: Boolean): AppResult<Unit> {
+        calls += "like:$bvid:$liked"
+        gate?.await()
+        return if (fail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
+    }
+
+    override suspend fun coin(bvid: String, aid: Long, count: Int): AppResult<Unit> {
+        calls += "coin:$bvid:$count"
+        return if (fail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
+    }
+
+    override suspend fun favorite(bvid: String, aid: Long, favorite: Boolean, folderId: Long?): AppResult<Unit> {
+        calls += "favorite:$bvid:$favorite:$folderId"
+        return if (fail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
+    }
+
+    override suspend fun follow(mid: Long, follow: Boolean): AppResult<Unit> {
+        calls += "follow:$mid:$follow"
+        return if (fail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
+    }
+
+    override suspend fun forward(bvid: String, aid: Long, content: String?): AppResult<Unit> {
+        calls += "forward:$bvid:$content"
+        return if (fail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
+    }
+}
+
+class ActionRepositoryTest {
+    @Test
+    fun toggleLike_failureRollsBackOptimisticState() = runTest {
+        val api = RecordingActionApi(fail = true)
+        val repository = ActionRepository(api)
+        val defaults = ActionState(liked = false, likeCount = 10)
+
+        val result = repository.toggleLike(bvid = "BV1", aid = 1L, currentLiked = false, currentLikeCount = 10)
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(listOf("like:BV1:true"), api.calls)
+        val state = repository.videoState("BV1", defaults)
+        assertFalse(state.liked)
+        assertEquals(10, state.likeCount)
+    }
+
+    @Test
+    fun toggleLike_successUpdatesStateAndEmitsInvalidation() = runTest {
+        val api = RecordingActionApi()
+        val repository = ActionRepository(api)
+        val invalidations = ArrayList<ActionInvalidation>()
+        val collector = backgroundScope.async {
+            repository.invalidations.collect { invalidations += it }
+        }
+        testScheduler.runCurrent()
+
+        val result = repository.toggleLike("BV1", 1L, currentLiked = false, currentLikeCount = 10)
+
+        val state = (result as AppResult.Success).value
+        assertTrue(state.liked)
+        assertEquals(11, state.likeCount)
+        testScheduler.runCurrent()
+        assertEquals(listOf(ActionInvalidation.Video("BV1", ActionKind.Like)), invalidations)
+        assertEquals(state, repository.videoState("BV1"))
+        collector.cancel()
+    }
+
+    @Test
+    fun duplicateInFlightLike_isIgnored() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = RecordingActionApi(gate = gate)
+        val repository = ActionRepository(api)
+
+        val first = async { repository.toggleLike("BV1", 1L, false, 10) }
+        testScheduler.runCurrent()
+        val second = repository.toggleLike("BV1", 1L, false, 10)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+
+        assertTrue(first.await() is AppResult.Success)
+        assertTrue(second is AppResult.Success)
+        assertEquals(listOf("like:BV1:true"), api.calls)
+    }
+
+    @Test
+    fun coinAndFavoriteFailureRollBack() = runTest {
+        val api = RecordingActionApi(fail = true)
+        val repository = ActionRepository(api)
+
+        assertTrue(repository.addCoin("BV1", 1L, count = 2, currentCoinCount = 5) is AppResult.Failure)
+        assertTrue(repository.toggleFavorite("BV1", 1L, currentFavorited = false, currentFavoriteCount = 3) is AppResult.Failure)
+        assertTrue(repository.toggleFollow(42L, currentFollowing = false, currentFollowerCount = 7) is AppResult.Failure)
+        assertTrue(repository.forward("BV1", 1L, "转发", currentForwardCount = 1) is AppResult.Failure)
+
+        assertEquals(5, repository.videoState("BV1", ActionState(coinCount = 5)).coinCount)
+        assertFalse(repository.videoState("BV1", ActionState(favorited = false)).favorited)
+        assertFalse(repository.userState(42L, ActionState(followed = false)).followed)
+        assertFalse(repository.videoState("BV1", ActionState(forwarded = false)).forwarded)
+    }
+}

@@ -1,0 +1,24 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "session_list": [
+      {
+        "session_id": "s-1",
+        "talker_id": 900000020,
+        "account_info": {"name": "对方用户", "face": "//i0.hdslb.com/bfs/face/peer.jpg"},
+        "last_msg": {"timestamp": 1700001234, "content": "{\"text\":\"最后一条消息\"}"},
+        "unread_count": 2,
+        "unknown_future": 1
+      },
+      {
+        "session_id": "s-2",
+        "talker_id": 900000021,
+        "account_info": {"name": "卡片用户"},
+        "last_msg": {"timestamp": 1700001000, "summary": "摘要文本", "msg_type": 6},
+        "unread_style": {"count": 1}
+      }
+    ],
+    "unknown_top": true
+  }
+}

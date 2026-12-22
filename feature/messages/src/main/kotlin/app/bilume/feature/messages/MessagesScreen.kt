@@ -1,0 +1,682 @@
+package app.bilume.feature.messages
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.bilume.core.auth.AuthState
+import app.bilume.core.data.message.MessageRepository
+import app.bilume.core.designsystem.BilumeIcon
+import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
+import app.bilume.core.designsystem.BilumeSkeleton
+import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.BilumeTheme
+import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.LocalBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.BilumeCard
+import app.bilume.core.model.MessageState
+import app.bilume.core.ui.StatusPage
+import app.bilume.core.ui.StatusPageState
+import app.bilume.core.ui.UiMessage
+import app.bilume.core.ui.UiNextAction
+import app.bilume.core.ui.UserAvatar
+import kotlinx.coroutines.flow.StateFlow
+
+/** 会话列表交互回调集合。 */
+@Stable
+internal class MessagesActions(
+    val onRefresh: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+    val onLogin: () -> Unit = {},
+    val onConversationClick: (String) -> Unit = {},
+    val onSelectConversation: (String?) -> Unit = {},
+)
+
+/**
+ * 私信页公开入口：由调用方提供 [MessageRepository] 与全局登录态。
+ *
+ * 创建并持有 [MessagesViewModel]。单列时点击会话通过 [onConversationClick] 回传 sessionId；
+ * Expanded 及以上宽度使用列表/线程两栏，线程 ViewModel 由本页按选中会话创建。
+ * 未登录或访客显示登录引导并通过 [onLogin] 返回登录入口。
+ *
+ * @param repository 私信仓库。
+ * @param authState 全局登录态。
+ * @param onLogin 登录引导回调。
+ * @param onConversationClick 单列模式点击会话回调，参数为 sessionId。
+ * @param modifier 页面布局修饰符。
+ */
+@Composable
+fun MessagesScreen(
+    repository: MessageRepository,
+    authState: StateFlow<AuthState>,
+    onLogin: () -> Unit,
+    onConversationClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val viewModel: MessagesViewModel = viewModel(
+        factory = MessagesViewModel.factory(repository = repository, authState = authState),
+    )
+    MessagesScreen(
+        viewModel = viewModel,
+        onLogin = onLogin,
+        onConversationClick = onConversationClick,
+        modifier = modifier,
+    )
+}
+
+/** 私信页公开入口：由调用方提供 [MessagesViewModel]，便于预览与测试。 */
+@Composable
+fun MessagesScreen(
+    viewModel: MessagesViewModel,
+    onLogin: () -> Unit,
+    onConversationClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val conversations = (state.content as? MessagesContent.Conversations)?.items
+    val selectedPeerName = conversations
+        ?.firstOrNull { it.sessionId == selectedSessionId }
+        ?.peerName
+    val paneThreadViewModel: MessageThreadViewModel = viewModel(
+        key = "messages-pane-thread",
+        factory = viewModel.threadViewModelFactory(),
+    )
+    val paneThreadState by paneThreadViewModel.uiState.collectAsStateWithLifecycle()
+    val currentOnLogin by rememberUpdatedState(onLogin)
+    val currentOnConversationClick by rememberUpdatedState(onConversationClick)
+    val listActions = remember(viewModel) {
+        MessagesActions(
+            onRefresh = viewModel::refresh,
+            onRetry = viewModel::retry,
+            onLogin = { currentOnLogin() },
+            onConversationClick = { sessionId -> currentOnConversationClick(sessionId) },
+            onSelectConversation = { selectedSessionId = it },
+        )
+    }
+    val threadActions = remember(paneThreadViewModel) {
+        MessageThreadActions(
+            onDraftChange = paneThreadViewModel::onDraftChange,
+            onSend = paneThreadViewModel::onSend,
+            onRetryLoad = paneThreadViewModel::retryLoad,
+            onRetryMessage = paneThreadViewModel::retryMessage,
+            onDiscardMessage = paneThreadViewModel::discardMessage,
+        )
+    }
+    LaunchedEffect(selectedSessionId, selectedPeerName) {
+        paneThreadViewModel.openSession(
+            sessionId = selectedSessionId,
+            peerName = selectedPeerName,
+        )
+    }
+    MessagesScreenContent(
+        state = state,
+        modifier = modifier,
+        actions = listActions,
+        threadState = paneThreadState.takeIf { selectedSessionId != null && it.sessionId == selectedSessionId },
+        selectedSessionId = selectedSessionId,
+        threadActions = threadActions,
+    )
+}
+
+@Composable
+internal fun MessagesScreenContent(
+    state: MessagesUiState,
+    modifier: Modifier = Modifier,
+    actions: MessagesActions = MessagesActions(),
+    threadState: MessageThreadUiState? = null,
+    selectedSessionId: String? = null,
+    threadActions: MessageThreadActions = MessageThreadActions(),
+) {
+    val widthClass = currentBilumeWidthClass
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = { BilumeMediumFlexibleTopAppBar(title = "消息") },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding(),
+        ) {
+            when (val content = state.content) {
+                MessagesContent.Loading -> MessagesLoading(widthClass)
+
+                MessagesContent.LoggedOut -> LoginRequiredState(
+                    onLogin = actions.onLogin,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                MessagesContent.GateUnavailable -> StatusPage(
+                    state = StatusPageState.Error(
+                        title = MSG_GATE_TITLE,
+                        description = MSG_GATE_DESCRIPTION,
+                        canRetry = true,
+                    ),
+                    onRetry = actions.onRetry,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                MessagesContent.Empty -> StatusPage(
+                    state = StatusPageState.Empty(
+                        title = MSG_EMPTY_TITLE,
+                        description = MSG_EMPTY_DESCRIPTION,
+                        icon = BilumeIcons.Chat,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                is MessagesContent.Error -> StatusPage(
+                    state = content.message.toMessagesStatusState(),
+                    onRetry = if (content.message.canRetry) actions.onRetry else null,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                is MessagesContent.Conversations -> ConversationsRoute(
+                    content = content,
+                    state = state,
+                    widthClass = widthClass,
+                    actions = actions,
+                    threadState = threadState,
+                    selectedSessionId = selectedSessionId,
+                    threadActions = threadActions,
+                )
+            }
+        }
+    }
+}
+
+private fun UiMessage.toMessagesStatusState(): StatusPageState =
+    if (nextAction == UiNextAction.CheckNetwork) {
+        StatusPageState.Offline(title = title, description = description, canRetry = canRetry)
+    } else {
+        StatusPageState.Error(title = title, description = description, canRetry = canRetry)
+    }
+
+@Composable
+private fun ConversationsRoute(
+    content: MessagesContent.Conversations,
+    state: MessagesUiState,
+    widthClass: BilumeWidthClass,
+    actions: MessagesActions,
+    threadState: MessageThreadUiState?,
+    selectedSessionId: String?,
+    threadActions: MessageThreadActions,
+) {
+    val twoPane = widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
+    if (!twoPane) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 840.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = widthClass.horizontalPadding),
+            ) {
+                ConversationPane(
+                    content = content,
+                    isRefreshing = state.isRefreshing,
+                    refreshError = state.refreshError,
+                    selectedSessionId = null,
+                    onRefresh = actions.onRefresh,
+                    onRetry = actions.onRetry,
+                    onConversationClick = { sessionId -> actions.onConversationClick(sessionId) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        return
+    }
+    val paneWidth = if (widthClass == BilumeWidthClass.Expanded) 320.dp else 360.dp
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 1280.dp)
+                .fillMaxSize()
+                .padding(horizontal = widthClass.horizontalPadding),
+        ) {
+            ConversationPane(
+                content = content,
+                isRefreshing = state.isRefreshing,
+                refreshError = state.refreshError,
+                selectedSessionId = selectedSessionId,
+                onRefresh = actions.onRefresh,
+                onRetry = actions.onRetry,
+                onConversationClick = { sessionId -> actions.onSelectConversation(sessionId) },
+                modifier = Modifier
+                    .width(paneWidth)
+                    .fillMaxHeight(),
+            )
+            Spacer(Modifier.width(BilumeSpacing.SectionGap))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            ) {
+                val selected = content.items.firstOrNull { it.sessionId == selectedSessionId }
+                if (selected == null) {
+                    SelectionPlaceholder(modifier = Modifier.fillMaxSize())
+                } else {
+                    val paneState = threadState?.takeIf { it.sessionId == selected.sessionId }
+                        ?: MessageThreadUiState(
+                            sessionId = selected.sessionId,
+                            peerName = selected.peerName,
+                            content = MessageThreadContent.Loading,
+                        )
+                    MessageThreadPane(
+                        state = paneState,
+                        actions = threadActions,
+                        onLogin = actions.onLogin,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConversationPane(
+    content: MessagesContent.Conversations,
+    isRefreshing: Boolean,
+    refreshError: UiMessage?,
+    selectedSessionId: String?,
+    onRefresh: () -> Unit,
+    onRetry: () -> Unit,
+    onConversationClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        refreshError?.let { message ->
+            RefreshErrorBanner(
+                message = message,
+                onRetry = onRetry,
+                modifier = Modifier.padding(bottom = BilumeSpacing.ListItemGap),
+            )
+        }
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = BilumeSpacing.ListItemGap),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+            ) {
+                items(content.items, key = { it.sessionId }) { item ->
+                    ConversationRow(
+                        item = item,
+                        selected = selectedSessionId != null && item.sessionId == selectedSessionId,
+                        onClick = { onConversationClick(item.sessionId) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationRow(
+    item: ConversationUi,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val stateText = buildString {
+        if (selected) append("已选中")
+        if (item.unreadCount > 0) {
+            if (isNotEmpty()) append("，")
+            append("${item.unreadCount} 条未读")
+        }
+    }.ifEmpty { "无未读" }
+    BilumeCard(
+        onClick = onClick,
+        color = if (selected) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { stateDescription = stateText },
+        contentPadding = PaddingValues(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UserAvatar(
+                url = item.avatarUrl,
+                name = item.peerName,
+                size = 40.dp,
+                contentDescription = null,
+            )
+            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item.peerName,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    item.timeLabel?.let { timeLabel ->
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = timeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item.preview,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (item.unreadCount > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Badge(modifier = Modifier.clearAndSetSemantics {}) {
+                            Text(
+                                text = if (item.unreadCount > 99) "99+" else item.unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessagesLoading(widthClass: BilumeWidthClass) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxWidth()
+                .padding(horizontal = widthClass.horizontalPadding, vertical = BilumeSpacing.ListItemGap)
+                .clearAndSetSemantics { contentDescription = "正在加载私信" },
+            verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+        ) {
+            repeat(4) {
+                BilumeCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BilumeSkeleton(
+                            modifier = Modifier.size(40.dp),
+                            shape = CircleShape,
+                        )
+                        Spacer(Modifier.width(BilumeSpacing.ListItemGap))
+                        Column(modifier = Modifier.weight(1f)) {
+                            BilumeSkeleton(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.4f)
+                                    .height(16.dp),
+                                shape = MaterialTheme.shapes.small,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            BilumeSkeleton(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.8f)
+                                    .height(14.dp),
+                                shape = MaterialTheme.shapes.small,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LoginRequiredState(
+    onLogin: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    StatusPage(
+        state = StatusPageState.Empty(
+            title = MSG_LOGIN_TITLE,
+            description = MSG_LOGIN_DESCRIPTION,
+            icon = BilumeIcons.Lock,
+            actionLabel = "去登录",
+        ),
+        onRetry = onLogin,
+        modifier = modifier.fillMaxSize(),
+    )
+}
+
+@Composable
+private fun SelectionPlaceholder(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BilumeIcon(
+                icon = BilumeIcons.Chat,
+                contentDescription = null,
+                size = 40.dp,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "选择一个会话",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "从左侧列表选择会话，查看消息并继续对话",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private val previewConversations = listOf(
+    ConversationUi(
+        sessionId = "s1",
+        peerName = "示例 UP 主",
+        avatarUrl = "",
+        preview = "下期视频已经剪好，先发你预览一下。",
+        timeLabel = "刚刚",
+        unreadCount = 3,
+    ),
+    ConversationUi(
+        sessionId = "s2",
+        peerName = "未知用户",
+        avatarUrl = "",
+        preview = "暂无消息",
+        timeLabel = "昨天",
+        unreadCount = 0,
+    ),
+    ConversationUi(
+        sessionId = "s3",
+        peerName = "较长的昵称用于预览单行省略效果",
+        avatarUrl = "",
+        preview = "这条消息摘要较长，用于验证单行省略不会挤压右侧未读徽标。",
+        timeLabel = "09-18",
+        unreadCount = 120,
+    ),
+)
+
+private val previewThread = MessageThreadUiState(
+    sessionId = "s1",
+    peerName = "示例 UP 主",
+    content = MessageThreadContent.Loaded(
+        bubbles = listOf(
+            MessageBubbleUi(
+                key = "preview-1",
+                text = "下期视频已经剪好，先发你预览一下。",
+                state = MessageState.Sent,
+                isOwn = false,
+                timeLabel = "14:30",
+                localId = null,
+            ),
+            MessageBubbleUi(
+                key = "preview-2",
+                text = "收到，我看到第一版了，节奏很好。",
+                state = MessageState.Sent,
+                isOwn = true,
+                timeLabel = null,
+                localId = null,
+            ),
+        ),
+    ),
+    draftText = "草稿示例",
+    isSending = false,
+    sendError = null,
+)
+
+@Composable
+private fun MessagesPreview(
+    widthClass: BilumeWidthClass,
+    state: MessagesUiState,
+    selectedSessionId: String? = null,
+    threadState: MessageThreadUiState? = null,
+) {
+    BilumeTheme(dynamicColor = false) {
+        CompositionLocalProvider(LocalBilumeWidthClass provides widthClass) {
+            MessagesScreenContent(
+                state = state,
+                actions = MessagesActions(),
+                threadState = threadState,
+                selectedSessionId = selectedSessionId,
+                threadActions = MessageThreadActions(),
+            )
+        }
+    }
+}
+
+@Preview(name = "私信 Compact 列表", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+private fun MessagesCompactPreview() {
+    MessagesPreview(
+        widthClass = BilumeWidthClass.Compact,
+        state = MessagesUiState(content = MessagesContent.Conversations(previewConversations)),
+    )
+}
+
+@Preview(name = "私信 Expanded 两栏", widthDp = 1280, heightDp = 900, showBackground = true)
+@Composable
+private fun MessagesExpandedPreview() {
+    MessagesPreview(
+        widthClass = BilumeWidthClass.Expanded,
+        state = MessagesUiState(content = MessagesContent.Conversations(previewConversations)),
+        selectedSessionId = "s1",
+        threadState = previewThread,
+    )
+}
+
+@Preview(name = "私信门禁", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+private fun MessagesGatePreview() {
+    MessagesPreview(
+        widthClass = BilumeWidthClass.Compact,
+        state = MessagesUiState(content = MessagesContent.GateUnavailable),
+    )
+}
+
+@Preview(name = "私信登录引导", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+private fun MessagesLoggedOutPreview() {
+    MessagesPreview(
+        widthClass = BilumeWidthClass.Compact,
+        state = MessagesUiState(content = MessagesContent.LoggedOut),
+    )
+}
+
+@Preview(name = "私信空态", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+private fun MessagesEmptyPreview() {
+    MessagesPreview(
+        widthClass = BilumeWidthClass.Compact,
+        state = MessagesUiState(content = MessagesContent.Empty),
+    )
+}

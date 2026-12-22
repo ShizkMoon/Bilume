@@ -1,0 +1,14 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "messages": [
+      {"msg_key": "m-1", "session_id": "s-1", "sender_uid": 900000020, "timestamp": 1700001234, "msg_type": 1, "content": "纯文本消息"},
+      {"msg_key": "m-2", "session_id": "s-1", "sender_uid": 900000000, "timestamp": 1700001235, "msg_type": 6, "content": "{\"title\":\"卡片\"}"},
+      {"msg_key": "m-3", "session_id": "s-1", "sender_uid": 900000000, "timestamp": 1700001236, "msg_type": 99, "content": "未来类型"}
+    ],
+    "next_cursor": "cursor-2",
+    "has_more": true,
+    "unknown_future": true
+  }
+}

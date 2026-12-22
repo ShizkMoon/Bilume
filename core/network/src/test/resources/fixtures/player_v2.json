@@ -1,0 +1,17 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "subtitle": {
+      "subtitles": [
+        {"lan": "zh-CN", "lan_doc": "中文（简体）", "subtitle_url": "//aisubtitle.hdslb.com/bfs/ai_subtitle/test.json", "id": 111}
+      ]
+    },
+    "view_points": [
+      {"type": 2, "from": 0, "to": 60, "content": "开场", "imgUrl": "", "logoUrl": ""},
+      {"type": 1, "from": 60, "to": 120, "content": "正片", "imgUrl": "//i0.hdslb.com/bfs/vp/1.jpg"}
+    ],
+    "unknown_extra": true
+  }
+}
