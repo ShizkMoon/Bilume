@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -19,12 +19,15 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeState
+import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.TimelineMarkKind
 import app.bilume.core.player.TimelineMarkSource
@@ -38,18 +41,12 @@ fun VideoTimelineSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge.copy(
-            bottomStart = CornerSize(0.dp),
-            bottomEnd = CornerSize(0.dp),
-        ),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -75,11 +72,15 @@ fun VideoTimelineSheet(
                 )
             }
             if (marks.isEmpty()) {
-                Text(
-                    text = "当前视频没有时间轴节点",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
+                BilumeStateMessage(
+                    state = BilumeState.Empty(
+                        title = "当前视频没有时间轴节点",
+                        description = "视频没有提供章节或空降信息",
+                        icon = BilumeIcons.History,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 200.dp, max = 260.dp),
                 )
             } else {
                 LazyColumn(
@@ -87,7 +88,7 @@ fun VideoTimelineSheet(
                         .fillMaxWidth()
                         .weight(1f, fill = false),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 16.dp,
+                        horizontal = 8.dp,
                         vertical = 8.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -101,10 +102,12 @@ fun VideoTimelineSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
+                                .clip(MaterialTheme.shapes.medium)
                                 .clickable {
                                     onSeek(mark.startMs)
                                     onDismiss()
                                 }
+                                .padding(horizontal = 12.dp)
                                 .semantics {
                                     contentDescription = "跳转到 ${formatPlaybackTime(mark.startMs)} ${mark.label}"
                                 },
@@ -124,7 +127,7 @@ fun VideoTimelineSheet(
                                 )
                                 Text(
                                     text = mark.kind.defaultLabel(),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }

@@ -18,9 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ListItemDefaults
@@ -258,6 +258,8 @@ private fun ProfileTopAppBar(
                         DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
+                            modifier = Modifier.widthIn(min = 160.dp),
+                            shape = MaterialTheme.shapes.large,
                         ) {
                             DropdownMenuItem(
                                 text = {
@@ -270,6 +272,7 @@ private fun ProfileTopAppBar(
                                     menuExpanded = false
                                     actions.onLogoutClick()
                                 },
+                                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
                             )
                         }
                     }
@@ -332,7 +335,7 @@ private fun GuestAccountCard(onLogin: () -> Unit) {
         ) {
             Surface(
                 modifier = Modifier.size(64.dp),
-                shape = MaterialTheme.shapes.largeIncreased,
+                shape = CircleShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             ) {
@@ -623,14 +626,21 @@ private fun ProfileTabs(
         modifier = Modifier.fillMaxWidth(),
     ) {
         ProfileTab.entries.forEach { tab ->
+            val selected = selectedTab == tab
             Tab(
-                selected = selectedTab == tab,
+                selected = selected,
                 onClick = { onTabSelected(tab) },
                 modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = {
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        style = if (selected) {
+                            MaterialTheme.typography.titleSmallEmphasized
+                        } else {
+                            MaterialTheme.typography.titleSmall
+                        },
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -647,8 +657,9 @@ private fun ProfileSidebarNav(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         ProfileTab.entries.forEachIndexed { index, tab ->
+            val selected = selectedTab == tab
             SegmentedListItem(
-                selected = selectedTab == tab,
+                selected = selected,
                 onClick = { onTabSelected(tab) },
                 shapes = ListItemDefaults.segmentedShapes(
                     index = index,
@@ -664,7 +675,11 @@ private fun ProfileSidebarNav(
                 content = {
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = if (selected) {
+                            MaterialTheme.typography.titleSmallEmphasized
+                        } else {
+                            MaterialTheme.typography.titleSmall
+                        },
                     )
                 },
             )
@@ -815,19 +830,12 @@ private fun LogoutConfirmDialog(
             )
         },
         confirmButton = {
-            TextButton(
+            BilumeButton(
+                text = if (state.isLoggingOut) "正在退出…" else "退出登录",
                 onClick = actions.onLogoutConfirm,
                 enabled = !state.isLoggingOut,
-                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                ),
-            ) {
-                Text(
-                    text = if (state.isLoggingOut) "正在退出…" else "退出登录",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+                style = BilumeButtonStyle.Destructive,
+            )
         },
         dismissButton = {
             TextButton(
@@ -837,12 +845,14 @@ private fun LogoutConfirmDialog(
             ) {
                 Text(
                     text = "取消",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
@@ -870,19 +880,12 @@ private fun ClearHistoryConfirmDialog(
             )
         },
         confirmButton = {
-            TextButton(
+            BilumeButton(
+                text = if (state.isClearingHistory) "正在清空…" else "清空",
                 onClick = actions.onConfirmClearHistory,
                 enabled = !state.isClearingHistory,
-                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                ),
-            ) {
-                Text(
-                    text = if (state.isClearingHistory) "正在清空…" else "清空",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+                style = BilumeButtonStyle.Destructive,
+            )
         },
         dismissButton = {
             TextButton(
@@ -892,12 +895,14 @@ private fun ClearHistoryConfirmDialog(
             ) {
                 Text(
                     text = "取消",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

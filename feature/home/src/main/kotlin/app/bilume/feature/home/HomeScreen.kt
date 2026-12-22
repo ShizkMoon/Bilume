@@ -1,5 +1,16 @@
 package app.bilume.feature.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -50,7 +62,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -67,11 +81,13 @@ import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.ui.DurationBadge
 import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.StatusPage
@@ -90,8 +106,12 @@ private val ContinueWatchingBadgeInset: Dp = 6.dp
 private const val ContinueWatchingCoverAspectRatio: Float = 16f / 10f
 private val RefreshBannerMinHeight: Dp = 48.dp
 private val HomeTopBarHeight: Dp = 64.dp
-private val HomeSearchPillHeight: Dp = 48.dp
+private val HomeSearchPillHeight: Dp = 56.dp
+private val HomeSearchPillMaxWidth: Dp = 720.dp
+private val HomeSearchPillHorizontalPadding: Dp = 24.dp
+private val HomeSearchPillIconGap: Dp = 12.dp
 private val HomeTopBarEndInset: Dp = 12.dp
+private val ContinueWatchingProgressHeight: Dp = 10.dp
 private const val SearchPillLabel: String = "搜索视频、UP 主"
 private const val ProfileEntryLabel: String = "我的"
 
@@ -105,6 +125,9 @@ private const val ContentTypeSection = "home:section"
 private const val ContentTypeFooter = "home:footer"
 private const val ContentTypeStatus = "home:status"
 private const val ContentTypeContinueCard = "home:continue-card"
+
+/** 首页 Feed 区当前展示的结构状态，用于在骨架、错误、空态与内容之间淡入淡出。 */
+private enum class FeedContentState { Loading, Error, Empty, Content }
 
 /** 固定列数：Compact 1、Medium 2、Expanded 3、Large 4、XL 5，不使用自适应列数。 */
 internal fun homeFeedColumns(widthClass: BilumeWidthClass): Int = when (widthClass) {
@@ -236,8 +259,9 @@ internal fun HomeScreenContent(
     val widthClass = currentBilumeWidthClass
     val horizontalPadding = widthClass.horizontalPadding
     val selectedTab = state.selectedTab
-    val selectedFeed = state.feed(selectedTab)
     val saveableStateHolder = rememberSaveableStateHolder()
+    val reduceMotion = rememberReduceMotion()
+    val motionScheme = MaterialTheme.motionScheme
 
     BilumeSurface(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -262,19 +286,41 @@ internal fun HomeScreenContent(
                         selectedTab = selectedTab,
                         onTabSelected = onTabSelected,
                     )
-                    saveableStateHolder.SaveableStateProvider(selectedTab.key) {
-                        TabFeed(
-                            feed = selectedFeed,
-                            continueWatching = state.continueWatching,
-                            onRefresh = { onRefresh(selectedTab) },
-                            onRetryRefresh = { onRetryRefresh(selectedTab) },
-                            onRetryLoadMore = { onRetryLoadMore(selectedTab) },
-                            onVisibleItemChanged = { lastVisibleIndex ->
-                                onVisibleItemChanged(selectedTab, lastVisibleIndex)
-                            },
-                            onVideoClick = onVideoClick,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            if (reduceMotion) {
+                                fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis)) togetherWith
+                                    fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
+                            } else {
+                                val forward = targetState.ordinal >= initialState.ordinal
+                                val enter = slideInHorizontally(motionScheme.defaultSpatialSpec()) { width ->
+                                    if (forward) width / 4 else -width / 4
+                                } + fadeIn(motionScheme.fastEffectsSpec())
+                                val exit = slideOutHorizontally(motionScheme.defaultSpatialSpec()) { width ->
+                                    if (forward) -width / 4 else width / 4
+                                } + fadeOut(motionScheme.fastEffectsSpec())
+                                (enter togetherWith exit) using SizeTransform(clip = false)
+                            }
+                        },
+                        contentKey = { it },
+                        label = "HomeTabContent",
+                    ) { tab ->
+                        saveableStateHolder.SaveableStateProvider(tab.key) {
+                            TabFeed(
+                                feed = state.feed(tab),
+                                continueWatching = state.continueWatching,
+                                onRefresh = { onRefresh(tab) },
+                                onRetryRefresh = { onRetryRefresh(tab) },
+                                onRetryLoadMore = { onRetryLoadMore(tab) },
+                                onVisibleItemChanged = { lastVisibleIndex ->
+                                    onVisibleItemChanged(tab, lastVisibleIndex)
+                                },
+                                onVideoClick = onVideoClick,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
             }
@@ -295,7 +341,7 @@ internal fun HomeScreenContent(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeTopBar(
+internal fun HomeTopBar(
     onSearch: () -> Unit,
     onProfile: () -> Unit,
     modifier: Modifier = Modifier,
@@ -317,12 +363,18 @@ private fun HomeTopBar(
             )
         },
         title = {
-            HomeSearchPill(
-                onClick = onSearch,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp),
-            )
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                HomeSearchPill(
+                    onClick = onSearch,
+                    modifier = Modifier
+                        .padding(start = 4.dp)
+                        .widthIn(max = HomeSearchPillMaxWidth)
+                        .fillMaxWidth(),
+                )
+            }
         },
         actions = {
             Spacer(Modifier.width(HomeTopBarEndInset))
@@ -331,25 +383,32 @@ private fun HomeTopBar(
 }
 
 @Composable
-private fun HomeSearchPill(
+internal fun HomeSearchPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScale = BilumeMotion.pressScaleLayer(interactionSource = interactionSource)
     Surface(
         onClick = onClick,
         modifier = modifier
             .height(HomeSearchPillHeight)
-            .semantics { contentDescription = SearchPillLabel },
+            .then(pressScale)
+            .semantics {
+                role = Role.Button
+                contentDescription = SearchPillLabel
+            },
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        interactionSource = interactionSource,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = HomeSearchPillHorizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(HomeSearchPillIconGap),
         ) {
             BilumeIcon(
                 icon = BilumeIcons.Search,
@@ -420,45 +479,74 @@ private fun TabFeed(
     val widthClass = currentBilumeWidthClass
     val columns = homeFeedColumns(widthClass)
     val horizontalPadding = widthClass.horizontalPadding
-    val fullError = feed.fullError
+    val reduceMotion = rememberReduceMotion()
+    val contentFade: FiniteAnimationSpec<Float> = if (reduceMotion) {
+        tween(BilumeMotion.ReducedMotionFadeMillis)
+    } else {
+        MaterialTheme.motionScheme.defaultEffectsSpec()
+    }
+    val contentState = when {
+        feed.loading -> FeedContentState.Loading
+        feed.fullError != null -> FeedContentState.Error
+        feed.isEmpty -> FeedContentState.Empty
+        else -> FeedContentState.Content
+    }
     PullToRefreshBox(
         isRefreshing = feed.refreshing,
         onRefresh = onRefresh,
         modifier = modifier,
     ) {
-        when {
-            feed.loading -> FeedSkeleton(
-                columns = columns,
-                horizontalPadding = horizontalPadding,
-                modifier = Modifier.fillMaxSize(),
-            )
+        Crossfade(
+            targetState = contentState,
+            modifier = Modifier.fillMaxSize(),
+            animationSpec = contentFade,
+            label = "HomeFeedContent",
+        ) { target ->
+            when (target) {
+                FeedContentState.Loading -> FeedSkeleton(
+                    columns = columns,
+                    horizontalPadding = horizontalPadding,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
-            fullError != null -> ScrollableStatus(
-                state = fullError.toStatusPageState(),
-                onRetry = onRetryRefresh,
-                modifier = Modifier.fillMaxSize(),
-            )
+                FeedContentState.Error -> {
+                    val fullError = feed.fullError
+                    if (fullError != null) {
+                        ScrollableStatus(
+                            state = fullError.toStatusPageState(),
+                            onRetry = onRetryRefresh,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        FeedSkeleton(
+                            columns = columns,
+                            horizontalPadding = horizontalPadding,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
 
-            feed.isEmpty -> ScrollableStatus(
-                state = StatusPageState.Empty(
-                    title = "还没有内容",
-                    description = "下拉刷新或稍后再试",
-                ),
-                onRetry = null,
-                modifier = Modifier.fillMaxSize(),
-            )
+                FeedContentState.Empty -> ScrollableStatus(
+                    state = StatusPageState.Empty(
+                        title = "还没有内容",
+                        description = "下拉刷新或稍后再试",
+                    ),
+                    onRetry = null,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
-            else -> FeedGrid(
-                feed = feed,
-                columns = columns,
-                horizontalPadding = horizontalPadding,
-                continueWatching = continueWatching,
-                onRetryRefresh = onRetryRefresh,
-                onRetryLoadMore = onRetryLoadMore,
-                onVisibleItemChanged = onVisibleItemChanged,
-                onVideoClick = onVideoClick,
-                modifier = Modifier.fillMaxSize(),
-            )
+                FeedContentState.Content -> FeedGrid(
+                    feed = feed,
+                    columns = columns,
+                    horizontalPadding = horizontalPadding,
+                    continueWatching = continueWatching,
+                    onRetryRefresh = onRetryRefresh,
+                    onRetryLoadMore = onRetryLoadMore,
+                    onVisibleItemChanged = onVisibleItemChanged,
+                    onVideoClick = onVideoClick,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
@@ -699,16 +787,48 @@ private fun ContinueWatchingCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                LinearProgressIndicator(
-                    progress = { continueWatchingProgress(item.progressFraction) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(MaterialTheme.shapes.extraSmall),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ContinueWatchingProgress(
+                    progress = item.progressFraction,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+    }
+}
+
+/**
+ * 继续观看进度：Expressive 波浪进度，Reduce Motion 时退回静态线性进度。
+ *
+ * 两种形态共用 10dp 高度容器，切换时卡片不跳位。
+ */
+@Composable
+private fun ContinueWatchingProgress(
+    progress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val clamped = continueWatchingProgress(progress)
+    Box(
+        modifier = modifier.height(ContinueWatchingProgressHeight),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (reduceMotion) {
+            LinearProgressIndicator(
+                progress = { clamped },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(MaterialTheme.shapes.extraSmall),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+        } else {
+            LinearWavyProgressIndicator(
+                progress = { clamped },
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
         }
     }
 }

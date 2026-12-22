@@ -1,6 +1,7 @@
 package app.bilume.feature.video
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,20 +21,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +97,7 @@ private val DANMAKU_SEND_MODES: List<Pair<DanmakuMode, String>> = listOf(
 )
 
 /** 弹幕设置 BottomSheet；每次修改立即回调，由 ViewModel 更新配置并持久化。 */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VideoDanmakuSettingsSheet(
     prefs: DanmakuPreferences,
@@ -100,18 +105,12 @@ fun VideoDanmakuSettingsSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge.copy(
-            bottomStart = CornerSize(0.dp),
-            bottomEnd = CornerSize(0.dp),
-        ),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -197,26 +196,30 @@ fun VideoDanmakuSettingsSheet(
             ) {
                 DANMAKU_TYPE_LABELS.forEach { (type, label) ->
                     val blocked = type in prefs.blockedTypes
-                    FilterChip(
-                        selected = blocked,
-                        onClick = {
-                            onUpdate { current ->
-                                current.copy(
-                                    blockedTypes = if (blocked) {
-                                        current.blockedTypes - type
-                                    } else {
-                                        current.blockedTypes + type
-                                    },
-                                )
+                    ToggleButton(
+                        checked = blocked,
+                        onCheckedChange = { checked ->
+                            if (checked != blocked) {
+                                onUpdate { current ->
+                                    current.copy(
+                                        blockedTypes = if (blocked) {
+                                            current.blockedTypes - type
+                                        } else {
+                                            current.blockedTypes + type
+                                        },
+                                    )
+                                }
                             }
                         },
-                        label = { Text(text = label, style = MaterialTheme.typography.labelLargeEmphasized) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .semantics {
                                 contentDescription = if (blocked) "取消屏蔽$label 弹幕" else "屏蔽$label 弹幕"
                             },
-                    )
+                    ) {
+                        Text(text = label, style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
                 }
             }
 
@@ -231,33 +234,38 @@ fun VideoDanmakuSettingsSheet(
             ) {
                 DANMAKU_COLOR_PRESETS.forEach { (name, rgb) ->
                     val blocked = rgb in prefs.blockedColors
-                    FilterChip(
-                        selected = blocked,
-                        onClick = {
-                            onUpdate { current ->
-                                current.copy(
-                                    blockedColors = if (blocked) {
-                                        current.blockedColors - rgb
-                                    } else {
-                                        current.blockedColors + rgb
-                                    },
-                                )
+                    ToggleButton(
+                        checked = blocked,
+                        onCheckedChange = { checked ->
+                            if (checked != blocked) {
+                                onUpdate { current ->
+                                    current.copy(
+                                        blockedColors = if (blocked) {
+                                            current.blockedColors - rgb
+                                        } else {
+                                            current.blockedColors + rgb
+                                        },
+                                    )
+                                }
                             }
                         },
-                        label = { Text(text = name, style = MaterialTheme.typography.labelLargeEmphasized) },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .background(Color(rgb), CircleShape),
-                            )
-                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .semantics {
                                 contentDescription = if (blocked) "取消屏蔽$name 弹幕" else "屏蔽$name 弹幕"
                             },
-                    )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(Color(rgb))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(text = name, style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
                 }
             }
 
@@ -294,23 +302,30 @@ private fun DanmakuSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.semantics { contentDescription = label },
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.semantics { contentDescription = label },
+            )
+        }
     }
 }
 
@@ -323,29 +338,39 @@ private fun DanmakuSliderRow(
     onValueChange: (Float) -> Unit,
     steps: Int = 0,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            steps = steps,
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics { contentDescription = "$label，$valueText" },
-        )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Slider(
+                value = value,
+                onValueChange = onValueChange,
+                valueRange = range,
+                steps = steps,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = "$label，$valueText" },
+            )
+        }
     }
 }
 
@@ -464,6 +489,7 @@ fun VideoDanmakuSendSheet(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 发送弹幕需要输入法，全屏展开避免半屏高度被键盘遮挡输入框。
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var text by rememberSaveable(cid) { mutableStateOf(state.draft?.content.orEmpty()) }
     var mode by rememberSaveable(cid) { mutableStateOf(state.draft?.mode ?: DanmakuMode.Scroll) }
@@ -485,13 +511,7 @@ fun VideoDanmakuSendSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge.copy(
-            bottomStart = CornerSize(0.dp),
-            bottomEnd = CornerSize(0.dp),
-        ),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -578,9 +598,8 @@ fun VideoDanmakuSendSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CircularProgressIndicator(
+                    CircularWavyProgressIndicator(
                         modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
                     )
                     Text(
                         text = "发送中…",
@@ -653,6 +672,7 @@ fun VideoDanmakuSendSheet(
                         text = ""
                         onClearDraft()
                     },
+                    shapes = ButtonDefaults.shapes(),
                     enabled = text.isNotEmpty() && !submitting,
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -673,16 +693,52 @@ fun VideoDanmakuSendSheet(
                         modifier = Modifier.heightIn(min = 48.dp),
                     )
                 } else {
-                    BilumeButton(
-                        text = if (submitting) "发送中…" else "发送",
-                        onClick = { onSend(text, mode) },
+                    DanmakuSendButton(
+                        submitting = submitting,
                         enabled = text.isNotBlank() && !submitting,
-                        style = BilumeButtonStyle.Primary,
-                        icon = BilumeIcons.Send,
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = { onSend(text, mode) },
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DanmakuSendButton(
+    submitting: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shapes = ButtonDefaults.shapes(),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+        modifier = Modifier.heightIn(min = 48.dp),
+    ) {
+        if (submitting) {
+            CircularWavyProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = LocalContentColor.current,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "发送中…",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+            )
+        } else {
+            BilumeIcon(
+                icon = BilumeIcons.Send,
+                contentDescription = null,
+                size = 18.dp,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "发送",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+            )
         }
     }
 }

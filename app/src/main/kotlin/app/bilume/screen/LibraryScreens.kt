@@ -5,11 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,6 +31,7 @@ import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTopAppBar
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
 import app.bilume.core.model.WatchLaterItem
@@ -341,22 +341,15 @@ private fun LibraryEmpty(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        StatusPage(
-            state = StatusPageState.Empty(title = title, description = description),
-            modifier = Modifier.weight(1f),
-        )
-        if (!loggedIn) {
-            app.bilume.core.designsystem.BilumeButton(
-                text = "登录",
-                onClick = onLogin,
-                modifier = Modifier.padding(bottom = 24.dp),
-            )
-        }
-    }
+    StatusPage(
+        state = StatusPageState.Empty(
+            title = title,
+            description = description,
+            actionLabel = if (loggedIn) null else "登录",
+        ),
+        modifier = modifier,
+        onRetry = if (loggedIn) null else onLogin,
+    )
 }
 
 @Composable
@@ -386,7 +379,7 @@ private fun LibraryRow(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMediumEmphasized,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -401,13 +394,21 @@ private fun LibraryRow(
             )
         }
         if (progress != null) {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .height(4.dp),
-            )
+            val reduceMotion = rememberReduceMotion()
+            val progressModifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+            if (reduceMotion) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = progressModifier,
+                )
+            } else {
+                LinearWavyProgressIndicator(
+                    progress = { progress },
+                    modifier = progressModifier,
+                )
+            }
         }
     }
 }

@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -36,6 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -51,13 +56,14 @@ import app.bilume.core.auth.AuthState
 import app.bilume.core.data.message.MessageRepository
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeTheme
-import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.model.MessageState
 import app.bilume.core.ui.StatusPage
@@ -154,7 +160,7 @@ internal fun MessageThreadScreenContent(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            BilumeTopAppBar(
+            BilumeMediumFlexibleTopAppBar(
                 title = state.peerName ?: "私信",
                 onNavigationClick = onBack,
             )
@@ -325,6 +331,7 @@ private fun ThreadWithComposer(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MessageComposer(
     state: MessageThreadUiState,
@@ -337,6 +344,7 @@ private fun MessageComposer(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
     ) {
+        val indicatorStroke = with(LocalDensity.current) { 2.dp.toPx() }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -368,18 +376,21 @@ private fun MessageComposer(
                 )
                 FilledIconButton(
                     onClick = onSend,
+                    shapes = IconButtonDefaults.shapes(),
                     enabled = state.draftText.isNotBlank() && !state.isSending,
                     modifier = Modifier
                         .size(BilumeSpacing.TouchTarget)
+                        .bilumeFocusBorder(IconButtonDefaults.filledShape)
                         .semantics {
                             contentDescription = if (state.isSending) "正在发送" else "发送"
                         },
                 ) {
                     if (state.isSending) {
-                        CircularProgressIndicator(
+                        CircularWavyProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = LocalContentColor.current,
-                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            trackColor = Color.Transparent,
+                            stroke = Stroke(width = indicatorStroke),
                         )
                     } else {
                         BilumeIcon(
@@ -434,6 +445,7 @@ private fun MessageBubbleRow(
     onDiscard: (String) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
+        val indicatorStroke = with(LocalDensity.current) { 2.dp.toPx() }
         bubble.timeLabel?.let { timeLabel ->
             Text(
                 text = timeLabel,
@@ -456,9 +468,19 @@ private fun MessageBubbleRow(
                 Surface(
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                     shape = if (bubble.isOwn) {
-                        MaterialTheme.shapes.largeIncreased
+                        RoundedCornerShape(
+                            topStart = 20.dp,
+                            topEnd = 20.dp,
+                            bottomStart = 20.dp,
+                            bottomEnd = 4.dp,
+                        )
                     } else {
-                        MaterialTheme.shapes.large
+                        RoundedCornerShape(
+                            topStart = 16.dp,
+                            topEnd = 16.dp,
+                            bottomStart = 4.dp,
+                            bottomEnd = 16.dp,
+                        )
                     },
                     color = if (bubble.isOwn) {
                         MaterialTheme.colorScheme.primaryContainer
@@ -473,7 +495,7 @@ private fun MessageBubbleRow(
                 ) {
                     Text(
                         text = bubble.text,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
@@ -481,10 +503,11 @@ private fun MessageBubbleRow(
                     MessageState.Sending -> {
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
+                            CircularWavyProgressIndicator(
+                                modifier = Modifier.size(16.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                strokeWidth = 2.dp,
+                                trackColor = Color.Transparent,
+                                stroke = Stroke(width = indicatorStroke),
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
@@ -556,7 +579,7 @@ internal fun MessageNotice(
             BilumeIcon(
                 icon = BilumeIcons.Warning,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.error,
             )
             Spacer(Modifier.width(8.dp))
             Column(

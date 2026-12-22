@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,8 +52,10 @@ import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.model.FavoriteFolder
 import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
@@ -844,6 +847,7 @@ private fun ProfileCover(
     durationLabel: String? = null,
 ) {
     val shape = MaterialTheme.shapes.medium
+    val reduceMotion = rememberReduceMotion()
     val density = LocalDensity.current
     val context = LocalPlatformContext.current
     var loadFailed by remember(url) { mutableStateOf(false) }
@@ -903,15 +907,25 @@ private fun ProfileCover(
             )
         }
         if (progress != null && progress > 0f) {
-            LinearProgressIndicator(
-                progress = { progress.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(3.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-            )
+            val clamped = progress.coerceIn(0f, 1f)
+            val progressModifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+            if (reduceMotion) {
+                LinearProgressIndicator(
+                    progress = { clamped },
+                    modifier = progressModifier.height(4.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+            } else {
+                LinearWavyProgressIndicator(
+                    progress = { clamped },
+                    modifier = progressModifier,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+            }
         }
         if (durationLabel != null) {
             Surface(

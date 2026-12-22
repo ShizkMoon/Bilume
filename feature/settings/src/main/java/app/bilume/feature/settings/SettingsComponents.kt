@@ -27,6 +27,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
@@ -295,7 +296,13 @@ internal fun <T> SettingsDropdownItem(
                 onValueChange = {},
                 readOnly = true,
                 singleLine = true,
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
                 textStyle = MaterialTheme.typography.bodyLargeEmphasized,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -305,7 +312,7 @@ internal fun <T> SettingsDropdownItem(
             ExposedDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.large,
             ) {
                 options.forEach { (value, text) ->
                     DropdownMenuItem(
@@ -314,6 +321,7 @@ internal fun <T> SettingsDropdownItem(
                             expanded = false
                             onSelect(value)
                         },
+                        modifier = Modifier.heightIn(min = 48.dp),
                         contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
                     )
                 }
@@ -551,10 +559,16 @@ internal fun <T> SettingsEntryEditorItem(
                 },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
                 textStyle = MaterialTheme.typography.bodyLarge,
                 isError = errorText != null,
-                label = { Text(inputLabel) },
+                label = { Text(inputLabel, style = MaterialTheme.typography.bodyLarge) },
                 supportingText = supportingText,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = keyboardType,

@@ -16,10 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +42,8 @@ import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeState
+import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.model.Comment
 
 /**
@@ -65,18 +67,13 @@ fun VideoCommentSheet(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 评论区底部有常驻输入框与长列表，收起为半屏会遮挡输入法，因此始终全屏展开。
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge.copy(
-            bottomStart = CornerSize(0.dp),
-            bottomEnd = CornerSize(0.dp),
-        ),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -108,26 +105,16 @@ fun VideoCommentSheet(
                         .fillMaxWidth(),
                 )
             } else if (state.initialized && state.items.isEmpty()) {
-                Column(
+                BilumeStateMessage(
+                    state = BilumeState.Empty(
+                        title = "还没有评论",
+                        description = "来说两句吧",
+                        icon = BilumeIcons.Chat,
+                    ),
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "还没有评论",
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    Text(
-                        text = "来说两句吧",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                        .fillMaxWidth(),
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier
@@ -260,9 +247,8 @@ private fun CommentLoadMoreFooter(
                 .padding(vertical = 12.dp),
             horizontalArrangement = Arrangement.Center,
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(24.dp),
-                strokeWidth = 2.dp,
+            CircularWavyProgressIndicator(
+                modifier = Modifier.size(32.dp),
             )
         }
     } else if (loadMoreError != null) {
@@ -294,28 +280,15 @@ private fun CommentErrorBlock(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        BilumeButton(
-            text = "重试",
-            onClick = onRetry,
-            style = app.bilume.core.designsystem.BilumeButtonStyle.Secondary,
-            modifier = Modifier.heightIn(min = 48.dp),
-        )
-    }
+    BilumeStateMessage(
+        state = BilumeState.Error(
+            title = message,
+            description = description,
+            canRetry = true,
+        ),
+        onRetry = onRetry,
+        modifier = modifier,
+    )
 }
 
 @Composable

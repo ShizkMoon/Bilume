@@ -18,6 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeSkeleton
@@ -27,7 +30,8 @@ import app.bilume.core.designsystem.currentBilumeWidthClass
 /**
  * 视频卡片骨架，尺寸与 [VideoCard] 对齐，数据到达时布局不跳动。
  *
- * 静态 tonal 形状，不做 shimmer。
+ * tonal 形状配合克制的透明度脉动，不做 shimmer；Reduce Motion 时保持静态。文字占位高度
+ * 按对应字阶的行高计算，与真实卡片在相同字体缩放下保持一致。
  */
 @Composable
 fun VideoCardSkeleton(
@@ -38,7 +42,7 @@ fun VideoCardSkeleton(
         VideoCardLayout.Grid -> BilumeCard(
             modifier = modifier,
             color = Color.Transparent,
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.largeIncreased,
             contentPadding = PaddingValues(0.dp),
         ) {
             BilumeSkeleton(
@@ -48,42 +52,19 @@ fun VideoCardSkeleton(
                 shape = MaterialTheme.shapes.medium,
             )
             Column(modifier = Modifier.padding(top = 8.dp)) {
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(14.dp),
-                    shape = MaterialTheme.shapes.extraSmall,
+                SkeletonTitleLines(
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    secondLineWidth = 0.7f,
                 )
-                Spacer(Modifier.height(6.dp))
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .fillMaxWidth(0.7f)
-                        .height(14.dp),
-                    shape = MaterialTheme.shapes.extraSmall,
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    BilumeSkeleton(
-                        modifier = Modifier
-                            .width(72.dp)
-                            .height(12.dp),
-                        shape = MaterialTheme.shapes.extraSmall,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    BilumeSkeleton(
-                        modifier = Modifier
-                            .width(48.dp)
-                            .height(12.dp),
-                        shape = MaterialTheme.shapes.extraSmall,
-                    )
-                }
+                Spacer(Modifier.height(4.dp))
+                SkeletonMetaRow()
             }
         }
 
         VideoCardLayout.List -> BilumeCard(
             modifier = modifier.fillMaxWidth(),
             color = Color.Transparent,
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.largeIncreased,
             contentPadding = PaddingValues(0.dp),
         ) {
             Row(
@@ -98,40 +79,71 @@ fun VideoCardSkeleton(
                     shape = MaterialTheme.shapes.medium,
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    BilumeSkeleton(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(16.dp),
-                        shape = MaterialTheme.shapes.extraSmall,
+                    SkeletonTitleLines(
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        secondLineWidth = 0.8f,
                     )
-                    Spacer(Modifier.height(6.dp))
-                    BilumeSkeleton(
-                        modifier = Modifier
-                            .fillMaxWidth(0.8f)
-                            .height(16.dp),
-                        shape = MaterialTheme.shapes.extraSmall,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        BilumeSkeleton(
-                            modifier = Modifier
-                                .width(72.dp)
-                                .height(12.dp),
-                            shape = MaterialTheme.shapes.extraSmall,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        BilumeSkeleton(
-                            modifier = Modifier
-                                .width(48.dp)
-                                .height(12.dp),
-                            shape = MaterialTheme.shapes.extraSmall,
-                        )
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    SkeletonMetaRow()
                 }
             }
         }
     }
 }
+
+/** 两行标题占位，总高度等于 [style] 两行行高。 */
+@Composable
+private fun SkeletonTitleLines(style: TextStyle, secondLineWidth: Float) {
+    val lineHeight = rememberLineHeight(style)
+    val barHeight = lineHeight * 0.7f
+    val leading = ((lineHeight - barHeight) / 2f).coerceAtLeast(0.dp)
+    Column(modifier = Modifier.padding(vertical = leading)) {
+        BilumeSkeleton(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(barHeight),
+            shape = MaterialTheme.shapes.extraSmall,
+        )
+        Spacer(Modifier.height(lineHeight - barHeight))
+        BilumeSkeleton(
+            modifier = Modifier
+                .fillMaxWidth(secondLineWidth)
+                .height(barHeight),
+            shape = MaterialTheme.shapes.extraSmall,
+        )
+    }
+}
+
+/** UP 名与播放量占位，行高与 labelMedium 对齐。 */
+@Composable
+private fun SkeletonMetaRow() {
+    val lineHeight = rememberLineHeight(MaterialTheme.typography.labelMediumEmphasized)
+    val barHeight = lineHeight * 0.75f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(lineHeight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BilumeSkeleton(
+            modifier = Modifier
+                .width(72.dp)
+                .height(barHeight),
+            shape = MaterialTheme.shapes.extraSmall,
+        )
+        Spacer(Modifier.weight(1f))
+        BilumeSkeleton(
+            modifier = Modifier
+                .width(48.dp)
+                .height(barHeight),
+            shape = MaterialTheme.shapes.extraSmall,
+        )
+    }
+}
+
+@Composable
+private fun rememberLineHeight(style: TextStyle): Dp =
+    with(LocalDensity.current) { style.lineHeight.toDp() }
 
 /**
  * feed 骨架：按固定列数排布，[columns] 为 1 时使用 Compact 行式骨架，其余用网格骨架。

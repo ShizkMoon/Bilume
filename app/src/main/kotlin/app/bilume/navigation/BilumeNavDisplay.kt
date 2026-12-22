@@ -1,6 +1,17 @@
 package app.bilume.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -12,9 +23,12 @@ import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
 import app.bilume.AppContainer
 import app.bilume.core.auth.AuthState
+import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
 import app.bilume.core.navigation.BilumeRoute
@@ -272,11 +286,78 @@ fun BilumeNavDisplay(
             }
         }
     }
+    val motion = MaterialTheme.motionScheme
+    val reduceMotion = rememberReduceMotion()
+    val transitionSpec: SceneTransitionScope.() -> ContentTransform = {
+        when {
+            reduceMotion -> reducedMotionFade()
+            // With no entries below the target, the target is the only root entry: the back
+            // stack was replaced by a root switch, not pushed.
+            targetState.previousEntries.isEmpty() -> rootSwitchFade(motion)
+            else -> sharedAxisX(motion, enterFromStart = false)
+        }
+    }
+    val popTransitionSpec: SceneTransitionScope.() -> ContentTransform = {
+        if (reduceMotion) reducedMotionFade() else sharedAxisX(motion, enterFromStart = true)
+    }
+    val predictivePopTransitionSpec: SceneTransitionScope.(swipeEdge: Int) -> ContentTransform = { swipeEdge ->
+        if (reduceMotion) {
+            reducedMotionFade()
+        } else {
+            sharedAxisX(
+                motion = motion,
+                enterFromStart = when (swipeEdge) {
+                    SwipeEdgeRight -> false
+                    SwipeEdgeLeft, SwipeEdgeNone -> true
+                    else -> true
+                },
+            )
+        }
+    }
     NavDisplay(
         backStack = backStack,
         modifier = modifier.fillMaxSize(),
         onBack = onBack,
         entryDecorators = entryDecorators,
+        transitionSpec = transitionSpec,
+        popTransitionSpec = popTransitionSpec,
+        predictivePopTransitionSpec = predictivePopTransitionSpec,
         entryProvider = entryProvider,
     )
+}
+
+private typealias SceneTransitionScope = AnimatedContentTransitionScope<Scene<NavKey>>
+
+/** Values of `androidx.navigationevent.NavigationEvent` swipe edges. */
+private const val SwipeEdgeLeft: Int = 0
+private const val SwipeEdgeRight: Int = 1
+private const val SwipeEdgeNone: Int = 2
+
+/** Reduce Motion keeps only a 150ms cross-fade with no movement or scaling. */
+private fun reducedMotionFade(): ContentTransform =
+    fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis)) togetherWith
+        fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
+
+/** Fade-through for root-to-root switches: the old root fades out fast, the new one fades in. */
+private fun rootSwitchFade(motion: MotionScheme): ContentTransform =
+    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+
+/**
+ * Shared-axis X with a quarter-width offset and a fade, never a full-width slide.
+ *
+ * @param enterFromStart true when the new content enters from the leading edge (back and
+ * left-edge predictive pop); false when it enters from the trailing edge (push and right-edge
+ * predictive pop).
+ */
+private fun SceneTransitionScope.sharedAxisX(
+    motion: MotionScheme,
+    enterFromStart: Boolean,
+): ContentTransform {
+    val enter = slideInHorizontally(motion.defaultSpatialSpec()) { width ->
+        if (enterFromStart) -width / 4 else width / 4
+    } + fadeIn(motion.fastEffectsSpec())
+    val exit = slideOutHorizontally(motion.defaultSpatialSpec()) { width ->
+        if (enterFromStart) width / 4 else -width / 4
+    } + fadeOut(motion.fastEffectsSpec())
+    return (enter togetherWith exit) using SizeTransform(clip = false)
 }

@@ -2,9 +2,11 @@ package app.bilume.feature.video
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +50,7 @@ import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.rememberBilumeWidthClass
 import app.bilume.core.model.Comment
 import app.bilume.core.model.VideoDetail
@@ -335,6 +339,11 @@ private fun VideoActionItem(
     stateLabel: String? = null,
 ) {
     val shape = MaterialTheme.shapes.large
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScale = BilumeMotion.pressScaleLayer(
+        interactionSource = interactionSource,
+        pressedScale = 0.96f,
+    )
     val emphasized = active || toggleValue == true
     val containerColor = if (emphasized) {
         MaterialTheme.colorScheme.secondaryContainer
@@ -356,17 +365,22 @@ private fun VideoActionItem(
         Modifier.toggleable(
             value = toggleValue,
             onValueChange = { onClick() },
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
             role = Role.Button,
         )
     } else {
         Modifier.clickable(
             onClick = onClick,
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
             role = Role.Button,
         )
     }
     Column(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 64.dp)
+            .then(pressScale)
             .clip(shape)
             .background(containerColor)
             .then(interactionModifier)
@@ -383,13 +397,13 @@ private fun VideoActionItem(
         BilumeIcon(
             icon = icon,
             contentDescription = null,
-            size = 22.dp,
+            size = 24.dp,
             tint = contentColor,
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMediumEmphasized,
             color = labelColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -401,7 +415,7 @@ private fun VideoActionItem(
             if (countLabel != null) {
                 Text(
                     text = countLabel,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmallEmphasized,
                     color = contentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

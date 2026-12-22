@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
@@ -96,7 +97,11 @@ private val SearchFieldMaxWidth: Dp = 720.dp
 private val ResultsMaxWidth: Dp = 1280.dp
 private val ReadingMaxWidth: Dp = 720.dp
 private val SearchFieldHeight: Dp = 56.dp
+private val SearchFieldFocusedHorizontalPadding: Dp = 12.dp
+private val SearchFieldUnfocusedHorizontalPadding: Dp = 24.dp
+private val SearchFieldIconGap: Dp = 12.dp
 private val UserRowMinHeight: Dp = 72.dp
+private const val SearchFieldLabel: String = "搜索"
 
 /**
  * 搜索页公开入口。
@@ -275,6 +280,12 @@ private fun SearchField(
     onClearQuery: () -> Unit,
     onBack: () -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val fieldPadding = if (focused) {
+        SearchFieldFocusedHorizontalPadding
+    } else {
+        SearchFieldUnfocusedHorizontalPadding
+    }
     Row(
         modifier = Modifier
             .widthIn(max = SearchFieldMaxWidth)
@@ -291,13 +302,16 @@ private fun SearchField(
             modifier = Modifier
                 .weight(1f)
                 .height(SearchFieldHeight),
-            shape = MaterialTheme.shapes.extraLarge,
+            shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 16.dp, end = 4.dp),
+                    .padding(
+                        start = fieldPadding,
+                        end = if (state.query.isNotEmpty()) 0.dp else fieldPadding,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BilumeIcon(
@@ -305,7 +319,7 @@ private fun SearchField(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(SearchFieldIconGap))
                 BasicTextField(
                     value = state.query,
                     onValueChange = onQueryChange,
@@ -313,7 +327,8 @@ private fun SearchField(
                         .weight(1f)
                         .fillMaxHeight()
                         .focusRequester(focusRequester)
-                        .semantics { contentDescription = "搜索视频、用户" },
+                        .onFocusChanged { focused = it.isFocused }
+                        .semantics { contentDescription = SearchFieldLabel },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
@@ -328,7 +343,7 @@ private fun SearchField(
                         ) {
                             if (state.query.isEmpty()) {
                                 Text(
-                                    text = "搜索视频、用户",
+                                    text = SearchFieldLabel,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -427,7 +442,7 @@ private fun HistoryRow(
     BilumeCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = CircleShape,
+        shape = MaterialTheme.shapes.largeIncreased,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
     ) {
@@ -446,7 +461,7 @@ private fun HistoryRow(
             Text(
                 text = query,
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -484,14 +499,14 @@ private fun SearchSuggestions(
                 BilumeCard(
                     onClick = onSearch,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = CircleShape,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 24.dp),
+                            .heightIn(min = BilumeSpacing.TouchTarget),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         BilumeIcon(
@@ -503,7 +518,7 @@ private fun SearchSuggestions(
                         Text(
                             text = "搜索“$trimmedQuery”",
                             modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MaterialTheme.typography.titleMediumEmphasized,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -528,14 +543,14 @@ private fun SearchSuggestions(
                     BilumeCard(
                         onClick = { onSuggestionClick(suggestion) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = CircleShape,
+                        shape = MaterialTheme.shapes.largeIncreased,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 24.dp),
+                                .heightIn(min = BilumeSpacing.TouchTarget),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             BilumeIcon(
@@ -547,7 +562,7 @@ private fun SearchSuggestions(
                             HighlightedText(
                                 text = suggestion,
                                 keyword = trimmedQuery,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = MaterialTheme.typography.titleMediumEmphasized,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 modifier = Modifier.weight(1f),
@@ -812,7 +827,7 @@ private fun UserRow(
                     HighlightedText(
                         text = item.sign,
                         keyword = item.keyword,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         modifier = Modifier.padding(top = 2.dp),
@@ -821,7 +836,7 @@ private fun UserRow(
                 Text(
                     text = userMeta(item),
                     modifier = Modifier.padding(top = 2.dp),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -963,32 +978,56 @@ private fun ClearHistoryDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    SearchDialog(
         onDismissRequest = onDismiss,
+        title = "清空搜索历史",
+        text = "将删除全部搜索记录，此操作无法撤销。",
+        confirmLabel = "清空",
+        onConfirm = onConfirm,
+        dismissLabel = "取消",
+        onDismiss = onDismiss,
+    )
+}
+
+/** 搜索模块对话框封装：统一 extraLarge 形状、surfaceContainerHigh 容器与强调字阶。 */
+@Composable
+private fun SearchDialog(
+    onDismissRequest: () -> Unit,
+    title: String,
+    text: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    dismissLabel: String,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Text(
-                text = "清空搜索历史",
+                text = title,
                 style = MaterialTheme.typography.headlineSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
             )
         },
         text = {
             Text(
-                text = "将删除全部搜索记录，此操作无法撤销。",
+                text = text,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
         confirmButton = {
             BilumeButton(
-                text = "清空",
+                text = confirmLabel,
                 onClick = onConfirm,
                 style = BilumeButtonStyle.Destructive,
             )
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(text = "取消", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(text = dismissLabel, style = MaterialTheme.typography.labelLargeEmphasized)
             }
         },
     )

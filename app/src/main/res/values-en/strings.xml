@@ -17,7 +17,6 @@
 
     <!-- b23.tv short link resolution -->
     <string name="short_link_title">Short link</string>
-    <string name="short_link_loading">Resolving short link…</string>
     <string name="short_link_failed_title">Cannot open short link</string>
     <string name="short_link_failed_description">Could not resolve the short link. Check your network and try again.</string>
     <string name="short_link_unsupported_title">Cannot open short link</string>

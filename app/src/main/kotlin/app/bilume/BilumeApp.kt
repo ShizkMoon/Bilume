@@ -3,7 +3,6 @@ package app.bilume
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,6 +20,7 @@ import androidx.compose.ui.Modifier
 import app.bilume.core.auth.AuthState
 import app.bilume.core.common.AppResult
 import app.bilume.core.datastore.AppPreferences
+import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.navigate
@@ -143,7 +143,7 @@ fun BilumeApp(
                             onShowMessage = showMessage,
                         )
                     }
-                    SnackbarHost(
+                    BilumeSnackbarHost(
                         hostState = snackbarHostState,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )

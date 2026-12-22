@@ -52,7 +52,6 @@ import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeWidthClass
-import app.bilume.core.ui.SectionHeader
 import app.bilume.core.ui.SemanticBadge
 import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.StatusPage
@@ -251,11 +250,21 @@ private fun BangumiList(
 
 @Composable
 private fun BangumiListHeader(modifier: Modifier = Modifier) {
-    SectionHeader(
-        title = "我的追番",
-        subtitle = PGC_DEGRADED_LABEL,
+    Column(
         modifier = modifier,
-    )
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = "我的追番",
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = PGC_DEGRADED_LABEL,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
@@ -439,7 +448,7 @@ internal fun RefreshErrorBanner(
             BilumeIcon(
                 icon = BilumeIcons.Warning,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.error,
             )
             Spacer(Modifier.width(8.dp))
             Column(

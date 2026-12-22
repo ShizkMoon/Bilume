@@ -1,5 +1,12 @@
 package app.bilume.feature.dynamic
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,10 +66,12 @@ import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
+import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.model.DynamicItem
 import app.bilume.core.ui.StatusPage
 import app.bilume.core.ui.StatusPageState
@@ -374,7 +383,7 @@ private fun InlineErrorBanner(
         modifier = Modifier
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = MaterialTheme.shapes.medium,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
@@ -494,45 +503,75 @@ private fun DynamicImageViewer(
     url: String,
     onDismiss: () -> Unit,
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val visibleState = remember { MutableTransitionState(false) }
+    visibleState.targetState = true
+    val dismiss = { visibleState.targetState = false }
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
         ),
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.scrim)
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+        LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
+            if (visibleState.isIdle && !visibleState.currentState) onDismiss()
+        }
+        AnimatedVisibility(
+            visibleState = visibleState,
+            modifier = Modifier.fillMaxSize(),
+            enter = if (reduceMotion) {
+                fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis))
+            } else {
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec<Float>()) +
+                    scaleIn(
+                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>(),
+                        initialScale = 0.92f,
+                    )
+            },
+            exit = if (reduceMotion) {
+                fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
+            } else {
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec<Float>()) +
+                    scaleOut(
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
+                        targetScale = 0.92f,
+                    )
+            },
         ) {
-            val viewerWidth = maxWidth
-            val viewerHeight = maxHeight
-            DynamicRemoteImage(
-                url = url,
-                width = viewerWidth,
-                height = viewerHeight,
-                modifier = Modifier.fillMaxSize(),
-                contentDescription = "动态大图",
-                shape = RectangleShape,
-                contentScale = ContentScale.Fit,
-                onClick = onDismiss,
-                onClickLabel = "关闭大图",
-            )
-            Surface(
+            BoxWithConstraints(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.scrim)
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
-                BilumeIconButton(
-                    icon = BilumeIcons.Close,
-                    contentDescription = "关闭大图",
-                    onClick = onDismiss,
+                val viewerWidth = maxWidth
+                val viewerHeight = maxHeight
+                DynamicRemoteImage(
+                    url = url,
+                    width = viewerWidth,
+                    height = viewerHeight,
+                    modifier = Modifier.fillMaxSize(),
+                    contentDescription = "动态大图",
+                    shape = RectangleShape,
+                    contentScale = ContentScale.Fit,
+                    onClick = dismiss,
+                    onClickLabel = "关闭大图",
                 )
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                ) {
+                    BilumeIconButton(
+                        icon = BilumeIcons.Close,
+                        contentDescription = "关闭大图",
+                        onClick = dismiss,
+                    )
+                }
             }
         }
     }

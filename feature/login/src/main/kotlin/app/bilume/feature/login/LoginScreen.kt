@@ -3,6 +3,14 @@ package app.bilume.feature.login
 import android.content.ClipData
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,11 +48,13 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,12 +99,14 @@ import app.bilume.core.designsystem.BilumeChoiceToggleGroup
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.ui.UiMessage
 import kotlinx.coroutines.launch
 
@@ -362,10 +374,36 @@ private fun LoginCard(
             label = { it.label() },
         )
         Spacer(modifier = Modifier.height(16.dp))
-        when (state.selectedTab) {
-            LoginTab.Qr -> QrPanel(qr = state.qr, actions = actions, onNotify = onNotify)
-            LoginTab.Password -> PasswordPanel(form = state.password, actions = actions)
-            LoginTab.Sms -> SmsPanel(form = state.sms, actions = actions)
+        val reduceMotion = rememberReduceMotion()
+        val motion = MaterialTheme.motionScheme
+        AnimatedContent(
+            targetState = state.selectedTab,
+            modifier = Modifier.fillMaxWidth(),
+            transitionSpec = {
+                if (reduceMotion) {
+                    fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis)) togetherWith
+                        fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
+                } else {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val enter = fadeIn(motion.defaultEffectsSpec()) +
+                        slideInHorizontally(motion.defaultSpatialSpec()) { fullWidth ->
+                            if (forward) fullWidth / 8 else -fullWidth / 8
+                        }
+                    val exit = fadeOut(motion.fastEffectsSpec()) +
+                        slideOutHorizontally(motion.defaultSpatialSpec()) { fullWidth ->
+                            if (forward) -fullWidth / 8 else fullWidth / 8
+                        }
+                    enter togetherWith exit
+                } using SizeTransform(clip = false)
+            },
+            contentAlignment = Alignment.TopCenter,
+            label = "LoginTabContent",
+        ) { tab ->
+            when (tab) {
+                LoginTab.Qr -> QrPanel(qr = state.qr, actions = actions, onNotify = onNotify)
+                LoginTab.Password -> PasswordPanel(form = state.password, actions = actions)
+                LoginTab.Sms -> SmsPanel(form = state.sms, actions = actions)
+            }
         }
     }
 }
@@ -587,10 +625,12 @@ private fun PasswordPanel(
             onValueChange = actions.onUsernameChange,
             modifier = Modifier.fillMaxWidth(),
             enabled = !form.isSubmitting,
-            label = { Text("账号") },
+            label = { Text("账号", style = MaterialTheme.typography.bodyLarge) },
             singleLine = true,
             isError = form.error != null,
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = loginTextFieldColors(),
+            textStyle = MaterialTheme.typography.bodyLarge,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next),
             keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
         )
@@ -599,10 +639,12 @@ private fun PasswordPanel(
             onValueChange = actions.onPasswordChange,
             modifier = Modifier.fillMaxWidth(),
             enabled = !form.isSubmitting,
-            label = { Text("密码") },
+            label = { Text("密码", style = MaterialTheme.typography.bodyLarge) },
             singleLine = true,
             isError = form.error != null,
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = loginTextFieldColors(),
+            textStyle = MaterialTheme.typography.bodyLarge,
             visualTransformation = if (form.passwordVisible) {
                 VisualTransformation.None
             } else {
@@ -666,10 +708,12 @@ private fun SmsPanel(
             onValueChange = actions.onTelChange,
             modifier = Modifier.fillMaxWidth(),
             enabled = !form.isSubmitting && !form.isSending,
-            label = { Text("手机号") },
+            label = { Text("手机号", style = MaterialTheme.typography.bodyLarge) },
             singleLine = true,
             isError = form.error != null,
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = loginTextFieldColors(),
+            textStyle = MaterialTheme.typography.bodyLarge,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
             keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
         )
@@ -678,10 +722,12 @@ private fun SmsPanel(
             onValueChange = actions.onSmsCodeChange,
             modifier = Modifier.fillMaxWidth(),
             enabled = !form.isSubmitting && !form.isSending,
-            label = { Text("验证码") },
+            label = { Text("验证码", style = MaterialTheme.typography.bodyLarge) },
             singleLine = true,
             isError = form.error != null,
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = loginTextFieldColors(),
+            textStyle = MaterialTheme.typography.bodyLarge,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(
                 onDone = {
@@ -740,7 +786,10 @@ private fun CountrySelector(
                     .fillMaxWidth()
                     .heightIn(min = 56.dp),
                 enabled = !form.isLoadingCountries && !form.isSubmitting && !form.isSending,
-                shape = MaterialTheme.shapes.large,
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Text(
@@ -748,29 +797,32 @@ private fun CountrySelector(
                         form.isLoadingCountries -> "正在加载国家或地区…"
                         else -> "国家或地区：${selected?.label ?: DEFAULT_COUNTRIES.first().label}"
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Start,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                BilumeIcon(icon = BilumeIcons.ExpandMore, contentDescription = null, size = 18.dp)
+                BilumeIcon(icon = BilumeIcons.ExpandMore, contentDescription = null, size = 24.dp)
             }
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
+                modifier = Modifier.widthIn(min = 240.dp),
+                shape = MaterialTheme.shapes.large,
             ) {
                 form.countries.forEach { option ->
                     DropdownMenuItem(
                         text = {
                             Text(
                                 text = option.label,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         },
                         onClick = {
                             expanded = false
                             onCountrySelected(option.cid)
                         },
+                        modifier = Modifier.heightIn(min = 48.dp),
                         trailingIcon = {
                             if (option.cid == form.cid) {
                                 BilumeIcon(icon = BilumeIcons.Check, contentDescription = "当前选择")
@@ -795,7 +847,7 @@ private fun CountrySelector(
                     onClick = onReloadCountries,
                     modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
                 ) {
-                    Text("重新加载")
+                    Text("重新加载", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             }
         }
@@ -803,6 +855,14 @@ private fun CountrySelector(
 }
 
 // ---- 共用控件 ----
+
+@Composable
+private fun loginTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+)
 
 @Composable
 private fun FormError(
@@ -836,7 +896,7 @@ private fun SubmitButton(
             .fillMaxWidth()
             .heightIn(min = 56.dp),
         enabled = enabled && !isSubmitting,
-        shape = ButtonDefaults.shape,
+        shapes = ButtonDefaults.shapes(),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
     ) {
         if (isSubmitting) {
@@ -861,46 +921,37 @@ private fun SecurityChallengeDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = challenge.title,
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+            )
+        },
         text = {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.largeIncreased,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = challenge.title,
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                    )
-                    Text(
-                        text = challenge.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
+            Text(
+                text = challenge.description,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         },
         confirmButton = {
-            TextButton(
+            BilumeButton(
+                text = "使用扫码登录",
                 onClick = onUseQrInstead,
-                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
-            ) {
-                Text("使用扫码登录")
-            }
+                style = BilumeButtonStyle.Primary,
+            )
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
             ) {
-                Text("关闭")
+                Text("关闭", style = MaterialTheme.typography.labelLargeEmphasized)
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

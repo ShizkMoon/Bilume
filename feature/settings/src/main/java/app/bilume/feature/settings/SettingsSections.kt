@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -541,10 +544,13 @@ private fun SponsorBlockNodeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Text(
                 text = "SponsorBlock 兼容节点",
-                style = MaterialTheme.typography.titleLargeEmphasized,
+                style = MaterialTheme.typography.headlineSmallEmphasized,
             )
         },
         text = {
@@ -562,11 +568,17 @@ private fun SponsorBlockNodeDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
                     textStyle = MaterialTheme.typography.bodyLarge,
                     isError = errorText != null,
-                    label = { Text("节点 URL") },
-                    placeholder = { Text("https://example.com") },
+                    label = { Text("节点 URL", style = MaterialTheme.typography.bodyLarge) },
+                    placeholder = { Text("https://example.com", style = MaterialTheme.typography.bodyLarge) },
                     supportingText = if (errorText != null) {
                         { Text(errorText.orEmpty()) }
                     } else {
@@ -583,11 +595,12 @@ private fun SponsorBlockNodeDialog(
             )
         },
         dismissButton = {
-            BilumeButton(
-                text = "取消",
+            TextButton(
                 onClick = onDismiss,
-                style = BilumeButtonStyle.Secondary,
-            )
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+            ) {
+                Text("取消", style = MaterialTheme.typography.labelLargeEmphasized)
+            }
         },
     )
 }
@@ -656,10 +669,13 @@ private fun StorageSection(
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = {
                 Text(
                     text = "重置为默认设置？",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
                 )
             },
             text = {
@@ -680,11 +696,12 @@ private fun StorageSection(
                 )
             },
             dismissButton = {
-                BilumeButton(
-                    text = "取消",
+                TextButton(
                     onClick = { showResetDialog = false },
-                    style = BilumeButtonStyle.Secondary,
-                )
+                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                ) {
+                    Text("取消", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
             },
         )
     }
@@ -692,10 +709,13 @@ private fun StorageSection(
         AlertDialog(
             onDismissRequest = { pendingClear = null },
             shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = {
                 Text(
                     text = "${target.label()}？",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
                 )
             },
             text = {
@@ -716,11 +736,12 @@ private fun StorageSection(
                 )
             },
             dismissButton = {
-                BilumeButton(
-                    text = "取消",
+                TextButton(
                     onClick = { pendingClear = null },
-                    style = BilumeButtonStyle.Secondary,
-                )
+                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                ) {
+                    Text("取消", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
             },
         )
     }
@@ -788,10 +809,13 @@ private fun AboutDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLargeEmphasized,
+                style = MaterialTheme.typography.headlineSmallEmphasized,
             )
         },
         text = {

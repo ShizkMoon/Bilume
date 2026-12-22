@@ -48,7 +48,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.auth.AuthState
 import app.bilume.core.data.message.MessageRepository
-import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeSkeleton
@@ -527,36 +526,14 @@ internal fun LoginRequiredState(
 
 @Composable
 private fun SelectionPlaceholder(modifier: Modifier = Modifier) {
-    Box(
+    StatusPage(
+        state = StatusPageState.Empty(
+            title = "选择一个会话",
+            description = "从左侧列表选择会话，查看消息并继续对话",
+            icon = BilumeIcons.Chat,
+        ),
         modifier = modifier,
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 320.dp)
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            BilumeIcon(
-                icon = BilumeIcons.Chat,
-                contentDescription = null,
-                size = 40.dp,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "选择一个会话",
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "从左侧列表选择会话，查看消息并继续对话",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    )
 }
 
 private val previewConversations = listOf(

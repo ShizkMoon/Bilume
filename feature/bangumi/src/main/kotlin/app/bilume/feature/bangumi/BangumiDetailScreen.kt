@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -34,12 +35,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.data.pgc.PgcRepository
-import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.BilumeState
+import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeTheme
-import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeWidthClass
@@ -115,7 +117,7 @@ internal fun BangumiDetailScreenContent(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            BilumeTopAppBar(
+            BilumeMediumFlexibleTopAppBar(
                 title = "番剧详情",
                 onNavigationClick = onBack,
             )
@@ -191,11 +193,13 @@ private fun BangumiDetailBody(
             }
             if (detail.groups.isEmpty()) {
                 item(key = "no-episodes") {
-                    Text(
-                        text = "暂无可播放剧集",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
+                    BilumeStateMessage(
+                        state = BilumeState.Empty(
+                            title = "暂无可播放剧集",
+                            description = "返回番剧页选择其他番剧",
+                            icon = BilumeIcons.OndemandVideo,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             } else {
@@ -256,7 +260,7 @@ private fun SeasonHeader(
 private fun BangumiDetailCover(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Box(
@@ -294,7 +298,7 @@ private fun SeasonInfo(
             detail.ratingText?.let { rating ->
                 Text(
                     text = rating,
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
@@ -305,7 +309,7 @@ private fun SeasonInfo(
             detail.totalLabel?.let { total ->
                 Text(
                     text = total,
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
@@ -328,52 +332,35 @@ private fun EpisodeRow(
     episode: BangumiEpisodeUi,
     onClick: () -> Unit,
 ) {
-    val contentColor = if (episode.selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    BilumeCard(
-        onClick = onClick,
-        color = if (episode.selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
+    ToggleButton(
+        checked = episode.selected,
+        onCheckedChange = { checked -> if (checked) onClick() },
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .semantics(mergeDescendants = true) {
                 if (episode.selected) stateDescription = "当前剧集"
             },
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = episode.title,
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    color = contentColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                episode.badge?.let { badge ->
-                    Spacer(Modifier.height(4.dp))
-                    SemanticBadge(text = badge)
-                }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = episode.title,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            episode.badge?.let { badge ->
+                Spacer(Modifier.height(4.dp))
+                SemanticBadge(text = badge)
             }
-            if (episode.selected) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "当前",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor,
-                )
-            }
+        }
+        if (episode.selected) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "当前",
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
     }
 }

@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
@@ -45,7 +47,7 @@ fun VideoSpeedSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState()
     var draft by remember(currentSpeed) { mutableFloatStateOf(currentSpeed) }
     val selectedPreset = playbackSpeedOptions.firstOrNull { abs(it - draft) < 0.005f }
 
@@ -53,13 +55,7 @@ fun VideoSpeedSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge.copy(
-            bottomStart = CornerSize(0.dp),
-            bottomEnd = CornerSize(0.dp),
-        ),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -96,11 +92,26 @@ fun VideoSpeedSheet(
                     style = MaterialTheme.typography.displaySmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                Surface(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                ) {
+                    Text(
+                        text = "当前",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
                 Text(
                     text = "0.5x–2.0x",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = 6.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 )
             }
 
@@ -176,6 +187,7 @@ fun VideoSpeedSheet(
                         draft = 1f
                         onSpeedChange(1f)
                     },
+                    shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(

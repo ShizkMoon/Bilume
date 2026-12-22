@@ -17,7 +17,6 @@
 
     <!-- b23.tv short link resolution -->
     <string name="short_link_title">短链</string>
-    <string name="short_link_loading">正在解析短链…</string>
     <string name="short_link_failed_title">无法打开短链</string>
     <string name="short_link_failed_description">短链解析失败，请检查网络后重试</string>
     <string name="short_link_unsupported_title">无法打开短链</string>

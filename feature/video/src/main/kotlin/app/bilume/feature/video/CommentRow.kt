@@ -1,6 +1,7 @@
 package app.bilume.feature.video
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +39,7 @@ import app.bilume.core.ui.UserAvatar
  *
  * 预览列表与评论 BottomSheet 共用；[onReply] 非空时显示“回复”入口。
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VideoCommentRow(
     comment: Comment,
@@ -50,13 +54,17 @@ fun VideoCommentRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        UserAvatar(
-            url = comment.author.avatarUrl,
-            name = comment.author.name,
-            size = 36.dp,
-        )
+        Box(
+            modifier = Modifier.size(48.dp),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            UserAvatar(
+                url = comment.author.avatarUrl,
+                name = comment.author.name,
+                size = 36.dp,
+            )
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -107,6 +115,7 @@ fun VideoCommentRow(
                 val liked = comment.liked
                 TextButton(
                     onClick = { onLike(comment) },
+                    shapes = ButtonDefaults.shapes(),
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics {
@@ -142,6 +151,7 @@ fun VideoCommentRow(
                     Spacer(Modifier.weight(1f))
                     TextButton(
                         onClick = { onReply(comment) },
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .semantics { contentDescription = "回复 ${comment.author.name}" },

@@ -47,7 +47,7 @@ import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTheme
-import app.bilume.core.designsystem.BilumeTopAppBar
+import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeWidthClass
@@ -104,7 +104,7 @@ internal fun SettingsScreenContent(
     BilumeSurface(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
-                BilumeTopAppBar(
+                BilumeMediumFlexibleTopAppBar(
                     title = "设置",
                     onNavigationClick = onBack,
                 )

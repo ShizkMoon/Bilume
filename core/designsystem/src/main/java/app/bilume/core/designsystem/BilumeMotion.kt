@@ -1,6 +1,9 @@
 package app.bilume.core.designsystem
 
-import android.content.Context
+import android.content.ContentResolver
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentScope
@@ -19,9 +22,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -38,19 +43,44 @@ val LocalReduceMotion = compositionLocalOf<Boolean?> { null }
 /**
  * Returns whether motion should be reduced.
  *
- * Prefers [LocalReduceMotion] when set; otherwise reads the system animator duration scale and
- * treats scale 0 ("Remove animations") as reduced motion.
+ * Prefers [LocalReduceMotion] when set; otherwise observes the system animator duration scale and
+ * treats scale 0 ("Remove animations") as reduced motion. Changes to the system setting update
+ * the returned value without recomposing the host.
  */
 @Composable
 fun rememberReduceMotion(): Boolean {
     val override = LocalReduceMotion.current
     if (override != null) return override
-    val context = LocalContext.current
-    return remember(context) { isSystemReduceMotion(context) }
+    val resolver = LocalContext.current.contentResolver
+    val reduced = remember(resolver) { mutableStateOf(isSystemReduceMotion(resolver)) }
+    DisposableEffect(resolver) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reduced.value = isSystemReduceMotion(resolver)
+            }
+        }
+        val registered = runCatching {
+            resolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+                false,
+                observer,
+            )
+        }.isSuccess
+        onDispose {
+            if (registered) {
+                try {
+                    resolver.unregisterContentObserver(observer)
+                } catch (_: RuntimeException) {
+                    // The resolver may already be torn down; there is nothing left to unregister.
+                }
+            }
+        }
+    }
+    return reduced.value
 }
 
-private fun isSystemReduceMotion(context: Context): Boolean = runCatching {
-    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+private fun isSystemReduceMotion(resolver: ContentResolver): Boolean = runCatching {
+    Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 }.getOrDefault(false)
 
 /**

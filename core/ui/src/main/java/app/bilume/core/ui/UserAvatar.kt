@@ -66,9 +66,9 @@ fun UserAvatar(
                 text = initial,
                 modifier = Modifier.clearAndSetSemantics {},
                 style = if (size < 32.dp) {
-                    MaterialTheme.typography.labelSmall
+                    MaterialTheme.typography.labelSmallEmphasized
                 } else {
-                    MaterialTheme.typography.titleSmall
+                    MaterialTheme.typography.titleSmallEmphasized
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

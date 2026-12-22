@@ -15,11 +15,11 @@
 | 项 | 结果 |
 | --- | --- |
 | 单元测试 | `./gradlew test :app:testDevUnitTest` 通过，0 失败 0 错误 0 跳过；92 suites / 780 次执行（`:app` dev 与 debug 各 18 项重复，唯一用例约 762） |
-| 构建与检查 | `./gradlew test :app:testDevUnitTest :app:assembleDev :app:assembleRelease :app:lintDev :baseline-profile:assemble :benchmarks:assemble architectureCheck checkReleaseApkSize --no-build-cache` 全部 BUILD SUCCESSFUL（3m2s，1856 tasks） |
+| 构建与检查 | `./gradlew test :app:testDevUnitTest :app:assembleDev :app:assembleRelease :app:lintDev :baseline-profile:assemble :benchmarks:assemble architectureCheck checkReleaseApkSize --no-build-cache` 全部 BUILD SUCCESSFUL（3m43s，1856 tasks） |
 | Lint | 0 errors / 14 warnings：NewerVersionAvailable x8、AppLinkWarning x2、AndroidGradlePluginVersion、GradleDependency、DataExtractionRules、ObsoleteSdkInt |
-| APK 体积 | dev `app-dev.apk` 24,786,313 bytes；release unsigned `app-release-unsigned.apk` 3,973,676 bytes（3.79 MB），`checkReleaseApkSize` 通过（15 MB 预算）；unsigned 不可直接安装 |
+| APK 体积 | dev `app-dev.apk` 24,957,136 bytes；release unsigned `app-release-unsigned.apk` 3,989,948 bytes（3.81 MB），`checkReleaseApkSize` 通过（15 MB 预算）；unsigned 不可直接安装 |
 | 模拟器（AVD CampusRun_API36） | 已验证（API 36、1080x2400、420dpi、zh-CN）：安装最新 dev APK；Home（搜索胶囊 + 无边框列表 + 继续观看）；Profile 游客态（账号卡 + 我的服务 2×2）；Settings（分组图标 + 56dp 行）；Video 详情（统计/UP/操作条/播放器控件）；logcat 无 FATAL。800dp（1600x2560、320dpi）与 1100dp（2200x2560、320dpi）宽屏下 Home 2 列/多列无边框网格、Rail、Profile 游客布局正常；200% font_scale 首页渲染无崩溃；animator_duration_scale=0 Reduce Motion 下 Profile/首页无崩溃（随后恢复默认） |
-| Baseline/Startup Profile | `./gradlew :app:generateReleaseBaselineProfile --no-build-cache` 在 AVD CampusRun_API36（API 36、x86_64）生成 `app/src/release/generated/baselineProfiles/baseline-prof.txt` 与 `startup-prof.txt`（各 26,520 行，约 2.6 MiB）；随后重新执行 `:app:assembleRelease` 与 `checkReleaseApkSize` 通过；macrobenchmark 未运行，启动收益未测 |
+| Baseline/Startup Profile | `./gradlew :app:generateReleaseBaselineProfile --no-build-cache` 在 AVD CampusRun_API36（API 36、x86_64）生成 `app/src/release/generated/baselineProfiles/baseline-prof.txt` 与 `startup-prof.txt`（各 26,521 / 26,520 行，约 2.6 MiB）；随后重新执行 `:app:assembleRelease` 与 `checkReleaseApkSize` 通过；macrobenchmark 未运行，启动收益未测 |
 | 真机与实网 | 未验证：真实账号/扫码/写操作、T26 PGC/私信/弹幕发送、真机硬件键盘焦点/快捷键手感、真机 DASH 硬解、AV1/HEVC/HDR、Surface、PiP、手势、字幕、音量全流程、CDN 优选、时间轴自动跳过、短链解析、macrobenchmark、TalkBack 全量朗读、200% 全页面逐页检查、2026-01-25 后真实接口 |
 
 ## 设计升级（2026-12-22）
@@ -28,14 +28,14 @@
 
 | 范围 | 已实现并验证 |
 | --- | --- |
-| 首页 | 移除 `LargeFlexibleTopAppBar("Bilume")`；紧凑 `HomeTopBar`（tonal 头像入口 + 48dp 搜索胶囊）；推荐/热门 `PrimaryTabRow` 保留；`RefreshErrorBanner` 用 `BilumeCard`（`surfaceContainerLow`/`largeIncreased`） |
+| 首页 | 移除 `LargeFlexibleTopAppBar("Bilume")`；紧凑 `HomeTopBar`（tonal 头像入口 + 56dp 搜索胶囊）；推荐/热门 `PrimaryTabRow` 保留；`RefreshErrorBanner` 用 `BilumeCard`（`surfaceContainerLow`/`largeIncreased`） |
 | 视频卡与骨架 | Grid/List 改为透明无边框 `BilumeCard`（`Color.Transparent`、`shapes.large`、`contentPadding = 0`）；封面 16:10 `shapes.medium` 12dp + 时长胶囊 6dp 内缩；Grid 封面下 8dp 文本列；List 左 136dp 封面 + 2 行标题 + UP + 播放量（tnum）；去掉盒中盒与外层底；`Skeleton` 同步；公共 API 不变 |
 | 我的（游客） | 可滚动、最大宽 720dp 居中；账号卡（64dp `primaryContainer` 头像块 + “登录 Bilume” + 说明 + 全宽“登录 / 注册”）；“我的服务” 2×2（观看历史/我的收藏/稍后再看→登录，设置→设置页）；底部加密保存与无分析/广告说明；已登录布局不变 |
 | 设置 | `SettingsSectionTitle` 支持 `leadingIcon`（32dp `secondaryContainer` `shapes.medium` 图标块 + 18dp 图标：Tune/PlayArrow/Subtitles/Lock/Download/Info）；`SettingsRow` 及子项最小高 56dp、垂直内边距 10dp；`SettingsSelectableChip` 用 M3e `ToggleButton` 胶囊；`SettingsSectionTest` 新增 2 项，原 16 项保留 |
-| 视频详情与播放器 | 顶部统计只保留播放/弹幕；UP 主行 44dp 头像 + 48dp 关注；操作条 `BilumeCard`（`surfaceContainerLow`/`largeIncreased`/4dp）内 5 项等宽（22dp 图标 + 标签 + 计数，分享无计数，最小 48×64dp）；点赞/收藏 `toggleable` 激活态、转发强调态与 `stateDescription`、语义合并；缓冲用共享 `BilumeLoading()`；控制层 `AnimatedVisibility` 在 Reduce Motion 下 150ms fade；公共 State/Callback 契约不变 |
-| 设计系统 | `BilumeButton` 三样式用 `ButtonDefaults.shapes()`、`BilumeIconButton` 两变体用 `IconButtonDefaults.shapes()`，按下形状 morph；`BilumeChoiceToggleGroup` 未改（1.5.0 无公开无参 shapes API） |
+| 视频详情与播放器 | 顶部统计只保留播放/弹幕；UP 主行 44dp 头像 + 48dp 关注；操作条 `BilumeCard`（`surfaceContainerLow`/`largeIncreased`/4dp）内 5 项等宽（24dp 图标 + emphasized 标签 + 计数，分享无计数，最小 48×64dp，按压 0.96）；点赞/收藏 `toggleable` 激活态、转发强调态与 `stateDescription`、语义合并；缓冲用白色 `CircularWavyProgressIndicator`；5 个 ModalBottomSheet 用官方 shape/DragHandle；控制层 `AnimatedVisibility` 在 Reduce Motion 下 150ms fade；公共 State/Callback 契约不变 |
+| 设计系统 | `BilumeButton` 三样式用 `ButtonDefaults.shapes()`、`BilumeIconButton` 两变体用 `IconButtonDefaults.shapes()`，按下形状 morph；`BilumeChoiceToggleGroup` 未改（1.5.0 无公开无参 shapes API）；`rememberReduceMotion` 通过 ContentObserver 响应系统动画缩放，`BilumeSkeleton` 0.6–1.0 alpha/900ms 脉动，`BilumeSnackbarHost` 使用 SnackbarDefaults |
 
-未实现/未采纳：Orbit 焦点 1.035 放大与 3dp 描边、BiliPai 液态玻璃/逐封面取色/双 UI 风格、myBV 6 项底栏、bilimiao emoji 标题、Bilby hover/桌面控制；`:app` 层 `NavDisplay` 页面转场本轮未接入；`SnackbarHost` 仍为 M3 原组件；BiliPlus 为浏览器扩展无 Android APK，仅以源码/原则参考。
+未实现/未采纳：Orbit 焦点 1.035 放大与 3dp 描边、BiliPai 液态玻璃/逐封面取色/双 UI 风格、myBV 6 项底栏、bilimiao emoji 标题、Bilby hover/桌面控制；NavDisplay 页面转场与 `BilumeSnackbarHost` 已接入；封面/标题 shared bounds 共享元素与 WideNavigationRail 展开/收起未接入；BiliPlus 为浏览器扩展无 Android APK，仅以源码/原则参考。
 
 ## 模块现状
 
@@ -78,8 +78,8 @@
 | M1 骨架 | 约定插件、主题与自适应壳、登录、首页、视频详情 + Media3 DASH、评论只读 | 约定插件、主题与自适应壳、扫码登录、首页、视频详情与 Media3 DASH 代码、评论只读均存在；关键模块带单测且全量单测通过；密码/短信登录被极验占位阻塞；真机流程与性能初值未验收 | 部分 |
 | M2 播放与弹幕 | 弹幕引擎、弹幕设置、手势/字幕/画质/PiP、发送弹幕、CDN 优选、空降与时间轴、播放内开关 | 弹幕引擎与覆盖层、弹幕设置、手势/字幕/画质/PiP、CDN 候选选择、时间轴标记与自动跳过设置均存在并带单测；弹幕发送 gated T26；真机与实网验收未做 | 部分 |
 | M3 完整核心 | 动态、搜索、用户空间、历史/收藏/稍后再看、写操作、评论发送、番剧、私信、设置 | 动态、搜索、用户空间、历史/收藏/稍后再看、设置代码存在；动态、搜索、我的页与设置有单测；评论发送、点赞/投币/收藏/关注、稍后再看远端同步 gated；番剧与私信 gated T26 | 部分 |
-| M4 大屏与设计验收 | list-detail、视频双栏、键盘快捷键、Roborazzi 截图、无障碍、设计审计 | 五档断点、导航外壳、双栏模式、紧凑首页顶栏与其余根页 Flexible AppBar、无边框视频卡、游客我的页服务入口、设置分组图标与 56dp 行、视频操作条、焦点描边与键盘快捷键已实现，既有模块单测通过；Roborazzi 未接入；NavDisplay 页面转场未接入；真机键盘矩阵、宽屏回归与无障碍未验收 | 部分 |
-| M5 性能与发布 | Baseline/Startup Profile、稳定性配置、图像/内存/APK 门禁、宏基准、许可门禁 | release unsigned APK 3.79 MB（15 MB 预算内），dev APK 24,786,313 bytes，Lint 0 errors / 14 warnings；单测 92 suites / 780 tests 通过；Baseline/Startup Profile 已生成，宏基准未运行；无 CI；SEC-06 许可扫描未实现；真机性能预算未测量 | 部分 |
+| M4 大屏与设计验收 | list-detail、视频双栏、键盘快捷键、Roborazzi 截图、无障碍、设计审计 | 五档断点、导航外壳、双栏模式、紧凑首页顶栏与其余根页 Flexible AppBar、无边框视频卡、游客我的页服务入口、设置分组图标与 56dp 行、视频操作条、焦点描边与键盘快捷键已实现，既有模块单测通过；Roborazzi 未接入；NavDisplay 页面转场已接入；真机键盘矩阵、宽屏回归与无障碍未验收 | 部分 |
+| M5 性能与发布 | Baseline/Startup Profile、稳定性配置、图像/内存/APK 门禁、宏基准、许可门禁 | release unsigned APK 3.81 MB（15 MB 预算内），dev APK 24,957,136 bytes，Lint 0 errors / 14 warnings；单测 92 suites / 780 tests 通过；Baseline/Startup Profile 已生成，宏基准未运行；无 CI；SEC-06 许可扫描未实现；真机性能预算未测量 | 部分 |
 | M6 后续 | Linux CMP、下载、高级弹幕、直播 | 未做；仅保留纯 JVM core 接缝 | 未做 |
 
 ## 交付 DAG 票据
@@ -147,9 +147,9 @@
 | --- | --- | --- |
 | Hilt 插件残留 | 1.0 采用手工 DI `AppContainer`，不引入 Hilt（ADR-006） | feature 约定插件仍应用 Hilt 插件并引入 Hilt 依赖，源码中没有 Hilt 注解 |
 | 后台音频 | MediaSessionService | `PlaybackService` 已在 `core:player-media3` 的 Manifest 声明并经合并进入 app（`exported=false`、`foregroundServiceType=mediaPlayback`、Media3 intent-filter、前台/通知权限已合并）；未接入播放流程，不会启动 |
-| Baseline Profile 生成 | T20 在模拟器生成并提交 | `:app` 应用 `androidx.baselineprofile` 插件，`baselineProfile { dexLayoutOptimization=true; saveInSrc=true }`；`:baseline-profile` 使用 `bilume.android.test` + `useConnectedDevices=true`，`BaselineProfileGenerator` 设 `includeInStartupProfile=true`；已在 AVD CampusRun_API36 生成 `baseline-prof.txt` 与 `startup-prof.txt`（各 26,520 行）并重新打包 release；`:benchmarks` 编译通过但未运行 macrobenchmark |
+| Baseline Profile 生成 | T20 在模拟器生成并提交 | `:app` 应用 `androidx.baselineprofile` 插件，`baselineProfile { dexLayoutOptimization=true; saveInSrc=true }`；`:baseline-profile` 使用 `bilume.android.test` + `useConnectedDevices=true`，`BaselineProfileGenerator` 设 `includeInStartupProfile=true`；已在 AVD CampusRun_API36 生成 `baseline-prof.txt` 与 `startup-prof.txt`（各 26,521 / 26,520 行）并重新打包 release；`:benchmarks` 编译通过但未运行 macrobenchmark |
 | Roborazzi | T03 骨架与截图验收 | 依赖已在版本目录声明，代码未接入 |
-| NavDisplay 页面转场 | shared axis/shared bounds 与封面/标题共享元素 | 本轮未接入（上游 SS error 中止，未改代码），仍为 Nav3 默认 |
-| SnackbarHost | `BilumeSnackbarHost` 封装 | 仍为 M3 原组件 |
+| NavDisplay 页面转场 | shared axis/shared bounds 与封面/标题共享元素 | 已接入 sharedAxisX/fade/predictive back 与 Reduce Motion 150ms fade；封面/标题 shared bounds 共享元素未接入 |
+| SnackbarHost | `BilumeSnackbarHost` 封装 | 已接入 `BilumeSnackbarHost`（`SnackbarDefaults`） |
 | BilumeChoiceToggleGroup | 形状 morph | material3 1.5.0 无公开无参 shapes API，未改；`BilumeButton`/`BilumeIconButton` 已接入 shapes |
 | CI | T01 含 CI 占位 | 无 CI 配置 |

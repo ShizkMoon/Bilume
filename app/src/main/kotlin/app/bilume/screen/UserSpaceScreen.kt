@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.data.user.UserRepository
+import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.model.UserSpace
@@ -64,9 +65,7 @@ fun UserSpaceScreen(
             is AppResult.Failure -> UserSpaceUiState.Failed(result.error)
         }
     }
-    val title = (state as? UserSpaceUiState.Loaded)?.space?.user?.name
-        ?.takeIf { it.isNotBlank() }
-        ?: "用户空间"
+    val title = "用户空间"
 
     BilumeSurface(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -126,7 +125,7 @@ private fun UserSpaceContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = space.user.name.ifBlank { "用户 ${space.user.mid}" },
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleLargeEmphasized,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -144,7 +143,7 @@ private fun UserSpaceContent(
                 }
                 Text(
                     text = "关注 ${space.followingCount} · 粉丝 ${space.followerCount} · 投稿 ${space.videoCount}",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -152,11 +151,13 @@ private fun UserSpaceContent(
         }
         if (space.videos.isEmpty()) {
             item(key = "empty") {
-                Text(
-                    text = "暂无投稿",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp),
+                StatusPage(
+                    state = StatusPageState.Empty(
+                        title = "暂无投稿",
+                        description = "这个用户还没有发布视频",
+                        icon = BilumeIcons.OndemandVideo,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         } else {

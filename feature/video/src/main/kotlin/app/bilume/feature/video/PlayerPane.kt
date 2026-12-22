@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,11 +28,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
@@ -86,7 +91,6 @@ import app.bilume.core.datastore.CodecPreference
 import app.bilume.core.datastore.VideoQuality
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
-import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.player.PlayerClock
@@ -130,6 +134,7 @@ private val PlayerScrimBottom = Color.Black.copy(alpha = 0.75f)
  *
  * 进度只由底部控制条收集；控制层隐藏时不收集位置，弹幕在绘制阶段读取时钟。
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VideoPlayerPane(
     engine: PlayerEngine,
@@ -479,7 +484,13 @@ fun VideoPlayerPane(
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else if (isBuffering) {
-                BilumeLoading(modifier = Modifier.align(Alignment.Center))
+                CircularWavyProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(48.dp),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.24f),
+                )
             }
 
             if (locked) {
@@ -562,7 +573,7 @@ fun VideoPlayerPane(
                                     modifier = Modifier
                                         .align(Alignment.Center)
                                         .size(64.dp),
-                                    shape = CircleShape,
+                                    shapes = IconButtonDefaults.shapes(),
                                     colors = IconButtonDefaults.filledIconButtonColors(
                                         containerColor = PlayerControlContainer,
                                         contentColor = Color.White,
@@ -1036,6 +1047,7 @@ private fun PlayerTextButton(
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PlayerPillButton(
     text: String,
@@ -1046,7 +1058,7 @@ private fun PlayerPillButton(
     containerColor: Color = PlayerControlContainer,
     contentColor: Color = Color.White,
 ) {
-    Surface(
+    Button(
         onClick = onClick,
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -1058,34 +1070,35 @@ private fun PlayerPillButton(
                     Modifier
                 },
             ),
-        shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor,
+        shapes = ButtonDefaults.shapes(),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = containerColor,
+            disabledContentColor = contentColor,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (icon != null) {
-                BilumeIcon(
-                    icon = icon,
-                    contentDescription = null,
-                    size = 18.dp,
-                    tint = contentColor,
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        if (icon != null) {
+            BilumeIcon(
+                icon = icon,
+                contentDescription = null,
+                size = 18.dp,
+                tint = contentColor,
             )
+            Spacer(Modifier.width(6.dp))
         }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLargeEmphasized,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PlayerIconButton(
     icon: ImageVector,
@@ -1096,7 +1109,7 @@ private fun PlayerIconButton(
     FilledIconButton(
         onClick = onClick,
         modifier = modifier,
-        shape = CircleShape,
+        shapes = IconButtonDefaults.shapes(),
         colors = IconButtonDefaults.filledIconButtonColors(
             containerColor = PlayerControlContainer,
             contentColor = Color.White,

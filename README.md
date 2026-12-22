@@ -5,7 +5,7 @@ Bilibili 第三方 Android 客户端，Kotlin + Jetpack Compose + Material 3 Exp
 ## 当前范围
 
 - 平台：Android 手机、平板与折叠屏，`minSdk 26`、`targetSdk 37`。Linux 桌面 1.0 不交付，只保留纯 JVM core 接缝。
-- 设计：纯 Material 3 Expressive。Android 12+ 动态取色，低版本回退品牌种子色 `#FB7299`，对比度三档。五档宽度断点 `Compact/Medium/Expanded/Large/XL` 驱动布局与导航。使用 `PrimaryTabRow`、`ModalBottomSheet`、`ShortNavigationBar`、`NavigationBar`、`NavigationRail`、`WideNavigationRail`、Material3 1.5.0 Flexible AppBar（动态/消息/番剧/个人页）；首页为紧凑 `HomeTopBar`（tonal 头像入口 + 48dp 搜索胶囊），视频卡为透明无边框 `BilumeCard`，游客“我的”页为账号卡 + “我的服务” 2×2，设置分组带图标与 56dp 行，视频操作条为 5 项等宽卡片，`BilumeButton`/`BilumeIconButton` 按下形状 morph。字体使用系统默认 Roboto 与 Material3 30 个 style，不内嵌字体文件。
+- 设计：纯 Material 3 Expressive。Android 12+ 动态取色，低版本回退品牌种子色 `#FB7299`，对比度三档。五档宽度断点 `Compact/Medium/Expanded/Large/XL` 驱动布局与导航。使用 `PrimaryTabRow`、`ModalBottomSheet`、`ShortNavigationBar`、`NavigationBar`、`NavigationRail`、`WideNavigationRail`、Material3 1.5.0 Flexible AppBar（动态/消息/番剧/个人页）；首页为紧凑 `HomeTopBar`（tonal 头像入口 + 56dp 搜索胶囊），视频卡为透明无边框 `BilumeCard`，游客“我的”页为账号卡 + “我的服务” 2×2，设置分组带图标与 56dp 行，视频操作条为 5 项等宽卡片，`BilumeButton`/`BilumeIconButton` 按下形状 morph。字体使用系统默认 Roboto 与 Material3 30 个 style，不内嵌字体文件。
 - 架构：单 Activity，Navigation 3，手工依赖注入（`AppContainer`）。`feature:*` 不直接依赖 `core:network`、`core:database`、`core:datastore`，feature 之间不相互依赖。纯 JVM core 为 `core:model`、`core:common`、`core:network`、`core:player`、`core:danmaku`。默认不引入 WebView。
 - 依赖规则由根任务 `architectureCheck` 检查。
 
@@ -80,7 +80,7 @@ Bilibili 第三方 Android 客户端，Kotlin + Jetpack Compose + Material 3 Exp
 | `./gradlew :app:assembleDev :app:assembleRelease checkReleaseApkSize architectureCheck :baseline-profile:assemble :benchmarks:assemble` | 全量构建、APK 体积门禁、架构检查与性能模块编译 |
 | `./gradlew :app:generateReleaseBaselineProfile --no-build-cache` | 在已连接的设备或模拟器上生成 release Baseline Profile 与 startup profile |
 
-2026-12-22 以 `--no-build-cache` 验证全量构建与检查通过（3m2s，1856 tasks）：`./gradlew test :app:testDevUnitTest :app:assembleDev :app:assembleRelease :app:lintDev :baseline-profile:assemble :benchmarks:assemble architectureCheck checkReleaseApkSize`。单测 92 suites / 780 次执行通过，0 失败 0 错误 0 跳过（`:app` dev 与 debug 各 18 项重复，唯一用例约 762）；Lint 0 errors / 14 warnings（NewerVersionAvailable 8、AppLinkWarning 2、AndroidGradlePluginVersion、GradleDependency、DataExtractionRules、ObsoleteSdkInt）；dev APK 24,786,313 bytes，release unsigned APK 3,973,676 bytes（3.79 MB，15 MB 预算内）。另在 AVD CampusRun_API36（API 36、x86_64）用 `./gradlew :app:generateReleaseBaselineProfile --no-build-cache` 生成 `app/src/release/generated/baselineProfiles/baseline-prof.txt` 与 `startup-prof.txt`（各 26,520 行，约 2.6 MiB），随后重新执行 `:app:assembleRelease` 与 `checkReleaseApkSize` 通过。unsigned APK 不可直接安装。
+2026-12-22 以 `--no-build-cache` 验证全量构建与检查通过（3m43s，1856 tasks）：`./gradlew test :app:testDevUnitTest :app:assembleDev :app:assembleRelease :app:lintDev :baseline-profile:assemble :benchmarks:assemble architectureCheck checkReleaseApkSize`。单测 92 suites / 780 次执行通过，0 失败 0 错误 0 跳过（`:app` dev 与 debug 各 18 项重复，唯一用例约 762）；Lint 0 errors / 14 warnings（NewerVersionAvailable 8、AppLinkWarning 2、AndroidGradlePluginVersion、GradleDependency、DataExtractionRules、ObsoleteSdkInt）；dev APK 24,957,136 bytes，release unsigned APK 3,989,948 bytes（3.81 MB，15 MB 预算内）。另在 AVD CampusRun_API36（API 36、x86_64）用 `./gradlew :app:generateReleaseBaselineProfile --no-build-cache` 生成 `app/src/release/generated/baselineProfiles/baseline-prof.txt` 与 `startup-prof.txt`（各 26,521 / 26,520 行，约 2.6 MiB），随后重新执行 `:app:assembleRelease` 与 `checkReleaseApkSize` 通过。unsigned APK 不可直接安装。
 
 Windows 下可在 Git Bash 或 WSL 中使用上述命令；在 PowerShell 或 CMD 中使用 `.\gradlew.bat :app:assembleDev` 等，任务名前的冒号保持不变。
 
@@ -102,7 +102,7 @@ Windows 下可在 Git Bash 或 WSL 中使用上述命令；在 PowerShell 或 CM
 
 - 模拟器已验证（AVD CampusRun_API36，API 36、1080x2400、420dpi、zh-CN）：安装最新 dev APK；首页（搜索胶囊 + 无边框列表 + 继续观看）、我的游客态（账号卡 + 我的服务 2×2）、设置（分组图标 + 56dp 行）、视频详情（统计/UP/操作条/播放器控件）正常，logcat 无 FATAL；800dp（1600x2560、320dpi）与 1100dp（2200x2560、320dpi）宽屏下首页 2 列/多列无边框网格、Rail、我的游客布局正常；200% 字体缩放首页渲染无崩溃；`animator_duration_scale=0` Reduce Motion 下我的/首页无崩溃（随后恢复默认）。
 - 真机与实网未验证：真机硬件键盘焦点与快捷键手感、真实账号登录与扫码确认/写操作、T26 PGC/私信/弹幕发送、DASH 真机硬解、AV1/HEVC/HDR、Surface、PiP、手势、字幕、音量全流程、CDN 优选、时间轴标记与自动跳过、弹幕绘制、b23.tv 短链解析、macrobenchmark、TalkBack 全量朗读、200% 全页面逐页检查。真实 B 站接口在 2026-01-25 之后可能变化，当前未用真实账号冒烟。
-- 本轮未接入：`:app` 层 `NavDisplay` 页面转场（shared axis/shared bounds）仍为 Nav3 默认，`SnackbarHost` 仍为 M3 原组件。
+- 本轮 UI 完整化已接入：`:app` 的 `NavDisplay` sharedAxisX/fade/predictive back 转场（Reduce Motion 150ms fade）、`BilumeSnackbarHost`、响应式 Reduce Motion 监听、骨架脉动、Wavy 进度、官方 BottomSheet 形状与 DragHandle、ToggleButton 替换 FilterChip、Login Tab 动效与统一 Dialog/输入框形状；未接入：封面/标题 shared bounds 共享元素、WideNavigationRail 展开/收起。
 - T26 契约未冻结：番剧、私信、弹幕发送，以及评论发送、评论点赞/点踩、视频点赞/投币/收藏/关注、稍后再看远端同步，默认返回类型化失败或显示占位状态。
 - 原生极验门禁未通过：`NativeGeetestSolver` 默认返回 `Unsupported`，密码与短信登录不可用；未实现 WebView 回退。
 - Baseline Profile 与启动宏基准：Baseline/Startup Profile 已生成并随 release 打包；`:benchmarks` 编译通过，但未运行 macrobenchmark，启动、滚动与起播收益未测量。仓库没有 CI 流水线。

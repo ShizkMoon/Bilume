@@ -106,7 +106,7 @@ private fun VideoCardGrid(
         onClick = { onClick(data.id) },
         modifier = modifier,
         color = Color.Transparent,
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         contentPadding = PaddingValues(0.dp),
     ) {
         Box(
@@ -151,7 +151,7 @@ private fun VideoCardList(
         onClick = { onClick(data.id) },
         modifier = modifier.fillMaxWidth(),
         color = Color.Transparent,
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         contentPadding = PaddingValues(0.dp),
     ) {
         Row(
@@ -201,7 +201,7 @@ private fun VideoCardMeta(data: VideoCardData, modifier: Modifier = Modifier) {
         Text(
             text = data.upName,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMediumEmphasized,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -209,7 +209,7 @@ private fun VideoCardMeta(data: VideoCardData, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(8.dp))
         Text(
             text = "${formatCount(data.playCount)}播放",
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.bodySmallEmphasized.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )

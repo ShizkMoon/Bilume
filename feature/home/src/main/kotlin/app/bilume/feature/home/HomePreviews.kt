@@ -228,3 +228,19 @@ private fun HomeXlPreview() {
         state = loadedFeed(),
     )
 }
+
+@Preview(name = "Home top bar compact", widthDp = 412, showBackground = true)
+@Composable
+private fun HomeTopBarCompactPreview() {
+    BilumeTheme(dynamicColor = false) {
+        HomeTopBar(onSearch = {}, onProfile = {})
+    }
+}
+
+@Preview(name = "Home top bar wide", widthDp = 1000, showBackground = true)
+@Composable
+private fun HomeTopBarWidePreview() {
+    BilumeTheme(dynamicColor = false) {
+        HomeTopBar(onSearch = {}, onProfile = {})
+    }
+}

@@ -20,8 +20,8 @@ import androidx.compose.ui.text.style.TextOverflow
  * Bilume top app bar wrapping Material 3 [TopAppBar].
  *
  * Shows a back/up [BilumeIconButton] when [onNavigationClick] is provided. The title uses
- * `titleLargeEmphasized` and wraps to at most two lines. Default colors follow the Material 3
- * surface tokens; no custom shadow or border is applied.
+ * `titleLargeEmphasized` on a single line, as required for a small app bar. Default colors follow
+ * the Material 3 surface tokens; no custom shadow or border is applied.
  *
  * @param title page title.
  * @param onNavigationClick when non-null shows the navigation icon and invokes this callback.
@@ -46,7 +46,7 @@ fun BilumeTopAppBar(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLargeEmphasized,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
@@ -114,7 +114,7 @@ fun BilumeMediumFlexibleTopAppBar(
             {
                 Text(
                     text = text,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -174,7 +174,7 @@ fun BilumeLargeFlexibleTopAppBar(
             {
                 Text(
                     text = text,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

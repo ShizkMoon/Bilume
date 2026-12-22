@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 /**
  * 小型语义徽标：属性、状态或计数的 tonal 标签，不用于未读红点。
  *
- * 形状跟随主题 `extraLarge`（Full），文字用 `labelSmall` 与等宽数字。
+ * 形状跟随主题 `extraLarge`（Full），文字用 `labelSmallEmphasized` 与等宽数字。
  * 未读角标只在“消息”导航项与会话列表使用 M3 Badge，不用本组件替代。
  *
  * @param text 徽标文字，例如“置顶”“大会员”。
@@ -36,7 +36,7 @@ fun SemanticBadge(
         Text(
             text = text,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.labelSmallEmphasized.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

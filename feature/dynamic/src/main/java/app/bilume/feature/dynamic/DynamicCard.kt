@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -170,6 +171,7 @@ private fun DynamicAuthorHeader(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FollowButton(
     followed: Boolean,
@@ -183,6 +185,7 @@ private fun FollowButton(
     if (followed) {
         OutlinedButton(
             onClick = onClick,
+            shapes = ButtonDefaults.shapes(),
             enabled = !pending,
             modifier = modifier,
             contentPadding = contentPadding,
@@ -192,6 +195,7 @@ private fun FollowButton(
     } else {
         FilledTonalButton(
             onClick = onClick,
+            shapes = ButtonDefaults.shapes(),
             enabled = !pending,
             modifier = modifier,
             contentPadding = contentPadding,
@@ -275,7 +279,7 @@ private fun DynamicVideoBlock(
         onClick = { if (enabled) onVideoClick(video.bvid) },
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.largeIncreased,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentPadding = PaddingValues(12.dp),
     ) {
@@ -371,7 +375,7 @@ private fun ForwardQuote(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -554,6 +558,7 @@ private fun DynamicActionBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ActionCount(
     icon: ImageVector,
@@ -595,6 +600,7 @@ private fun ActionCount(
     } else {
         TextButton(
             onClick = onClick,
+            shapes = ButtonDefaults.shapes(),
             enabled = enabled,
             modifier = Modifier
                 .heightIn(min = 48.dp)
