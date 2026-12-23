@@ -15,13 +15,91 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.sp
 
 /**
- * Material 3 Expressive typography: the 15 baseline styles plus the 15 Emphasized styles
- * available in Material3 1.5.0. Uses the platform Roboto stack through the Material defaults;
- * no font files are bundled.
+ * Bilume typography: the 15 baseline plus 15 Emphasized Material 3 Expressive styles with
+ * Chinese corrections and no bundled font files.
+ *
+ * Values are derived from the Material 3 1.5.0 type tokens:
+ * - Emphasized display/headline/title/label use [FontWeight.SemiBold] (600) and body emphasized
+ *   uses [FontWeight.Medium] (500), so CJK glyphs avoid the 700 heavy-edge blur.
+ * - All styles set `letterSpacing = 0` for CJK text.
+ * - Styles at 14sp or smaller add 1sp to line height; styles at 12sp or smaller add 2sp, so CJK
+ *   ascenders and descenders stay clear (`labelSmall` 11/16 becomes 11/18, `bodySmall` 12/16
+ *   becomes 12/18, `titleSmall` 14/20 becomes 14/21).
+ * - `includeFontPadding = false` with centered line-height trimming aligns line boxes to glyphs.
+ * - Numeric styles (label*, titleSmall/titleMedium, bodySmall, baseline and Emphasized) use
+ *   tabular figures (`fontFeatureSettings = "tnum"`) so counts, durations, and stats do not jump.
  */
-val BilumeTypography: Typography = Typography()
+val BilumeTypography: Typography = Typography().correctedForCjk()
+
+/** Shared line-height alignment for every Bilume text style. */
+private val CjkLineHeightStyle: LineHeightStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+)
+
+private fun TextStyle.correctedForCjk(
+    weight: FontWeight? = null,
+    tabular: Boolean = false,
+): TextStyle {
+    val extraLineHeight = when {
+        fontSize.value <= 12f -> 2.sp
+        fontSize.value <= 14f -> 1.sp
+        else -> 0.sp
+    }
+    val correctedLineHeight = if (lineHeight.value > 0f) {
+        (lineHeight.value + extraLineHeight.value).sp
+    } else {
+        lineHeight
+    }
+    return copy(
+        fontWeight = weight ?: fontWeight,
+        letterSpacing = 0.sp,
+        lineHeight = correctedLineHeight,
+        fontFeatureSettings = if (tabular) "tnum" else fontFeatureSettings,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = CjkLineHeightStyle,
+    )
+}
+
+private fun Typography.correctedForCjk(): Typography = copy(
+    displayLarge = displayLarge.correctedForCjk(),
+    displayMedium = displayMedium.correctedForCjk(),
+    displaySmall = displaySmall.correctedForCjk(),
+    headlineLarge = headlineLarge.correctedForCjk(),
+    headlineMedium = headlineMedium.correctedForCjk(),
+    headlineSmall = headlineSmall.correctedForCjk(),
+    titleLarge = titleLarge.correctedForCjk(),
+    titleMedium = titleMedium.correctedForCjk(tabular = true),
+    titleSmall = titleSmall.correctedForCjk(tabular = true),
+    bodyLarge = bodyLarge.correctedForCjk(),
+    bodyMedium = bodyMedium.correctedForCjk(),
+    bodySmall = bodySmall.correctedForCjk(tabular = true),
+    labelLarge = labelLarge.correctedForCjk(tabular = true),
+    labelMedium = labelMedium.correctedForCjk(tabular = true),
+    labelSmall = labelSmall.correctedForCjk(tabular = true),
+    displayLargeEmphasized = displayLargeEmphasized.correctedForCjk(FontWeight.SemiBold),
+    displayMediumEmphasized = displayMediumEmphasized.correctedForCjk(FontWeight.SemiBold),
+    displaySmallEmphasized = displaySmallEmphasized.correctedForCjk(FontWeight.SemiBold),
+    headlineLargeEmphasized = headlineLargeEmphasized.correctedForCjk(FontWeight.SemiBold),
+    headlineMediumEmphasized = headlineMediumEmphasized.correctedForCjk(FontWeight.SemiBold),
+    headlineSmallEmphasized = headlineSmallEmphasized.correctedForCjk(FontWeight.SemiBold),
+    titleLargeEmphasized = titleLargeEmphasized.correctedForCjk(FontWeight.SemiBold),
+    titleMediumEmphasized = titleMediumEmphasized.correctedForCjk(FontWeight.SemiBold, tabular = true),
+    titleSmallEmphasized = titleSmallEmphasized.correctedForCjk(FontWeight.SemiBold, tabular = true),
+    bodyLargeEmphasized = bodyLargeEmphasized.correctedForCjk(FontWeight.Medium),
+    bodyMediumEmphasized = bodyMediumEmphasized.correctedForCjk(FontWeight.Medium),
+    bodySmallEmphasized = bodySmallEmphasized.correctedForCjk(FontWeight.Medium, tabular = true),
+    labelLargeEmphasized = labelLargeEmphasized.correctedForCjk(FontWeight.SemiBold, tabular = true),
+    labelMediumEmphasized = labelMediumEmphasized.correctedForCjk(FontWeight.SemiBold, tabular = true),
+    labelSmallEmphasized = labelSmallEmphasized.correctedForCjk(FontWeight.SemiBold, tabular = true),
+)
 
 /**
  * Material 3 default shapes: cards use `large` (16dp) or `largeIncreased` (20dp), sheets and
