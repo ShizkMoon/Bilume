@@ -1001,7 +1001,9 @@ private fun VideoRelatedPage(
                     title = "暂无相关推荐",
                     description = "稍后再来看看",
                     icon = BilumeIcons.OndemandVideo,
+                    actionLabel = "刷新",
                 ),
+                onRetry = { viewModel.refreshRelated() },
                 modifier = Modifier.fillMaxSize(),
             )
         }

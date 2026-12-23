@@ -137,6 +137,7 @@ class VideoViewModel(
     private var pendingSelection: SelectionSnapshot? = null
 
     private var detailJob: Job? = null
+    private var relatedJob: Job? = null
     private var marksJob: Job? = null
     private var danmakuCacheJob: Job? = null
     private var danmakuSendJob: Job? = null
@@ -455,6 +456,7 @@ class VideoViewModel(
     private fun loadDetail(bvid: String, cid: Long?, page: Int, force: Boolean) {
         if (bvid.isBlank()) return
         detailJob?.cancel()
+        relatedJob?.cancel()
         val switchingVideo = _uiState.value.bvid != bvid
         if (switchingVideo) {
             engine.pause()
@@ -835,6 +837,31 @@ class VideoViewModel(
     fun retryDetail() {
         val state = _uiState.value
         loadDetail(state.bvid, state.selectedCid.takeIf { it > 0L }, state.selectedPage, force = true)
+    }
+
+    /**
+     * 只刷新当前视频的相关推荐，不重启播放、不清空弹幕与续播进度。
+     * 失败时通过一次性事件提示，并保留已有播放状态。
+     */
+    fun refreshRelated() {
+        val bvid = _uiState.value.bvid
+        if (bvid.isBlank()) return
+        relatedJob?.cancel()
+        relatedJob = viewModelScope.launch {
+            when (val result = deps.detailSource.detail(bvid, forceRefresh = true)) {
+                is AppResult.Success -> {
+                    val detail = result.value
+                    _uiState.update { state ->
+                        if (state.bvid == bvid) state.copy(related = detail.related) else state
+                    }
+                }
+                is AppResult.Failure -> {
+                    if (_uiState.value.bvid == bvid) {
+                        emitMessage("刷新失败：${result.error.toUiMessage().title}")
+                    }
+                }
+            }
+        }
     }
 
     fun setSpeed(speed: Float) {
@@ -1402,6 +1429,7 @@ class VideoViewModel(
 
     override fun onCleared() {
         detailJob?.cancel()
+        relatedJob?.cancel()
         marksJob?.cancel()
         danmakuCacheJob?.cancel()
         danmakuSendJob?.cancel()

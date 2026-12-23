@@ -290,7 +290,7 @@ private fun VideoActionBar(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
             VideoActionItem(
                 icon = BilumeIcons.ThumbUp,
@@ -420,7 +420,7 @@ private fun VideoActionItem(
             overflow = TextOverflow.Ellipsis,
         )
         Box(
-            modifier = Modifier.height(16.dp),
+            modifier = Modifier.heightIn(min = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (countLabel != null) {

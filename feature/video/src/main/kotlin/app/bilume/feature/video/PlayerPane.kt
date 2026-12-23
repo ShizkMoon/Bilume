@@ -92,6 +92,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1113,7 +1114,25 @@ private fun PlayerBottomBar(
     )
     val compactControls = playerWidthDp < 440f || fontScale >= 1.5f
     val wideControls = playerWidthDp >= 520f && fontScale < 1.5f
-    val inlineSpeed = fontScale < 1.5f
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val timeStyle = MaterialTheme.typography.labelSmallEmphasized
+    val speedStyle = MaterialTheme.typography.labelMediumEmphasized
+    val timeSample = if (durationMs >= 3_600_000L) "00:00:00" else "00:00"
+    val timeTextWidth = with(density) {
+        textMeasurer.measure(timeSample, timeStyle).size.width.toDp()
+    } + 4.dp
+    val speedTextWidth = listOf(formatSpeed(speed), formatSpeed(MAX_PLAYBACK_SPEED)).maxOf { sample ->
+        with(density) { textMeasurer.measure(sample, speedStyle).size.width.toDp() }
+    }
+    val speedButtonWidth = maxOf(48.dp, speedTextWidth + 14.dp)
+    val inlineSpeed = shouldShowInlineSpeed(
+        compactControls = compactControls,
+        playerWidthDp = playerWidthDp,
+        fontScale = fontScale,
+        timeWidthDp = timeTextWidth.value,
+        speedButtonWidthDp = speedButtonWidth.value,
+    )
     var overflowExpanded by remember { mutableStateOf(false) }
     val closeOverflow = {
         overflowExpanded = false
@@ -1288,6 +1307,45 @@ private fun PlayerBottomBar(
             }
         }
     }
+}
+
+/**
+ * Returns whether the speed pill stays inline in the bottom bar.
+ * Non-compact bars have no overflow menu, so the pill must stay visible there.
+ * Before the first width measurement, fall back to the font scale so the pill does not flash out.
+ */
+internal fun shouldShowInlineSpeed(
+    compactControls: Boolean,
+    playerWidthDp: Float,
+    fontScale: Float,
+    timeWidthDp: Float,
+    speedButtonWidthDp: Float,
+): Boolean =
+    if (playerWidthDp <= 0f) {
+        fontScale < 1.5f
+    } else {
+        !compactControls || fitsInlineSpeed(
+            availableWidthDp = playerWidthDp - 16f,
+            timeWidthDp = timeWidthDp,
+            speedButtonWidthDp = speedButtonWidthDp,
+        )
+    }
+
+/**
+ * Returns whether the inline speed pill fits beside the seek bar at the current font scale.
+ * When false, the speed entry stays reachable from the overflow menu.
+ */
+internal fun fitsInlineSpeed(
+    availableWidthDp: Float,
+    timeWidthDp: Float,
+    speedButtonWidthDp: Float,
+    minSliderWidthDp: Float = 96f,
+): Boolean {
+    val playWidth = 48f
+    val fullscreenWidth = 48f
+    val moreWidth = 48f
+    val needed = playWidth + timeWidthDp + minSliderWidthDp + speedButtonWidthDp + fullscreenWidth + moreWidth
+    return availableWidthDp >= needed
 }
 
 @Composable

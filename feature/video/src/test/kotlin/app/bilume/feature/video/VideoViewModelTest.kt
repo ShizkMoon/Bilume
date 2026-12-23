@@ -186,6 +186,75 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `refreshRelated updates related without restarting playback`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val next = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "下一个")
+        var detailCalls = 0
+        h.detailSource.handler = { bvid, _ ->
+            detailCalls++
+            AppResult.Success(
+                testDetail(
+                    bvid = bvid,
+                    related = if (detailCalls > 1) listOf(next) else emptyList(),
+                ),
+            )
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+        h.engine.emitPosition(42_000L)
+        advanceUntilIdle()
+
+        val loadedBefore = h.engine.loaded.toList()
+        val pauseCallsBefore = h.engine.pauseCalls
+        val seekCallsBefore = h.engine.seekCalls.toList()
+        assertTrue(vm.uiState.value.related.isEmpty())
+
+        vm.refreshRelated()
+        advanceUntilIdle()
+
+        assertEquals(listOf(next), vm.uiState.value.related)
+        assertEquals(2, h.detailSource.detailCalls.size)
+        assertTrue(h.detailSource.detailCalls[1].second)
+        assertEquals(loadedBefore, h.engine.loaded)
+        assertEquals(pauseCallsBefore, h.engine.pauseCalls)
+        assertEquals(seekCallsBefore, h.engine.seekCalls)
+        assertEquals(42_000L, h.engine.currentPositionMs())
+        assertEquals(1001L, vm.uiState.value.selectedCid)
+        assertEquals(1, vm.uiState.value.selectedPage)
+    }
+
+    @Test
+    fun `refreshRelated failure emits message and keeps current detail`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        h.detailSource.handler = { bvid, force ->
+            if (force) {
+                AppResult.Failure(AppError.NetworkUnavailable)
+            } else {
+                AppResult.Success(testDetail(bvid = bvid))
+            }
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+        h.engine.emitReady()
+        advanceUntilIdle()
+        val loadedBefore = h.engine.loaded.toList()
+
+        vm.refreshRelated()
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.detail)
+        assertNull(vm.uiState.value.detailError)
+        assertTrue(vm.uiState.value.related.isEmpty())
+        assertEquals(loadedBefore, h.engine.loaded)
+        assertTrue(events.contains(VideoEvent.Message("刷新失败：网络不可用")))
+        collector.cancel()
+    }
+
+    @Test
     fun `resolve login required surfaces login error and retries after login`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness(isLoggedIn = kotlinx.coroutines.flow.MutableStateFlow(false))
         h.resolver.handler = {
