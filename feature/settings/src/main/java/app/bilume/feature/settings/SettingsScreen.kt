@@ -10,15 +10,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -30,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
@@ -47,13 +48,14 @@ import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTheme
-import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
+import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.rememberSkeletonVisible
+
 
 private const val MAX_READING_WIDTH_DP = 720
-private const val NAV_WIDTH_DP = 264
 
 private val TWO_PANE_WIDTH_CLASSES = setOf(
     BilumeWidthClass.Expanded,
@@ -143,7 +145,7 @@ internal fun SettingsScreenContent(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = horizontalPadding, vertical = 12.dp),
+                    .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.ListItemGap),
             )
         }
     }
@@ -166,12 +168,12 @@ private fun SettingsSingleColumn(
             modifier = Modifier
                 .widthIn(max = MAX_READING_WIDTH_DP.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = BilumeSpacing.CardPadding),
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.SectionGap),
         ) {
             SettingsSection.entries.forEach { section ->
                 item(key = section.name, contentType = "section") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
                         SettingsSectionTitle(
                             text = section.title,
                             leadingIcon = section.icon,
@@ -187,7 +189,7 @@ private fun SettingsSingleColumn(
                 }
             }
             item(key = "bottom_spacer", contentType = "spacer") {
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(BilumeSpacing.SectionGap))
             }
         }
     }
@@ -205,38 +207,59 @@ private fun SettingsTwoPane(
     var selectedName by rememberSaveable { mutableStateOf(SettingsSection.Appearance.name) }
     val selectedSection = SettingsSection.entries.firstOrNull { it.name == selectedName }
         ?: SettingsSection.Appearance
+    val firstItemFocus = remember { FocusRequester() }
     Row(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = horizontalPadding, vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.SectionGap),
+            .padding(end = horizontalPadding),
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .width(NAV_WIDTH_DP.dp)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        NavigationRail(
+            modifier = Modifier.fillMaxHeight(),
+            containerColor = Color.Transparent,
         ) {
-            items(SettingsSection.entries, key = { it.name }, contentType = { "section" }) { section ->
-                SettingsNavigationItem(
-                    section = section,
+            Spacer(Modifier.height(BilumeSpacing.ListItemGap))
+            SettingsSection.entries.forEachIndexed { index, section ->
+                NavigationRailItem(
                     selected = section == selectedSection,
                     onClick = { selectedName = section.name },
+                    icon = {
+                        BilumeIcon(icon = section.icon, contentDescription = null)
+                    },
+                    label = {
+                        Text(
+                            text = section.title,
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                        )
+                    },
+                    modifier = if (index == 0) {
+                        Modifier.bilumeInitialFocus(firstItemFocus)
+                    } else {
+                        Modifier
+                    },
                 )
             }
         }
+        Spacer(Modifier.width(BilumeSpacing.SectionGap))
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .padding(top = BilumeSpacing.CardPadding),
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
                 modifier = Modifier
                     .widthIn(max = MAX_READING_WIDTH_DP.dp)
                     .fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = BilumeSpacing.SectionGap),
             ) {
+                item(key = "title-${selectedSection.name}", contentType = "section_title") {
+                    SettingsSectionTitle(
+                        text = selectedSection.title,
+                        leadingIcon = selectedSection.icon,
+                        modifier = Modifier.padding(bottom = BilumeSpacing.CompactGap),
+                    )
+                }
                 item(key = selectedSection.name, contentType = "section") {
                     SettingsSectionContent(
                         section = selectedSection,
@@ -246,63 +269,35 @@ private fun SettingsTwoPane(
                         onToggle = onToggle,
                     )
                 }
+                item(key = "end_spacer", contentType = "spacer") {
+                    Spacer(Modifier.height(BilumeSpacing.SectionGap))
+                }
             }
         }
     }
 }
 
-@Composable
-private fun SettingsNavigationItem(
-    section: SettingsSection,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val containerColor = if (selected) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        Color.Transparent
-    }
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = BilumeSpacing.TouchTarget),
-        shape = MaterialTheme.shapes.largeIncreased,
-        color = containerColor,
-        contentColor = contentColor,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            BilumeIcon(icon = section.icon, contentDescription = null)
-            Text(
-                text = section.title,
-                style = MaterialTheme.typography.titleMediumEmphasized,
-            )
-        }
-    }
-}
 
 @Composable
 private fun SettingsLoadingSkeleton(horizontalPadding: Dp) {
+    val skeletonVisible = rememberSkeletonVisible(loading = true)
+    if (!skeletonVisible) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics(mergeDescendants = true) { contentDescription = "正在读取设置" },
+        )
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = horizontalPadding, vertical = 16.dp)
+            .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.CardPadding)
             .semantics(mergeDescendants = true) { contentDescription = "正在读取设置" },
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
         repeat(3) { groupIndex ->
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(BilumeSpacing.CompactGap))
             BilumeSkeleton(
                 modifier = Modifier
                     .fillMaxWidth(0.35f)
@@ -316,7 +311,7 @@ private fun SettingsLoadingSkeleton(horizontalPadding: Dp) {
                 )
             }
             if (groupIndex < 2) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(BilumeSpacing.ListItemGap))
             }
         }
     }

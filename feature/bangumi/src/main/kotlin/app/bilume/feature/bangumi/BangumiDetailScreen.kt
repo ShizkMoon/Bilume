@@ -53,7 +53,7 @@ import app.bilume.core.ui.StatusPageState
  * 番剧详情页公开入口：由调用方提供 [PgcRepository] 与路由参数。
  *
  * 使用 `seasonId` 或 `epId` 解析 season；点击剧集通过 [onPlay] 回传 epId，播放与权限判定由
- * 调用方处理。T26 门禁错误映射为“番剧接口待校验，暂不可用”。
+ * 调用方处理。门禁错误映射为中性不可用提示，不含内部工程词。
  *
  * @param repository 番剧仓库。
  * @param seasonId 路由中的 seasonId（可为空，此时使用 [epId]）。
@@ -70,6 +70,7 @@ fun BangumiDetailScreen(
     onBack: () -> Unit,
     onPlay: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     val viewModel: BangumiDetailViewModel = viewModel(
         factory = BangumiDetailViewModel.factory(
@@ -83,6 +84,7 @@ fun BangumiDetailScreen(
         onBack = onBack,
         onPlay = onPlay,
         modifier = modifier,
+        onOpenSearch = onOpenSearch,
     )
 }
 
@@ -93,6 +95,7 @@ fun BangumiDetailScreen(
     onBack: () -> Unit,
     onPlay: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     BangumiDetailScreenContent(
@@ -101,6 +104,7 @@ fun BangumiDetailScreen(
         onPlay = onPlay,
         onRetry = viewModel::retry,
         modifier = modifier,
+        onOpenSearch = onOpenSearch,
     )
 }
 
@@ -111,6 +115,7 @@ internal fun BangumiDetailScreenContent(
     onPlay: (Long) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     val widthClass = currentBilumeWidthClass
     Scaffold(
@@ -136,12 +141,13 @@ internal fun BangumiDetailScreenContent(
                 )
 
                 BangumiDetailContent.GateUnavailable -> StatusPage(
-                    state = StatusPageState.Error(
+                    state = StatusPageState.Empty(
                         title = PGC_GATE_TITLE,
                         description = PGC_GATE_DESCRIPTION,
-                        canRetry = true,
+                        icon = BilumeIcons.OndemandVideo,
+                        actionLabel = PGC_GATE_ACTION,
                     ),
-                    onRetry = onRetry,
+                    onRetry = onOpenSearch,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -209,7 +215,7 @@ private fun BangumiDetailBody(
                             text = group.title,
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(top = 8.dp),
+                            modifier = Modifier.padding(top = BilumeSpacing.CompactGap),
                         )
                     }
                     items(
@@ -262,7 +268,7 @@ private fun BangumiDetailCover(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -271,8 +277,8 @@ private fun BangumiDetailCover(modifier: Modifier = Modifier) {
             BilumeIcon(
                 icon = BilumeIcons.OndemandVideo,
                 contentDescription = null,
-                size = 40.dp,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                size = BilumeSpacing.StateIcon,
+                tint = MaterialTheme.colorScheme.outlineVariant,
             )
         }
     }
@@ -285,7 +291,7 @@ private fun SeasonInfo(
 ) {
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
     ) {
         Text(
             text = detail.title,
@@ -294,12 +300,12 @@ private fun SeasonInfo(
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
         ) {
             detail.ratingText?.let { rating ->
                 Text(
                     text = rating,
-                    style = MaterialTheme.typography.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.labelLargeEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
@@ -310,7 +316,7 @@ private fun SeasonInfo(
             detail.totalLabel?.let { total ->
                 Text(
                     text = total,
-                    style = MaterialTheme.typography.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.labelLargeEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
@@ -338,11 +344,11 @@ private fun EpisodeRow(
         onCheckedChange = { checked -> if (checked) onClick() },
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = BilumeSpacing.TouchTarget)
             .semantics(mergeDescendants = true) {
                 if (episode.selected) stateDescription = "当前剧集"
             },
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = BilumeSpacing.CardPadding, vertical = BilumeSpacing.CompactGap),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -352,12 +358,12 @@ private fun EpisodeRow(
                 overflow = TextOverflow.Ellipsis,
             )
             episode.badge?.let { badge ->
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(BilumeSpacing.FineGap))
                 SemanticBadge(text = badge)
             }
         }
         if (episode.selected) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(BilumeSpacing.CompactGap))
             Text(
                 text = "当前",
                 style = MaterialTheme.typography.labelSmall,

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,8 +38,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +55,8 @@ import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeInitialFocus
+import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
@@ -95,6 +100,7 @@ fun MessagesScreen(
     onLogin: () -> Unit,
     onConversationClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     val viewModel: MessagesViewModel = viewModel(
         factory = MessagesViewModel.factory(repository = repository, authState = authState),
@@ -104,6 +110,7 @@ fun MessagesScreen(
         onLogin = onLogin,
         onConversationClick = onConversationClick,
         modifier = modifier,
+        onOpenSearch = onOpenSearch,
     )
 }
 
@@ -114,6 +121,7 @@ fun MessagesScreen(
     onLogin: () -> Unit,
     onConversationClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -159,6 +167,7 @@ fun MessagesScreen(
         threadState = paneThreadState.takeIf { selectedSessionId != null && it.sessionId == selectedSessionId },
         selectedSessionId = selectedSessionId,
         threadActions = threadActions,
+        onOpenSearch = onOpenSearch,
     )
 }
 
@@ -170,6 +179,7 @@ internal fun MessagesScreenContent(
     threadState: MessageThreadUiState? = null,
     selectedSessionId: String? = null,
     threadActions: MessageThreadActions = MessageThreadActions(),
+    onOpenSearch: () -> Unit = {},
 ) {
     val widthClass = currentBilumeWidthClass
     Scaffold(
@@ -193,12 +203,13 @@ internal fun MessagesScreenContent(
                 )
 
                 MessagesContent.GateUnavailable -> StatusPage(
-                    state = StatusPageState.Error(
+                    state = StatusPageState.Empty(
                         title = MSG_GATE_TITLE,
                         description = MSG_GATE_DESCRIPTION,
-                        canRetry = true,
+                        icon = BilumeIcons.Chat,
+                        actionLabel = MSG_GATE_ACTION,
                     ),
-                    onRetry = actions.onRetry,
+                    onRetry = onOpenSearch,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -207,7 +218,9 @@ internal fun MessagesScreenContent(
                         title = MSG_EMPTY_TITLE,
                         description = MSG_EMPTY_DESCRIPTION,
                         icon = BilumeIcons.Chat,
+                        actionLabel = MSG_GATE_ACTION,
                     ),
+                    onRetry = onOpenSearch,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -225,6 +238,7 @@ internal fun MessagesScreenContent(
                     threadState = threadState,
                     selectedSessionId = selectedSessionId,
                     threadActions = threadActions,
+                    onOpenSearch = onOpenSearch,
                 )
             }
         }
@@ -247,6 +261,7 @@ private fun ConversationsRoute(
     threadState: MessageThreadUiState?,
     selectedSessionId: String?,
     threadActions: MessageThreadActions,
+    onOpenSearch: () -> Unit,
 ) {
     val twoPane = widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
     if (!twoPane) {
@@ -274,7 +289,7 @@ private fun ConversationsRoute(
         }
         return
     }
-    val paneWidth = if (widthClass == BilumeWidthClass.Expanded) 320.dp else 360.dp
+    val paneWidth = if (widthClass == BilumeWidthClass.Expanded) 360.dp else 412.dp
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -318,6 +333,7 @@ private fun ConversationsRoute(
                         actions = threadActions,
                         onLogin = actions.onLogin,
                         modifier = Modifier.fillMaxSize(),
+                        onOpenSearch = onOpenSearch,
                     )
                 }
             }
@@ -352,16 +368,26 @@ private fun ConversationPane(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
+            val firstRowFocus = remember { FocusRequester() }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = BilumeSpacing.ListItemGap),
                 verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
             ) {
-                items(content.items, key = { it.sessionId }, contentType = { "conversation" }) { item ->
+                itemsIndexed(
+                    items = content.items,
+                    key = { _, item -> item.sessionId },
+                    contentType = { _, _ -> "conversation" },
+                ) { index, item ->
                     ConversationRow(
                         item = item,
                         selected = selectedSessionId != null && item.sessionId == selectedSessionId,
                         onClick = { onConversationClick(item.sessionId) },
+                        modifier = if (index == 0) {
+                            Modifier.bilumeInitialFocus(firstRowFocus)
+                        } else {
+                            Modifier
+                        },
                     )
                 }
             }
@@ -376,24 +402,21 @@ private fun ConversationRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val stateText = buildString {
-        if (selected) append("已选中")
-        if (item.unreadCount > 0) {
-            if (isNotEmpty()) append("，")
-            append("${item.unreadCount} 条未读")
-        }
-    }.ifEmpty { "无未读" }
+    val stateText = if (item.unreadCount > 0) "${item.unreadCount} 条未读" else "无未读"
     BilumeCard(
         onClick = onClick,
         color = if (selected) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            MaterialTheme.colorScheme.secondaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
         modifier = modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) { stateDescription = stateText },
-        contentPadding = PaddingValues(12.dp),
+            .semantics(mergeDescendants = true) {
+                this.selected = selected
+                stateDescription = stateText
+            },
+        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -420,16 +443,16 @@ private fun ConversationRow(
                         modifier = Modifier.weight(1f),
                     )
                     item.timeLabel?.let { timeLabel ->
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(BilumeSpacing.CompactGap))
                         Text(
                             text = timeLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(BilumeSpacing.FineGap))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -443,11 +466,11 @@ private fun ConversationRow(
                         modifier = Modifier.weight(1f),
                     )
                     if (item.unreadCount > 0) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(BilumeSpacing.CompactGap))
                         Badge(modifier = Modifier.clearAndSetSemantics {}) {
                             Text(
                                 text = if (item.unreadCount > 99) "99+" else item.unreadCount.toString(),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                style = MaterialTheme.typography.labelSmall,
                             )
                         }
                     }
@@ -459,6 +482,15 @@ private fun ConversationRow(
 
 @Composable
 private fun MessagesLoading(widthClass: BilumeWidthClass) {
+    val skeletonVisible = rememberSkeletonVisible(loading = true)
+    if (!skeletonVisible) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clearAndSetSemantics { contentDescription = "正在加载私信" },
+        )
+        return
+    }
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -474,7 +506,7 @@ private fun MessagesLoading(widthClass: BilumeWidthClass) {
             repeat(4) {
                 BilumeCard(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(12.dp),
+                    contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -492,7 +524,7 @@ private fun MessagesLoading(widthClass: BilumeWidthClass) {
                                     .height(16.dp),
                                 shape = MaterialTheme.shapes.small,
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(BilumeSpacing.CompactGap))
                             BilumeSkeleton(
                                 modifier = Modifier
                                     .fillMaxWidth(0.8f)

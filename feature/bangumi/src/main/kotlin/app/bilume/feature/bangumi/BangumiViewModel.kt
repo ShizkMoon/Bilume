@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
  *
  * - 列表数据来自 [PgcRepository.season]，没有编造的时间表 DTO；调用方通过 [seasonIds]
  *   配置要展示的 season（通常来自用户追番列表）。未配置时调用仓库校验路径，从而在
- *   T26 门禁期间进入“番剧接口待校验，暂不可用”状态。
+ *   门禁期间进入中性不可用状态。
  * - 门禁错误单独映射；其他错误通过 core:ui 映射为可重试文案。
  * - 下拉刷新失败时保留已有列表，只设置 [BangumiUiState.refreshError]。
  */

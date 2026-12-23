@@ -1,14 +1,15 @@
 package app.bilume.feature.settings
 
 import android.os.Build
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -214,7 +215,7 @@ private fun PlaybackSection(
                 supporting = "离开播放页后保留最近一次倍速",
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
             SettingsGroupLabel("字幕")
             SettingsGroup {
                 SettingsSwitchItem(
@@ -333,21 +334,20 @@ private fun DanmakuSection(
                 supporting = "放行特殊池（pool 1）的弹幕，默认关闭",
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
             SettingsGroupLabel("过滤")
             SettingsGroup {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .settingsRowFrame(),
+                    verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
                 ) {
                     Text("屏蔽的弹幕类型", style = MaterialTheme.typography.bodyLarge)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
+                        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
                     ) {
                         DanmakuType.entries.forEach { type ->
                             SettingsSelectableChip(
@@ -458,7 +458,7 @@ private fun ContentPrivacySection(
                 supporting = "关闭后不再记录新的播放历史",
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
             SettingsGroupLabel("空降助手与 CDN")
             SettingsGroup {
                 SettingsSwitchItem(
@@ -475,15 +475,14 @@ private fun ContentPrivacySection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .settingsRowFrame(),
+                    verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
                 ) {
                     Text("自动跳过分类", style = MaterialTheme.typography.bodyLarge)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
+                        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
                     ) {
                         SkipCategory.entries.forEach { category ->
                             val selected = category in timeline.autoSkipCategories
@@ -554,7 +553,7 @@ private fun SponsorBlockNodeDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap)) {
                 Text(
                     text = "填写自建或信任的节点地址；留空表示不启用，不会向第三方发送请求。",
                     style = MaterialTheme.typography.bodyMedium,
@@ -568,7 +567,7 @@ private fun SponsorBlockNodeDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    shape = MaterialTheme.shapes.extraLarge,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -639,7 +638,7 @@ private fun StorageSection(
                 onValueChangeFinished = { onEvent(SettingsEvent.SetVideoCacheLimitMb(it.roundToInt())) },
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
             SettingsGroupLabel("清除缓存与本地数据")
             SettingsGroup {
                 CacheClearTarget.entries.forEach { target ->
@@ -662,7 +661,7 @@ private fun StorageSection(
             text = "重置为默认设置",
             onClick = { showResetDialog = true },
             style = BilumeButtonStyle.Destructive,
-            modifier = Modifier.padding(start = 4.dp),
+            modifier = Modifier.padding(start = BilumeSpacing.FineGap),
         )
     }
     if (showResetDialog) {
@@ -823,6 +822,10 @@ private fun AboutDialog(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = ABOUT_DIALOG_TEXT_MAX_HEIGHT)
+                    .verticalScroll(rememberScrollState()),
             )
         },
         confirmButton = {
@@ -834,6 +837,9 @@ private fun AboutDialog(
         },
     )
 }
+
+/** 声明对话框正文最大高度：超出后正文内部滚动，标题与按钮固定可见。 */
+private val ABOUT_DIALOG_TEXT_MAX_HEIGHT = 320.dp
 
 @Composable
 private fun rememberAppVersionName(): String {

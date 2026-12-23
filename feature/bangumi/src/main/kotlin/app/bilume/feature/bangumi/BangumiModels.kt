@@ -11,16 +11,19 @@ import app.bilume.core.ui.toUiMessage
 import java.util.Locale
 
 /**
- * 番剧接口门禁文案（T26 契约冻结前）。
+ * 番剧功能门禁文案。
  *
- * 门禁错误只显示这段固定文案，不透出内部异常、路径或服务端 message。
+ * [PGC_GATE_MESSAGE] 是识别门禁错误的内部匹配串，不对用户展示；用户可见文案
+ * 不出现内部错误码、接口或契约类工程词。门禁错误只显示固定文案，不透出内部异常、
+ * 路径或服务端 message。
  */
 internal const val PGC_GATE_MESSAGE: String = "T26 契约未冻结，端点未启用"
-internal const val PGC_GATE_TITLE: String = "番剧接口待校验，暂不可用"
-internal const val PGC_GATE_DESCRIPTION: String = "稍后重试，或先到搜索页查找其他番剧"
+internal const val PGC_GATE_TITLE: String = "番剧功能暂未开放"
+internal const val PGC_GATE_DESCRIPTION: String = "可以先到搜索页查找想看的番剧"
+internal const val PGC_GATE_ACTION: String = "去搜索"
 internal const val PGC_EMPTY_TITLE: String = "还没有追番"
-internal const val PGC_EMPTY_DESCRIPTION: String = "时间表接口待校验；去搜索页找到番剧并追番后会显示在这里"
-internal const val PGC_DEGRADED_LABEL: String = "时间表接口待校验，当前展示已配置剧集"
+internal const val PGC_EMPTY_DESCRIPTION: String = "去搜索页找到番剧并追番后，会显示在这里"
+internal const val PGC_DEGRADED_LABEL: String = "当前展示已配置的剧集"
 
 /** 番剧列表条目；[seasonId] 是点击进入详情时唯一使用的标识。 */
 @Immutable
@@ -112,23 +115,18 @@ internal fun AppError.isPgcGate(): Boolean =
     (this is AppError.Api && code == -1 && kind == ApiErrorKind.Unknown && message == PGC_GATE_MESSAGE) ||
         (this is AppError.Unknown && cause is IllegalArgumentException)
 
-/** 把番剧错误映射成用户文案：门禁错误使用固定文案，其余交由 core:ui 统一映射。 */
+/**
+ * 把番剧错误映射成用户文案：门禁错误使用固定文案，其余交由 core:ui 统一映射。
+ *
+ * 门禁期间重试必然失败，文案标记 `canRetry = false`，页面据此不展示重试按钮。
+ */
 internal fun AppError.toPgcUiMessage(): UiMessage = when {
-    this is AppError.Api && code == -1 && kind == ApiErrorKind.Unknown && message == PGC_GATE_MESSAGE ->
-        UiMessage(
-            title = PGC_GATE_TITLE,
-            description = PGC_GATE_DESCRIPTION,
-            canRetry = true,
-            nextAction = UiNextAction.Retry,
-        )
-
-    this is AppError.Unknown && cause is IllegalArgumentException ->
-        UiMessage(
-            title = PGC_GATE_TITLE,
-            description = PGC_GATE_DESCRIPTION,
-            canRetry = true,
-            nextAction = UiNextAction.Retry,
-        )
+    isPgcGate() -> UiMessage(
+        title = PGC_GATE_TITLE,
+        description = PGC_GATE_DESCRIPTION,
+        canRetry = false,
+        nextAction = UiNextAction.None,
+    )
 
     else -> toUiMessage()
 }

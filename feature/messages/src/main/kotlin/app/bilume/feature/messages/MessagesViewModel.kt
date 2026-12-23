@@ -22,7 +22,7 @@ import java.time.ZoneId
  * - 登录态来自 [authState]：仅 [AuthState.LoggedIn] 请求 `MessageRepository.sessions()`；
  *   [AuthState.Guest] 显示登录引导并清理仓库内存态（草稿与 pending）；[AuthState.Unknown]
  *   和 [AuthState.Refreshing] 保持当前状态，避免刷新登录态时闪回登录页。
- * - 门禁错误单独映射为“私信接口待校验，暂不可用”；要求登录的接口错误也回到登录引导。
+ * - 门禁错误单独映射为中性不可用提示；要求登录的接口错误也回到登录引导。
  * - 下拉刷新失败时保留已有会话列表，仅设置 [MessagesUiState.refreshError]。
  */
 class MessagesViewModel(

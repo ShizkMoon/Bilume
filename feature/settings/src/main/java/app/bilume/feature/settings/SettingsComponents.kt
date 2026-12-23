@@ -28,6 +28,9 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
@@ -55,10 +58,10 @@ import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeCard
-import app.bilume.core.designsystem.BilumeChoiceToggleGroup
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeFocusBorder
 
 @Composable
 internal fun SettingsGroup(
@@ -67,7 +70,7 @@ internal fun SettingsGroup(
 ) {
     BilumeCard(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(4.dp),
+        contentPadding = PaddingValues(BilumeSpacing.FineGap),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -84,9 +87,9 @@ internal fun SettingsSectionTitle(
     leadingIcon: ImageVector? = null,
 ) {
     Row(
-        modifier = modifier.padding(horizontal = 4.dp),
+        modifier = modifier.padding(horizontal = BilumeSpacing.FineGap),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
         if (leadingIcon != null) {
             Surface(
@@ -120,9 +123,28 @@ internal fun SettingsGroupLabel(
         text = text,
         style = MaterialTheme.typography.titleSmallEmphasized,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(horizontal = 4.dp),
+        modifier = modifier.padding(horizontal = BilumeSpacing.FineGap),
     )
 }
+
+/** Minimum height of every settings row. */
+private val SettingsRowMinHeight = 56.dp
+
+/** Horizontal padding of every settings row. */
+private val SettingsRowHorizontalPadding = 12.dp
+
+/** Vertical padding of every settings row. */
+private val SettingsRowVerticalPadding = 10.dp
+
+/**
+ * Shared outer frame of every settings row: full width, [SettingsRowMinHeight] minimum height and
+ * the 12/10dp padding contract. Row types (switch, action, segmented, dropdown, slider, entry
+ * editor) all build on this frame so sizing never diverges.
+ */
+internal fun Modifier.settingsRowFrame(): Modifier = this
+    .fillMaxWidth()
+    .heightIn(min = SettingsRowMinHeight)
+    .padding(horizontal = SettingsRowHorizontalPadding, vertical = SettingsRowVerticalPadding)
 
 /**
  * Shared row layout for settings controls. Rows meet the 48dp touch target and keep trailing
@@ -137,11 +159,10 @@ private fun SettingsRow(
 ) {
     Row(
         modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .settingsRowFrame()
+            .bilumeFocusBorder(MaterialTheme.shapes.small),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
         if (leadingContent != null) {
             leadingContent()
@@ -252,19 +273,26 @@ internal fun <T> SettingsSegmentedItem(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.settingsRowFrame(),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
-        BilumeChoiceToggleGroup(
-            options = options.map { it.first },
-            selected = selected,
-            onSelect = onSelect,
-            label = { value -> options.firstOrNull { it.first == value }?.second.orEmpty() },
-        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, (value, text) ->
+                SegmentedButton(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                ) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -280,11 +308,8 @@ internal fun <T> SettingsDropdownItem(
     var expanded by remember { mutableStateOf(false) }
     val selectedText = options.firstOrNull { it.first == selected }?.second.orEmpty()
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier.settingsRowFrame(),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
         ExposedDropdownMenuBox(
@@ -296,7 +321,7 @@ internal fun <T> SettingsDropdownItem(
                 onValueChange = {},
                 readOnly = true,
                 singleLine = true,
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = MaterialTheme.shapes.largeIncreased,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -321,7 +346,7 @@ internal fun <T> SettingsDropdownItem(
                             expanded = false
                             onSelect(value)
                         },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
                         contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
                     )
                 }
@@ -360,11 +385,8 @@ internal fun SettingsSliderItem(
     val currentFormat by rememberUpdatedState(formatValue)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier.settingsRowFrame(),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -382,13 +404,22 @@ internal fun SettingsSliderItem(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        val rangeText = "${currentFormat(valueRange.start)} 至 ${currentFormat(valueRange.endInclusive)}"
+        val stepText = if (steps > 0) {
+            val increment = (valueRange.endInclusive - valueRange.start) / (steps + 1)
+            "，步进 ${currentFormat(increment)}"
+        } else {
+            ""
+        }
         Slider(
             state = sliderState,
             onValueChange = { sliderState.value = it },
             onValueChangeFinished = { currentOnFinished(sliderState.value) },
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics { contentDescription = label },
+                .semantics {
+                    contentDescription = "$label，当前 ${currentFormat(sliderState.value)}，范围 $rangeText$stepText"
+                },
         )
         if (supporting != null) {
             Text(
@@ -412,13 +443,14 @@ internal fun SettingsSelectableChip(
     ToggleButton(
         checked = selected,
         onCheckedChange = { onClick() },
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+        modifier = modifier.heightIn(min = BilumeSpacing.TouchTarget),
+        contentPadding = PaddingValues(horizontal = BilumeSpacing.CardPadding, vertical = 0.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLargeEmphasized,
-            maxLines = 1,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -440,9 +472,9 @@ private fun SettingsRemovableChip(
         Row(
             modifier = Modifier
                 .heightIn(min = BilumeSpacing.TouchTarget)
-                .padding(start = 12.dp, end = 8.dp),
+                .padding(start = BilumeSpacing.ListItemGap, end = BilumeSpacing.CompactGap),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
         ) {
             if (leadingContent != null) {
                 leadingContent()
@@ -512,11 +544,8 @@ internal fun <T> SettingsEntryEditorItem(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.settingsRowFrame(),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
         if (entries.isNotEmpty()) {
@@ -524,7 +553,7 @@ internal fun <T> SettingsEntryEditorItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
             ) {
                 entries.forEach { entry ->
                     val text = entryLabel(entry)
@@ -549,7 +578,7 @@ internal fun <T> SettingsEntryEditorItem(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
         ) {
             OutlinedTextField(
                 value = input,
@@ -559,7 +588,7 @@ internal fun <T> SettingsEntryEditorItem(
                 },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = MaterialTheme.shapes.largeIncreased,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

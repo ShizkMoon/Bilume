@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 /**
  * 番剧详情页状态持有者。
  *
- * 使用 `seasonId` 或 `epId` 解析 season；T26 门禁错误单独映射。请求参数缺失时显示不可重试的
+ * 使用 `seasonId` 或 `epId` 解析 season；门禁错误单独映射为中性不可用提示。请求参数缺失时显示不可重试的
  * 参数错误提示，不伪造详情。
  */
 class BangumiDetailViewModel(

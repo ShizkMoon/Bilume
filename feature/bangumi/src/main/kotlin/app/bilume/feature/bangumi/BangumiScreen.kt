@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -19,7 +20,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -30,8 +33,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +53,8 @@ import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeInitialFocus
+import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
@@ -63,7 +70,7 @@ import app.bilume.core.ui.UiNextAction
  * 番剧页公开入口：由调用方提供 [PgcRepository] 和可选的追番 season 列表。
  *
  * 创建并持有 [BangumiViewModel]；点击列表条目时通过 [onBangumiClick] 回传 seasonId。
- * 没有编造时间表数据，T26 门禁期间显示“番剧接口待校验，暂不可用”。
+ * 没有编造时间表数据，门禁期间显示中性不可用提示并提供搜索入口。
  *
  * @param repository 番剧仓库。
  * @param onBangumiClick 点击番剧条目回调，参数为 seasonId。
@@ -76,6 +83,7 @@ fun BangumiScreen(
     onBangumiClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
     seasonIds: List<Long> = emptyList(),
+    onOpenSearch: () -> Unit = {},
 ) {
     val viewModel: BangumiViewModel = viewModel(
         factory = BangumiViewModel.factory(repository = repository, seasonIds = seasonIds),
@@ -84,6 +92,7 @@ fun BangumiScreen(
         viewModel = viewModel,
         onBangumiClick = onBangumiClick,
         modifier = modifier,
+        onOpenSearch = onOpenSearch,
     )
 }
 
@@ -93,6 +102,7 @@ fun BangumiScreen(
     viewModel: BangumiViewModel,
     onBangumiClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     BangumiScreenContent(
@@ -101,6 +111,7 @@ fun BangumiScreen(
         onRefresh = viewModel::refresh,
         onBangumiClick = onBangumiClick,
         modifier = modifier,
+        onOpenSearch = onOpenSearch,
     )
 }
 
@@ -111,6 +122,7 @@ internal fun BangumiScreenContent(
     onRefresh: () -> Unit,
     onBangumiClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     val widthClass = currentBilumeWidthClass
     Scaffold(
@@ -127,12 +139,13 @@ internal fun BangumiScreenContent(
             when (val content = state.content) {
                 BangumiContent.Loading -> BangumiLoading(widthClass)
                 BangumiContent.GateUnavailable -> StatusPage(
-                    state = StatusPageState.Error(
+                    state = StatusPageState.Empty(
                         title = PGC_GATE_TITLE,
                         description = PGC_GATE_DESCRIPTION,
-                        canRetry = true,
+                        icon = BilumeIcons.OndemandVideo,
+                        actionLabel = PGC_GATE_ACTION,
                     ),
-                    onRetry = onRetry,
+                    onRetry = onOpenSearch,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -141,7 +154,9 @@ internal fun BangumiScreenContent(
                         title = PGC_EMPTY_TITLE,
                         description = PGC_EMPTY_DESCRIPTION,
                         icon = BilumeIcons.OndemandVideo,
+                        actionLabel = PGC_GATE_ACTION,
                     ),
+                    onRetry = onOpenSearch,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -176,6 +191,7 @@ private fun BangumiLoading(widthClass: BilumeWidthClass) {
         BilumeWidthClass.Medium -> 2
         else -> 3
     }
+    val skeletonVisible = rememberSkeletonVisible(loading = true)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -183,13 +199,15 @@ private fun BangumiLoading(widthClass: BilumeWidthClass) {
             .clearAndSetSemantics { contentDescription = "正在加载番剧" },
         contentAlignment = Alignment.TopCenter,
     ) {
-        SkeletonGrid(
-            columns = columns,
-            modifier = Modifier
-                .widthIn(max = 1280.dp)
-                .fillMaxWidth(),
-            rows = 3,
-        )
+        if (skeletonVisible) {
+            SkeletonGrid(
+                columns = columns,
+                modifier = Modifier
+                    .widthIn(max = 1280.dp)
+                    .fillMaxWidth(),
+                rows = 3,
+            )
+        }
     }
 }
 
@@ -273,6 +291,7 @@ private fun BangumiCompactList(
     onBangumiClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val firstRowFocus = remember { FocusRequester() }
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(vertical = BilumeSpacing.ListItemGap),
@@ -281,10 +300,15 @@ private fun BangumiCompactList(
         item(key = "bangumi-header", contentType = "header") {
             BangumiListHeader(modifier = Modifier.fillMaxWidth())
         }
-        items(items, key = { it.seasonId }, contentType = { "bangumi" }) { item ->
+        itemsIndexed(items, key = { _, item -> item.seasonId }, contentType = { _, _ -> "bangumi" }) { index, item ->
             BangumiCompactRow(
                 item = item,
                 onClick = { onBangumiClick(item.seasonId) },
+                modifier = if (index == 0) {
+                    Modifier.bilumeInitialFocus(firstRowFocus)
+                } else {
+                    Modifier
+                },
             )
         }
     }
@@ -297,6 +321,7 @@ private fun BangumiGrid(
     onBangumiClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val firstCardFocus = remember { FocusRequester() }
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         modifier = modifier,
@@ -311,11 +336,19 @@ private fun BangumiGrid(
         ) {
             BangumiListHeader(modifier = Modifier.fillMaxWidth())
         }
-        items(items, key = { it.seasonId }, contentType = { "bangumi" }) { item ->
+        itemsIndexed(items, key = { _, item -> item.seasonId }, contentType = { _, _ -> "bangumi" }) { index, item ->
             BangumiGridCard(
                 item = item,
                 onClick = { onBangumiClick(item.seasonId) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (index == 0) {
+                            Modifier.bilumeInitialFocus(firstCardFocus)
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
     }
@@ -332,7 +365,7 @@ private fun BangumiCompactRow(
         modifier = modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {},
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -348,7 +381,7 @@ private fun BangumiCompactRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(BilumeSpacing.CompactGap))
                 BangumiMetaRow(item = item)
             }
         }
@@ -364,7 +397,7 @@ private fun BangumiGridCard(
     BilumeCard(
         onClick = onClick,
         modifier = modifier.semantics(mergeDescendants = true) {},
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
     ) {
         BangumiCoverPlaceholder(modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(BilumeSpacing.ListItemGap))
@@ -376,7 +409,7 @@ private fun BangumiGridCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(BilumeSpacing.CompactGap))
         BangumiMetaRow(item = item)
     }
 }
@@ -388,7 +421,7 @@ private fun BangumiCoverPlaceholder(modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .aspectRatio(16f / 10f),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -397,8 +430,8 @@ private fun BangumiCoverPlaceholder(modifier: Modifier = Modifier) {
             BilumeIcon(
                 icon = BilumeIcons.OndemandVideo,
                 contentDescription = null,
-                size = 40.dp,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                size = BilumeSpacing.StateIcon,
+                tint = MaterialTheme.colorScheme.outlineVariant,
             )
         }
     }
@@ -409,7 +442,7 @@ private fun BangumiMetaRow(item: BangumiItemUi) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
     ) {
         item.statusLabel?.let { label ->
             SemanticBadge(text = label)
@@ -417,7 +450,7 @@ private fun BangumiMetaRow(item: BangumiItemUi) {
         item.episodeLabel?.let { label ->
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -443,7 +476,7 @@ internal fun RefreshErrorBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+                .padding(start = BilumeSpacing.ListItemGap, top = BilumeSpacing.FineGap, bottom = BilumeSpacing.FineGap, end = BilumeSpacing.FineGap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BilumeIcon(
@@ -451,11 +484,11 @@ internal fun RefreshErrorBanner(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(BilumeSpacing.CompactGap))
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = BilumeSpacing.CompactGap),
             ) {
                 Text(
                     text = message.title,
@@ -469,7 +502,10 @@ internal fun RefreshErrorBanner(
                 )
             }
             if (message.canRetry) {
-                TextButton(onClick = onRetry) {
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                ) {
                     Text(
                         text = "重试",
                         style = MaterialTheme.typography.labelLargeEmphasized,

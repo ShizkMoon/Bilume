@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,9 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularWavyProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +29,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +46,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -54,6 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.auth.AuthState
 import app.bilume.core.data.message.MessageRepository
+import app.bilume.core.designsystem.BilumeButton
+import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
@@ -64,6 +69,8 @@ import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.bilumeInitialFocus
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.model.MessageState
 import app.bilume.core.ui.StatusPage
@@ -103,6 +110,7 @@ fun MessageThreadScreen(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
     peerName: String? = null,
+    onOpenSearch: () -> Unit = {},
 ) {
     val viewModel: MessageThreadViewModel = viewModel(
         factory = MessageThreadViewModel.factory(
@@ -117,6 +125,7 @@ fun MessageThreadScreen(
         onBack = onBack,
         onLogin = onLogin,
         modifier = modifier,
+        onOpenSearch = onOpenSearch,
     )
 }
 
@@ -127,6 +136,7 @@ fun MessageThreadScreen(
     onBack: () -> Unit,
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val actions = remember(viewModel) {
@@ -144,6 +154,7 @@ fun MessageThreadScreen(
         onBack = onBack,
         onLogin = onLogin,
         modifier = modifier,
+        onOpenSearch = onOpenSearch,
     )
 }
 
@@ -154,6 +165,7 @@ internal fun MessageThreadScreenContent(
     actions: MessageThreadActions = MessageThreadActions(),
     onBack: () -> Unit = {},
     onLogin: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
 ) {
     val widthClass = currentBilumeWidthClass
     Scaffold(
@@ -182,6 +194,7 @@ internal fun MessageThreadScreenContent(
                 modifier = Modifier
                     .widthIn(max = 840.dp)
                     .fillMaxSize(),
+                onOpenSearch = onOpenSearch,
             )
         }
     }
@@ -194,6 +207,7 @@ internal fun MessageThreadPane(
     actions: MessageThreadActions,
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Text(
@@ -204,7 +218,7 @@ internal fun MessageThreadPane(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = BilumeSpacing.ListItemGap, bottom = 4.dp),
+                .padding(top = BilumeSpacing.ListItemGap, bottom = BilumeSpacing.FineGap),
         )
         MessageThreadBody(
             state = state,
@@ -214,6 +228,7 @@ internal fun MessageThreadPane(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
+            onOpenSearch = onOpenSearch,
         )
     }
 }
@@ -225,6 +240,7 @@ internal fun MessageThreadBody(
     onLogin: () -> Unit,
     horizontalPadding: Dp,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
 ) {
     when (val content = state.content) {
         MessageThreadContent.Loading -> StatusPage(
@@ -250,15 +266,17 @@ internal fun MessageThreadBody(
             state = state,
             actions = actions,
             horizontalPadding = horizontalPadding,
+            composerEnabled = false,
             modifier = modifier,
         ) {
             StatusPage(
-                state = StatusPageState.Error(
+                state = StatusPageState.Empty(
                     title = MSG_GATE_TITLE,
                     description = MSG_GATE_DESCRIPTION,
-                    canRetry = true,
+                    icon = BilumeIcons.Chat,
+                    actionLabel = MSG_GATE_ACTION,
                 ),
-                onRetry = actions.onRetryLoad,
+                onRetry = onOpenSearch,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -269,6 +287,7 @@ internal fun MessageThreadBody(
             state = state,
             actions = actions,
             horizontalPadding = horizontalPadding,
+            composerEnabled = false,
             modifier = modifier,
         ) {
             StatusPage(
@@ -318,6 +337,7 @@ private fun ThreadWithComposer(
     actions: MessageThreadActions,
     horizontalPadding: Dp,
     modifier: Modifier = Modifier,
+    composerEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -327,11 +347,11 @@ private fun ThreadWithComposer(
             onDraftChange = actions.onDraftChange,
             onSend = actions.onSend,
             horizontalPadding = horizontalPadding,
+            enabled = composerEnabled,
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MessageComposer(
     state: MessageThreadUiState,
@@ -339,16 +359,17 @@ private fun MessageComposer(
     onSend: () -> Unit,
     horizontalPadding: Dp,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
     ) {
-        val indicatorStroke = with(LocalDensity.current) { 2.dp.toPx() }
+        val inputFocusRequester = remember { FocusRequester() }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = horizontalPadding, vertical = 8.dp),
+                .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.CompactGap),
         ) {
             state.sendError?.let { error ->
                 MessageNotice(
@@ -357,27 +378,38 @@ private fun MessageComposer(
                     onAction = onSend,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = BilumeSpacing.CompactGap),
                 )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
             ) {
                 OutlinedTextField(
                     value = state.draftText,
                     onValueChange = onDraftChange,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .bilumeInitialFocus(inputFocusRequester, enabled = enabled),
                     placeholder = { Text(text = "输入私信内容") },
                     maxLines = 4,
-                    shape = MaterialTheme.shapes.extraLarge,
+                    enabled = enabled,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     textStyle = MaterialTheme.typography.bodyLarge,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (enabled && state.draftText.isNotBlank() && !state.isSending) {
+                                onSend()
+                            }
+                        },
+                    ),
                 )
                 FilledIconButton(
                     onClick = onSend,
                     shapes = IconButtonDefaults.shapes(),
-                    enabled = state.draftText.isNotBlank() && !state.isSending,
+                    enabled = enabled && state.draftText.isNotBlank() && !state.isSending,
                     modifier = Modifier
                         .size(BilumeSpacing.TouchTarget)
                         .bilumeFocusBorder(IconButtonDefaults.filledShape)
@@ -386,11 +418,10 @@ private fun MessageComposer(
                         },
                 ) {
                     if (state.isSending) {
-                        CircularWavyProgressIndicator(
+                        CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            trackColor = Color.Transparent,
-                            stroke = Stroke(width = indicatorStroke),
+                            strokeWidth = 2.dp,
                         )
                     } else {
                         BilumeIcon(
@@ -413,10 +444,15 @@ private fun MessageBubbleList(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    val reduceMotion = rememberReduceMotion()
     val lastBubble = bubbles.lastOrNull()
     LaunchedEffect(bubbles.size, lastBubble?.key, lastBubble?.state) {
         if (bubbles.isNotEmpty()) {
-            listState.animateScrollToItem(bubbles.lastIndex)
+            if (reduceMotion) {
+                listState.scrollToItem(bubbles.lastIndex)
+            } else {
+                listState.animateScrollToItem(bubbles.lastIndex)
+            }
         }
     }
     LazyColumn(
@@ -426,7 +462,7 @@ private fun MessageBubbleList(
             horizontal = horizontalPadding,
             vertical = BilumeSpacing.ListItemGap,
         ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
     ) {
         items(
             items = bubbles,
@@ -449,16 +485,15 @@ private fun MessageBubbleRow(
     onDiscard: (String) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        val indicatorStroke = with(LocalDensity.current) { 2.dp.toPx() }
         bubble.timeLabel?.let { timeLabel ->
             Text(
                 text = timeLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp),
+                    .padding(bottom = BilumeSpacing.FineGap),
             )
         }
         Box(
@@ -466,25 +501,15 @@ private fun MessageBubbleRow(
             contentAlignment = if (bubble.isOwn) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
             Column(
-                modifier = Modifier.widthIn(max = 320.dp),
+                modifier = Modifier.widthIn(max = BubbleMaxWidth),
                 horizontalAlignment = if (bubble.isOwn) Alignment.End else Alignment.Start,
             ) {
                 Surface(
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                     shape = if (bubble.isOwn) {
-                        RoundedCornerShape(
-                            topStart = 20.dp,
-                            topEnd = 20.dp,
-                            bottomStart = 20.dp,
-                            bottomEnd = 4.dp,
-                        )
+                        MaterialTheme.shapes.largeIncreased
                     } else {
-                        RoundedCornerShape(
-                            topStart = 16.dp,
-                            topEnd = 16.dp,
-                            bottomStart = 4.dp,
-                            bottomEnd = 16.dp,
-                        )
+                        MaterialTheme.shapes.large
                     },
                     color = if (bubble.isOwn) {
                         MaterialTheme.colorScheme.primaryContainer
@@ -500,56 +525,58 @@ private fun MessageBubbleRow(
                     Text(
                         text = bubble.text,
                         style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(
+                            horizontal = BilumeSpacing.ListItemGap,
+                            vertical = BilumeSpacing.CompactGap,
+                        ),
                     )
                 }
                 when (bubble.state) {
                     MessageState.Sending -> {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(BilumeSpacing.FineGap))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularWavyProgressIndicator(
+                            CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                trackColor = Color.Transparent,
-                                stroke = Stroke(width = indicatorStroke),
+                                strokeWidth = 2.dp,
                             )
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(BilumeSpacing.FineGap))
                             Text(
                                 text = "发送中",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
 
                     MessageState.Failed -> {
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.height(BilumeSpacing.FineGap))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
+                        ) {
                             Text(
                                 text = "发送失败",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f),
                             )
                             bubble.localId?.let { localId ->
-                                Spacer(Modifier.width(4.dp))
                                 TextButton(
                                     onClick = { onRetry(localId) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
                                 ) {
                                     Text(
                                         text = "重试",
                                         style = MaterialTheme.typography.labelLargeEmphasized,
                                     )
                                 }
-                                TextButton(
+                                BilumeButton(
+                                    text = "删除",
                                     onClick = { onDiscard(localId) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                ) {
-                                    Text(
-                                        text = "删除",
-                                        style = MaterialTheme.typography.labelLargeEmphasized,
-                                    )
-                                }
+                                    style = BilumeButtonStyle.Destructive,
+                                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                                )
                             }
                         }
                     }
@@ -560,6 +587,9 @@ private fun MessageBubbleRow(
         }
     }
 }
+
+/** 气泡最大宽：共享 token，宽屏与大字号下气泡列宽一致。 */
+private val BubbleMaxWidth = 320.dp
 
 /** 错误提示条：liveRegion 宣布内容，可按条件显示“重试”。 */
 @Composable
@@ -577,7 +607,7 @@ internal fun MessageNotice(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+                .padding(start = BilumeSpacing.ListItemGap, top = BilumeSpacing.FineGap, bottom = BilumeSpacing.FineGap, end = BilumeSpacing.FineGap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BilumeIcon(
@@ -585,11 +615,11 @@ internal fun MessageNotice(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(BilumeSpacing.CompactGap))
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = BilumeSpacing.CompactGap),
             ) {
                 Text(
                     text = message.title,
@@ -603,7 +633,10 @@ internal fun MessageNotice(
                 )
             }
             if (message.canRetry && actionLabel != null && onAction != null) {
-                TextButton(onClick = onAction) {
+                TextButton(
+                    onClick = onAction,
+                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                ) {
                     Text(
                         text = actionLabel,
                         style = MaterialTheme.typography.labelLargeEmphasized,

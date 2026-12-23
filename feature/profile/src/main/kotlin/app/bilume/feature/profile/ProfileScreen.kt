@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ListItemDefaults
@@ -44,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +67,7 @@ import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.model.FavoriteFolder
@@ -220,7 +224,7 @@ internal fun ProfileScreenContent(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = widthClass.horizontalPadding, vertical = 12.dp),
+                    .padding(horizontal = widthClass.horizontalPadding, vertical = BilumeSpacing.ListItemGap),
             )
             if (state.showLogoutDialog) {
                 LogoutConfirmDialog(state = state, actions = actions)
@@ -300,8 +304,8 @@ private fun GuestContent(
                 .padding(
                     start = horizontalPadding,
                     end = horizontalPadding,
-                    top = 8.dp,
-                    bottom = 24.dp,
+                    top = BilumeSpacing.CompactGap,
+                    bottom = BilumeSpacing.SectionGap,
                 ),
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.SectionGap),
         ) {
@@ -314,7 +318,7 @@ private fun GuestContent(
                 text = "登录会话加密保存在本机；Bilume 不集成分析或广告 SDK。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier = Modifier.padding(horizontal = BilumeSpacing.FineGap),
             )
         }
     }
@@ -322,15 +326,16 @@ private fun GuestContent(
 
 @Composable
 private fun GuestAccountCard(onLogin: () -> Unit) {
+    val loginFocus = remember { FocusRequester() }
     BilumeCard(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.largeIncreased,
-        contentPadding = PaddingValues(20.dp),
+        contentPadding = PaddingValues(BilumeSpacing.CardPadding),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CardPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
@@ -352,7 +357,7 @@ private fun GuestAccountCard(onLogin: () -> Unit) {
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
             ) {
                 Text(
                     text = "登录 Bilume",
@@ -366,13 +371,14 @@ private fun GuestAccountCard(onLogin: () -> Unit) {
                 )
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(BilumeSpacing.CardPadding))
         BilumeButton(
-            text = "登录 / 注册",
+            text = "登录",
             onClick = onLogin,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = BilumeSpacing.TouchTarget),
+                .heightIn(min = BilumeSpacing.TouchTarget)
+                .bilumeInitialFocus(loginFocus),
             style = BilumeButtonStyle.Primary,
         )
     }
@@ -383,46 +389,58 @@ private fun GuestServices(
     onLogin: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap)) {
         Text(
             text = "我的服务",
             style = MaterialTheme.typography.titleMediumEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier.padding(horizontal = BilumeSpacing.FineGap),
         )
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
             ) {
                 GuestServiceCard(
                     label = "观看历史",
                     icon = BilumeIcons.History,
                     onClick = onLogin,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
                 GuestServiceCard(
                     label = "我的收藏",
                     icon = BilumeIcons.Favorite,
                     onClick = onLogin,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
             ) {
                 GuestServiceCard(
                     label = "稍后再看",
                     icon = BilumeIcons.Bookmark,
                     onClick = onLogin,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
                 GuestServiceCard(
                     label = "设置",
                     icon = BilumeIcons.Settings,
                     onClick = onOpenSettings,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
             }
         }
@@ -441,31 +459,37 @@ private fun GuestServiceCard(
         onClick = onClick,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.largeIncreased,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(BilumeSpacing.CardPadding),
     ) {
-        Surface(
-            modifier = Modifier.size(40.dp),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ) {
-                BilumeIcon(
-                    icon = icon,
-                    contentDescription = null,
-                    size = 22.dp,
-                )
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BilumeIcon(
+                        icon = icon,
+                        contentDescription = null,
+                        size = 22.dp,
+                    )
+                }
             }
+            Spacer(modifier = Modifier.height(BilumeSpacing.CompactGap))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmallEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
     }
 }
 
@@ -522,7 +546,7 @@ private fun CompactLoggedInContent(
                 onRetryProfile = actions.onRetryProfile,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = widthClass.horizontalPadding, vertical = 12.dp),
+                    .padding(horizontal = widthClass.horizontalPadding, vertical = BilumeSpacing.ListItemGap),
                 avatarSize = 64.dp,
             )
             ProfileTabs(
@@ -563,8 +587,8 @@ private fun ExpandedLoggedInContent(
                     .width(300.dp)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState())
-                    .padding(top = 16.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(top = BilumeSpacing.CardPadding, bottom = BilumeSpacing.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CardPadding),
             ) {
                 ProfileIdentity(
                     account = account,
@@ -576,7 +600,7 @@ private fun ExpandedLoggedInContent(
                     selectedTab = state.selectedTab,
                     onTabSelected = actions.onTabSelected,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
                     BilumeButton(
                         text = "设置",
                         onClick = actions.onOpenSettings,
@@ -596,7 +620,7 @@ private fun ExpandedLoggedInContent(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(24.dp))
+            Spacer(modifier = Modifier.width(BilumeSpacing.SectionGap))
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -621,6 +645,7 @@ private fun ProfileTabs(
     selectedTab: ProfileTab,
     onTabSelected: (ProfileTab) -> Unit,
 ) {
+    val firstTabFocus = remember { FocusRequester() }
     PrimaryTabRow(
         selectedTabIndex = selectedTab.ordinal,
         modifier = Modifier.fillMaxWidth(),
@@ -630,7 +655,15 @@ private fun ProfileTabs(
             Tab(
                 selected = selected,
                 onClick = { onTabSelected(tab) },
-                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                modifier = Modifier
+                    .heightIn(min = BilumeSpacing.TouchTarget)
+                    .then(
+                        if (tab == ProfileTab.entries.first()) {
+                            Modifier.bilumeInitialFocus(firstTabFocus)
+                        } else {
+                            Modifier
+                        },
+                    ),
                 selectedContentColor = MaterialTheme.colorScheme.primary,
                 unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = {
@@ -708,12 +741,12 @@ private fun ProfileIdentity(
     val signLines = adaptiveMaxLines(normal = 3)
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CardPadding),
         ) {
             UserAvatar(
                 url = avatarUrl,
@@ -722,7 +755,7 @@ private fun ProfileIdentity(
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
             ) {
                 Text(
                     text = name,
@@ -733,7 +766,7 @@ private fun ProfileIdentity(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
                 ) {
                     if (profile != null) {
                         LevelBadge(level = profile.level)
@@ -880,12 +913,19 @@ private fun ClearHistoryConfirmDialog(
             )
         },
         confirmButton = {
-            BilumeButton(
-                text = if (state.isClearingHistory) "正在清空…" else "清空",
+            TextButton(
                 onClick = actions.onConfirmClearHistory,
                 enabled = !state.isClearingHistory,
-                style = BilumeButtonStyle.Destructive,
-            )
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            ) {
+                Text(
+                    text = if (state.isClearingHistory) "正在清空…" else "清空",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                )
+            }
         },
         dismissButton = {
             TextButton(

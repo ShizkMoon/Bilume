@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,7 +53,6 @@ import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
-import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.model.FavoriteFolder
 import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
@@ -309,8 +307,8 @@ private fun <T> ProfileListPane(
                     contentPadding = PaddingValues(
                         start = horizontalPadding,
                         end = horizontalPadding,
-                        top = 8.dp,
-                        bottom = 16.dp,
+                        top = BilumeSpacing.CompactGap,
+                        bottom = BilumeSpacing.CardPadding,
                     ),
                     verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
                 ) {
@@ -361,7 +359,7 @@ private fun ProfileSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = horizontalPadding, end = horizontalPadding, top = 4.dp),
+            .padding(start = horizontalPadding, end = horizontalPadding, top = BilumeSpacing.FineGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -396,7 +394,7 @@ private fun FavoriteFolderHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = horizontalPadding, end = horizontalPadding, top = 4.dp, bottom = 4.dp),
+            .padding(start = horizontalPadding, end = horizontalPadding, top = BilumeSpacing.FineGap, bottom = BilumeSpacing.FineGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BilumeIconButton(
@@ -408,7 +406,7 @@ private fun FavoriteFolderHeader(
             text = title,
             modifier = Modifier
                 .weight(1f)
-                .padding(start = 4.dp),
+                .padding(start = BilumeSpacing.FineGap),
             style = MaterialTheme.typography.titleMediumEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
@@ -442,9 +440,9 @@ private fun ProfileInlineError(
         contentColor = contentColor,
     ) {
         Row(
-            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = BilumeSpacing.CardPadding, end = BilumeSpacing.CompactGap, top = BilumeSpacing.CompactGap, bottom = BilumeSpacing.CompactGap),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -482,8 +480,8 @@ private fun ProfileListSkeleton(horizontalPadding: Dp) {
             .padding(
                 start = horizontalPadding,
                 end = horizontalPadding,
-                top = 8.dp,
-                bottom = 16.dp,
+                top = BilumeSpacing.CompactGap,
+                bottom = BilumeSpacing.CardPadding,
             ),
         verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
@@ -501,17 +499,17 @@ private fun ProfileSkeletonRow(modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(BilumeSpacing.ListItemGap),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             BilumeSkeleton(
                 modifier = Modifier
-                    .width(112.dp)
+                    .width(ProfileCoverTargetWidth)
                     .aspectRatio(16f / 10f),
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
             ) {
                 BilumeSkeleton(
                     modifier = Modifier
@@ -553,7 +551,7 @@ internal fun LoadMoreItem(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp),
+            .heightIn(min = BilumeSpacing.TouchTarget),
         contentAlignment = Alignment.Center,
     ) {
         if (isLoading) {
@@ -583,16 +581,16 @@ private fun HistoryRow(
     BilumeCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             ProfileCover(
                 url = item.coverUrl,
                 modifier = Modifier
-                    .width(112.dp)
+                    .width(ProfileCoverTargetWidth)
                     .aspectRatio(16f / 10f),
                 progress = item.progressFraction.takeIf { it > 0f },
                 durationLabel = item.durationMs.takeIf { it > 0L }?.let { formatDuration(it / 1_000L) },
@@ -665,16 +663,16 @@ private fun FavoriteFolderRow(
     BilumeCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(BilumeSpacing.CardPadding),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
             ) {
                 Text(
                     text = folder.title,
@@ -709,16 +707,16 @@ private fun FavoriteItemRow(
     BilumeCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             ProfileCover(
                 url = item.coverUrl,
                 modifier = Modifier
-                    .width(112.dp)
+                    .width(ProfileCoverTargetWidth)
                     .aspectRatio(16f / 10f),
             )
             Column(
@@ -775,16 +773,16 @@ private fun WatchLaterRow(
     BilumeCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             ProfileCover(
                 url = item.coverUrl,
                 modifier = Modifier
-                    .width(112.dp)
+                    .width(ProfileCoverTargetWidth)
                     .aspectRatio(16f / 10f),
                 progress = if (item.durationMs > 0L) {
                     (item.progressMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -849,7 +847,6 @@ private fun ProfileCover(
     durationLabel: String? = null,
 ) {
     val shape = MaterialTheme.shapes.medium
-    val reduceMotion = rememberReduceMotion()
     val density = LocalDensity.current
     val context = LocalPlatformContext.current
     var loadFailed by remember(url) { mutableStateOf(false) }
@@ -913,27 +910,18 @@ private fun ProfileCover(
             val progressModifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-            if (reduceMotion) {
-                LinearProgressIndicator(
-                    progress = { clamped },
-                    modifier = progressModifier.height(4.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                )
-            } else {
-                LinearWavyProgressIndicator(
-                    progress = { clamped },
-                    modifier = progressModifier,
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                )
-            }
+            LinearProgressIndicator(
+                progress = { clamped },
+                modifier = progressModifier.height(4.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
         }
         if (durationLabel != null) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
+                    .padding(start = BilumeSpacing.FineGap, end = BilumeSpacing.FineGap, top = BilumeSpacing.FineGap, bottom = 6.dp),
                 shape = MaterialTheme.shapes.extraSmall,
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -941,7 +929,7 @@ private fun ProfileCover(
                 Text(
                     text = durationLabel,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                 )
             }

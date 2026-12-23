@@ -17,16 +17,19 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * 私信接口门禁文案（T26 契约冻结前）。
+ * 私信功能门禁文案。
  *
- * 门禁错误只显示固定文案，不透出内部异常、接口路径或服务端原始 message。
+ * [MSG_GATE_ERROR] 是识别门禁错误的内部匹配串，不对用户展示；用户可见文案不出现
+ * 内部错误码、接口或契约类工程词。门禁错误只显示固定文案，不透出内部异常、接口路径
+ * 或服务端原始 message。
  */
 internal const val MSG_GATE_ERROR: String = "T26 契约未冻结，端点未启用"
-internal const val MSG_GATE_TITLE: String = "私信接口待校验，暂不可用"
-internal const val MSG_GATE_DESCRIPTION: String = "T26 契约冻结后自动启用，稍后重试或先使用其他功能"
-internal const val MSG_SEND_GATE_DESCRIPTION: String = "T26 契约冻结后自动启用，消息未发送，草稿已保留"
+internal const val MSG_GATE_TITLE: String = "私信功能暂未开放"
+internal const val MSG_GATE_DESCRIPTION: String = "可以先到搜索页找找想看的视频"
+internal const val MSG_GATE_ACTION: String = "去搜索"
+internal const val MSG_SEND_GATE_DESCRIPTION: String = "私信功能暂未开放，消息未发送，草稿已保留"
 internal const val MSG_EMPTY_TITLE: String = "还没有私信"
-internal const val MSG_EMPTY_DESCRIPTION: String = "去视频页找到 UP 主后发起私信"
+internal const val MSG_EMPTY_DESCRIPTION: String = "去搜索页找到 UP 主，发起私信后会显示在这里"
 internal const val MSG_LOGIN_TITLE: String = "登录后查看私信"
 internal const val MSG_LOGIN_DESCRIPTION: String = "登录后可查看会话历史并发送私信"
 internal const val MSG_UNKNOWN_PEER: String = "未知用户"
@@ -126,21 +129,21 @@ internal fun AppError.requiresMessageLogin(): Boolean = when (this) {
 private fun gateUiMessage(): UiMessage = UiMessage(
     title = MSG_GATE_TITLE,
     description = MSG_GATE_DESCRIPTION,
-    canRetry = true,
-    nextAction = UiNextAction.Retry,
+    canRetry = false,
+    nextAction = UiNextAction.None,
 )
 
 /** 把私信错误映射为用户文案：门禁固定文案，其他错误交由 core:ui。 */
 internal fun AppError.toMessagesUiMessage(): UiMessage =
     if (isMessageGate()) gateUiMessage() else toUiMessage()
 
-/** 发送失败文案：门禁时明确说明消息未发送且草稿已保留。 */
+/** 发送失败文案：门禁时明确说明消息未发送且草稿已保留；门禁下重试必败，不提供重试。 */
 internal fun AppError.toMessageSendUiMessage(): UiMessage = if (isMessageGate()) {
     UiMessage(
         title = MSG_GATE_TITLE,
         description = MSG_SEND_GATE_DESCRIPTION,
-        canRetry = true,
-        nextAction = UiNextAction.Retry,
+        canRetry = false,
+        nextAction = UiNextAction.None,
     )
 } else {
     toUiMessage()
