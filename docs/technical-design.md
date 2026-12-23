@@ -1,7 +1,7 @@
 # Bilume 技术设计 — Android 1.0
 
 - 状态：设计稿，待确认
-- 关联：PRODUCT.md、DESIGN.md、docs/PRD.md、docs/player-engine.md、docs/danmaku-engine.md、docs/bilibili-client-research.md、docs/research-2026-12-22/bilipai.md、docs/research-2026-12-22/login-pgc.md、docs/research-2026-12-22/jump-cdn.md
+- 关联：PRODUCT.md、DESIGN.md、docs/PRD.md、docs/player-engine.md、docs/danmaku-engine.md、docs/bilibili-client-research.md、docs/research-2026-12-22/bilipai.md、docs/research-2026-12-22/login-pgc.md、docs/research-2026-12-22/jump-cdn.md、docs/design-preview.html、docs/performance-2026-12-23.md
 - 版本基准：2026-12-22 调研；实现时以构建校验与真机验证为准
 
 ## 1. 范围与约束
@@ -31,6 +31,7 @@
 | 存储 | Room 2.8.5（本地缓存与历史）+ DataStore 1.3.0（设置/加密会话） | 不引 SQLDelight；Room 已有 KMP 制品，后续可迁移 |
 | 字体与图标 | M3 默认 Roboto、精选 Material Symbols Rounded ≤60 个 | 不打包字体；不引 material-icons-extended（体积大）；图标按需内联 |
 | 主题 | 动态取色优先，品牌粉 `#FB7299` 作 fallback；M3e `MotionScheme.expressive()` | 不加自造皮肤、不打包字体、不做玻璃/渐变；纯 MD3e |
+| 视频页内容分区 | 播放器固定；简介/评论/推荐用 `SecondaryTabRow` + 横向 pager 互斥分页；宽屏左 watch stage + 右内容面板，共用内容 composable（ADR-008，v3 设计目标） | 纵向堆叠三块内容使手机首屏过载、评论与推荐竞争注意力；已由 HTML 原型验证；Android 迁移见 T27 |
 
 ### ADR-001 播放器内核：Android 用 Media3，桌面媒体栈后续评估
 
@@ -77,6 +78,13 @@
 - 背景：播放器需统一 0.5–2.0x 倍速、跨视频记忆、硬件键盘快捷键与源切换失败恢复，同时避免把平台键码与业务状态绑进 UI。
 - 决定：`PlaybackPreferences` 增加 `rememberSpeed`（默认 false）与 `lastSpeed`（默认 1f，非法值归 1f 并限制在 0.5–2.0）；`DataStoreSettingsRepository` 新增 `REMEMBER_SPEED`/`LAST_SPEED`。`VideoViewModel` 以 0.05 步进量化，只在 `rememberSpeed=true` 且非临时倍速时持久化；首次读取偏好时应用一次 `lastSpeed`。临时 2x 不持久化。键盘映射由纯 Kotlin `PlaybackKeyPolicy` 决定，repeat 事件不触发切换类操作。清晰度/分 P 切换失败时恢复 `selectedQuality`/`selectedCid`/`selectedPage` 并提示“切换播放源失败，已恢复原选择”。
 - 后果：倍速范围与持久化规则集中可测；回滚后原字幕轨道可能需要重试或重载；编码切换失败暂不回滚；真机硬件键盘手感与宏基准收益待验证。
+
+### ADR-008 视频页内容分页与左舞台/右面板
+
+- 背景：Android 1.0 现有视频详情把简介、评论预览与相关推荐纵向堆叠；手机首屏信息过载，宽屏左右两列也各自堆叠多块内容。v3 交互原型验证“一个播放器，三块内容平面”：简介 / 评论 / 推荐互斥分页。
+- 事实：HTML 原型（`docs/design-preview.html`，390×844、1280×800、1680×1000 与 430px 窄屏）控制台 0 错误；material3 1.5.0 提供 `SecondaryTabRow`（48dp 容器、3dp `primary` 指示条、1dp `outlineVariant` 分隔线）与 `HorizontalPager`；Bilby 采用左深色舞台 + 右侧 tabs/pager。Android 1.0 的 `feature:video` 当前仍为旧纵向布局（T11/T19 未迁移）。
+- 决定：播放器固定区与内容分页区分离。手机为固定 16:9 播放器 + 48dp 二级标签 + 横向 pager；宽屏为左深色 watch stage（固定 16:9 播放器 + 底部传输控制条）+ 右面板 `clamp(360dp,34%,460dp)`，手机 pager 与宽屏右面板共用同一套内容 composable。当前页索引与各页滚动位置存于 `VideoViewModel`/`SavedStateHandle`。不可见页不参与语义与焦点；播放器区域手势不触发 pager。
+- 后果：Android 迁移分两步（T27，依赖 T11/T19）：先手机 tabs/pager，再宽屏舞台/右面板；迁移前 Android 1.0 视频页仍按旧布局验收，不宣称已实现 v3；原型与 4 张截图作为迁移验收基准；旧 `VideoCommentsPreviewSection` 不再嵌入“简介”页，评论与推荐拆为独立页。
 
 ## 3. 架构总览
 
@@ -393,6 +401,19 @@ class CursorPager<Key, Item>(
 
 **视频详情 UI**：顶部统计行只保留播放/弹幕，不再重复操作条计数；UP 主行头像 44dp、名字 `titleMediumEmphasized`、粉丝数 `labelMedium`（可为 0）、48dp 关注按钮；操作条 `BilumeCard`（`surfaceContainerLow`、`largeIncreased`、4dp 内边距）内 5 项等宽（点赞/投币/收藏/转发/分享），24dp 图标 + `labelMediumEmphasized` + `labelSmallEmphasized` 计数（分享无计数，按压 0.96），最小 48×64dp；点赞/收藏 `toggleable` 激活态 `secondaryContainer`/`onSecondaryContainer`，转发已转发强调态并带 `stateDescription`，语义合并 `contentDescription`/`stateDescription`。播放器缓冲使用白色 `CircularWavyProgressIndicator`；5 个 ModalBottomSheet 使用官方 shape 与 `DragHandle`；控制层 `AnimatedVisibility` 在 Reduce Motion 下 150ms fade，普通模式沿用原动画。公共 State/Callback 契约未变。
 
+**内容分页（VID-18，v3 设计目标，待 Android 迁移）**：
+
+以下为设计级描述，当前 `feature:video` 未实现（仍是单栏 `LazyColumn` 堆叠 `VideoInfoSection`、`VideoCommentsPreviewSection` 与相关推荐；双栏 `TwoPaneVideoContent` 左列播放器+信息、右列评论预览+推荐），迁移由 T27 承担。
+
+- 结构：播放器固定区与内容分页区分离。`VideoScreen` 拆为固定播放器区与 `VideoContentPane`（目标名，迁移时定稿），后者含 `SecondaryTabRow` + `HorizontalPager`，手机 pager 与宽屏右面板复用同一 composable 与同一页签状态。
+- 手机（Compact 与 Medium 竖屏）：`Column` 固定 16:9 播放器 → 48dp 二级标签 → `HorizontalPager` 占剩余高度；只有当前页内部 `LazyColumn` 滚动。点击标签、触屏左右滑、键盘 ←/→/Home/End 切换；每次只显示一页。
+- 宽屏（`useTwoPaneMediaLayout` 为真：Expanded+ 或短高 Medium）：`Row` 左深色 watch stage（固定 16:9 播放器居中 + 底部传输控制条：进度、播放/暂停、时间、弹幕输入、倍速、清晰度、音量、弹幕、字幕、全屏）+ 右面板宽 `clamp(360dp,34%,460dp)`；右面板顶部同为 `SecondaryTabRow` + `HorizontalPager`，简介/评论/推荐互斥。传输控制条复用 `PlayerPane` 的控制动作与 `PlaybackController`，不新增播放状态。
+- 页签与状态：目标枚举 `VideoContentTab { INTRO, COMMENTS, RELATED }`（设计级命名）；选中的页签存 `VideoViewModel` 并经 `SavedStateHandle` 恢复，各页滚动位置用 `rememberSaveable`/`LazyListState` 保存；旋转、折叠、分屏、断点切换保留标签与滚动位置，不重建播放器。手机切到宽屏或反向时映射同一选中索引，不重置。
+- 手势冲突：播放器区域消费全部播放器手势（水平 seek、亮度/音量、双击、长按 2x、点击控件），pager 只包内容区，因此播放器内横滑不触发切页；页内纵向滚动与横向 pager 由手势轴锁定区分，不嵌套横向滚动容器；键盘 ←/→ 在播放器焦点下维持 seek，仅在标签焦点下切页，Home/End 只在标签焦点生效。
+- 无障碍与语义：`SecondaryTabRow` 提供 tab 语义与选中状态；当前页暴露 tab panel 语义并由标签命名；非当前页不参与语义树与焦点顺序（稳定页外隐藏语义并取消可聚焦，具体 Compose API 在迁移时校验；HTML 原型用 `inert` + `aria-hidden`）；切页后焦点留在标签，Tab 进入当前页。
+- 性能：页签/指示条动画只读 `pagerState.currentPage`/`currentPageOffsetFraction`；播放进度不进 pager 页组合；页内容使用不可变状态与稳定 lambda；只在稳定页组合可聚焦节点；避免页切换触发播放器重组。
+- 迁移验收：Compose UI 测试覆盖一次一页、点击标签/滑动/键盘切换、播放器区滑动不切页、隐藏页不可聚焦、旋转与折叠恢复页签/滚动位置；Roborazzi 390/600/840/1280/1680dp 截图对照 `docs/design-preview.html` 与 `docs/screenshots/`；Reduce Motion 150ms fade；TalkBack 脚本。
+
 **评论**：
 
 - 主评论 `CursorPager`，排序切换（热门/最新）时新建 pager 或调用 refresh(key)；置顶评论固定在首项，不计入分页去重冲突（单独字段存储）。
@@ -418,7 +439,7 @@ class CursorPager<Key, Item>(
 ### 5.6 导航与自适应
 
 - `core:navigation` 定义可序列化 NavKey：5 个根路由 `HomeRoute`、`BangumiRoute`、`DynamicRoute`、`MessagesRoute`、`ProfileRoute`，以及 `SearchRoute`、`VideoRoute(bvid, cid?, page?)`、`BangumiDetailRoute(seasonId?, epId?)`、`MessageThreadRoute(sessionId?)`、`UserRoute(mid)`、`HistoryRoute`、`FavoritesRoute(mediaId?)`、`WatchLaterRoute`、`SettingsRoute`、`LoginRoute`。`MessageThreadRoute.sessionId` 与 `FavoritesRoute.mediaId` 经 `core:navigation` 校验：非空、已 trim、长度 ≤128、禁止控制字符与空白。`BiliApi.favList(mediaId: String)`、`LibraryRepository.syncFavoriteItems(mediaId: String)` 均以 `mediaId` 为参数。feature 之间不互相跳转，跨 feature 只用这些 NavKey。
-- `NavDisplay` 1.2.2 在 `:app` 装配，使用 `entryDecorators = SaveableStateHolder + ViewModelStoreNavEntryDecorator`（`lifecycle-viewmodel-navigation3` 2.11.0），每个 entry 拥有独立 `ViewModelStore`；`ListDetailSceneStrategy`（adaptive-navigation3）：Expanded+ 宽度下首页/搜索/动态列表与 `VideoRoute` 并排；detail 通过返回关闭；Compact 全屏 push/pop。视频详情双栏条件 `useTwoPaneMediaLayout = Expanded+（≥840dp）或（Medium 且窗口高度 <480dp）`；双栏时左侧播放器与信息、右侧评论/相关，约 3:2；Medium 竖屏（高度 ≥480dp）单列。
+- `NavDisplay` 1.2.2 在 `:app` 装配，使用 `entryDecorators = SaveableStateHolder + ViewModelStoreNavEntryDecorator`（`lifecycle-viewmodel-navigation3` 2.11.0），每个 entry 拥有独立 `ViewModelStore`；`ListDetailSceneStrategy`（adaptive-navigation3）用于列表-详情型页面，视频页不使用列表-详情：Compact 全屏 push/pop，返回按弹层 → 全屏 → 页面逐级。视频详情双栏条件 `useTwoPaneMediaLayout = Expanded+（≥840dp）或（Medium 且窗口高度 <480dp）`；宽屏双栏为左深色 watch stage（固定 16:9 播放器 + 底部传输控制条）+ 右内容面板 `clamp(360dp,34%,460dp)`（顶部 Secondary Tabs + 横向 pager，简介/评论/推荐互斥，ADR-008）；Large 目标 96dp rail、XL 目标 240dp 展开 rail，Android 1.0 当前 Expanded/Large/XL 均为展开 `WideNavigationRail`（待 T27 迁移）；Medium 竖屏（高度 ≥480dp）单列（固定播放器 + 二级标签 + 横向 pager）。
 - 顶栏与导航由 `AppScaffold` 统一：Compact 用 `ShortNavigationBar`，5 个目的地（首页、番剧、动态、消息、我的）；Medium 单窗格用折叠 `NavigationRail`，双窗格（视频详情短高窗口）用底部 `NavigationBar`；Expanded/Large/XL 用展开 `NavigationRail`（带标签，XL 优先）；1.0 不使用抽屉式导航。未读只在“消息”导航项与会话列表使用 M3 Badge，其余导航项与页面不加红点/角标。`NavDisplay`/`NavBackStack` 在 scaffold 外创建，断点切换只换导航外壳、不重建返回栈；搜索作为首页顶栏常驻胶囊入口与独立 route；首页顶栏为紧凑 `HomeTopBar`（头像入口 + 56dp 搜索胶囊），其余根页用 `BilumeMediumFlexibleTopAppBar`；未登录时“我的”页显示登录引导而不是隐藏入口。Compact 底栏 5 项等宽槽位保证全部显示并可点；二级页面或短链覆盖时由 `shouldShowNavigationChrome(backStackSize, hasPendingShortLink)` 隐藏底栏/Rail。`BilumeAppTheme` 在实际主题的 `SideEffect` 中设置 `isAppearanceLightStatusBars`/`isAppearanceLightNavigationBars`，并用 `Surface(background)` 包裹避免浅色主题状态栏白带。
 - 布局切换：窗口尺寸变化只用 `BilumeWidthClass` 当前值重排，不使用动画；`BilumeWidthClass` 在 `core:designsystem` 定义，基于 material3-adaptive 1.3.0 `currentWindowAdaptiveInfo()` 的窗口宽度（或等价 `WindowMetrics`）做显式 dp 判断，不依赖设备类型；不使用其 V2 变体函数；如采用 `supportLargeAndXLargeWidth` 参数需在 T01 验证。五档（左闭右开）：Compact <600dp、Medium 600–839dp、Expanded 840–1199dp、Large 1200–1599dp、XL ≥1600dp；页面水平边距仅两档：Compact 16dp、其余 24dp。折叠屏 posture 只影响是否分栏；所有关键状态保存到 ViewModel/SavedStateHandle；`rememberSaveable` 用于滚动位置与输入框。
 - 预测返回：Nav3 默认 Scene 过渡配合系统预测返回；确认返回手势不吞事件；视频全屏/弹层返回顺序：弹层 → 全屏 → 页面。
@@ -578,7 +599,8 @@ enum class TimelineMarkSource { SponsorBlock, ViewPoints, LocalDanmaku, Custom }
 - 重组控制：高频值（播放进度、弹幕时钟、拖动位置）不进 composition：通过 `State` 传入并在 `Canvas` 的 draw/layout lambda 或 `graphicsLayer` block 中读取；`derivedStateOf` 只用于从高频输入推导低频结果；`snapshotFlow` 用于跨系统事件（搜索防抖、播放器事件）。
 - 列表：`LazyColumn`/`LazyVerticalGrid` 必填稳定 key 与 contentType；避免嵌套可滚动容器；header/footer 用 item(span) 或 contentType 区分；固定 header 高度，防止内容加载后抖动。
 - 副作用：`LaunchedEffect(key)` 粒度最小；不在 composition 中启动网络/读数据库；`remember` 不用于昂贵计算的简单替换（用 `derivedStateOf` 或 ViewModel）；避免 `Modifier.composed`；不滥用 `SubcomposeLayout`。
-- 屏幕隔离：视频页把“播放器控制层”“弹幕层”“详情信息”“评论列表”拆为独立 composable，分别读取各自状态；播放器位置变化只触发控制层或弹幕层，不触发评论/简介。
+- 屏幕隔离：视频页把“播放器控制层”“弹幕层”“内容分页页签 + 当前页”“简介/评论/推荐页内容”拆为独立 composable，分别读取各自状态；播放器位置变化只触发控制层或弹幕层，不触发当前页内容，页签拖动不触发播放器重组。
+- 内容分页：页签/指示条动画只读取 pager 偏移；当前页消费不可变状态与稳定 lambda；非稳定页不组合可聚焦/语义节点（T27 迁移后落地）。
 
 ### 6.3 播放器与媒体
 
@@ -675,11 +697,11 @@ enum class TimelineMarkSource { SponsorBlock, ViewPoints, LocalDanmaku, Custom }
 |---|---|---|---|
 | 纯 JVM 单测 | WBI 签名/表、Cookie 域匹配、DTO fixture（脱敏录制）、CursorPager 状态机、AuthRepository/Geetest 状态机（假 captcha 服务：密码/短信/风控/降级）、评论富文本解析、链接清洗、Bilibili 图片 URL、MPD 生成 golden、CdnCandidateSelector 排序/探测缓存/失败切换、TimelineMark 解析/合并/去重/缓存/密度兜底、PGC 权限与错误映射、私信分页/发送去重、DAN-07 发送状态机与去重、protobuf 解码、弹幕调度不变量、播放键位映射（PlaybackKeyPolicy）、倍速量化/格式化与偏好-sanitize、错误映射 | kotlin.test/JUnit、Turbine | 每次提交 |
 | 网络集成 | MockWebServer 模拟登录（密码/短信/风控/错误码）/feed/playurl/PGC/私信 fixtures/评论/SponsorBlock 节点/错误码/超时/重试 | Ktor MockEngine 或 MockWebServer（仅测试） | 每次提交 |
-| Compose UI | 登录状态页（扫码/密码/短信/极验取消；WebView 不可用仅在 AUTH-09 回退启用时）、feed 状态矩阵、详情 tabs、评论展开、设置开关（空降/CDN）、番剧页与选集、私信列表/会话、自适应（360/600/840/1280/1600dp） | Compose UI Test + Robolectric/Roborazzi | 每次提交 + 截图审核 |
+| Compose UI | 登录状态页（扫码/密码/短信/极验取消；WebView 不可用仅在 AUTH-09 回退启用时）、feed 状态矩阵、视频页内容分页（一次一页、隐藏页不可聚焦、键盘 ←/→/Home/End 仅标签焦点生效、播放器区不切页、页签状态恢复；T27 迁移后落地）、评论展开、设置开关（空降/CDN）、番剧页与选集、私信列表/会话、自适应（390/600/840/1280/1680dp） | Compose UI Test + Robolectric/Roborazzi | 每次提交 + 截图审核 |
 | 截图回归 | 浅/深、动态色关闭（品牌色）、加载/空/错、200% 字体、平板双栏、视频页、番剧页/剧集徽标、私信列表/会话、登录三方式、设置页 | Roborazzi 1.56.0 | 变化需人工确认 |
 | 设备仪器 | 真机播放入口（真实网络冒烟，人工/夜间）、真机扫码/密码/短信与极验（原生；回退容器仅在 AUTH-09 启用时）、CDN 探测抓包、空降标记与章节 sheet（默认节点留空不发请求）、PiP、后台音频、旋转/分屏/折叠、danmaku 绘制与发送 | Android Instrumentation + 真机 | 每日/发布前 |
 | 性能 | 启动、feed 滚动、视频起播、弹幕、内存、APK 体积 | Macrobenchmark、Perfetto、基准脚本、CI size 报告 | 每晚/发布前，回退 >10% 阻断 |
-| 无障碍 | TalkBack 脚本、200% 字体、Reduce Motion、键盘全流程、对比度扫描 | 手工脚本 + Accessibility Scanner | 发布前 |
+| 无障碍 | TalkBack 脚本、200% 字体、Reduce Motion、键盘全流程、视频页 tab/panel 语义与隐藏页焦点、对比度扫描 | 手工脚本 + Accessibility Scanner | 发布前 |
 | 发布 | R8 release 冒烟、权限与 manifest 检查、许可清单、迁移测试 | 脚本 + 手工 | 每次发布 |
 
 - 测试数据：录制响应必须脱敏（去掉 cookie、uid、真实 token、播放 URL 的签名参数），放入 `src/test/resources/fixtures`；不得提交抓包原文件。
@@ -736,6 +758,7 @@ flowchart LR
   T09 --> T18
   T08 --> T19[T19 adaptive/keyboard]
   T11 --> T19
+  T11 --> T27
   T14 --> T19
   T15 --> T19
   T16 --> T19
@@ -743,12 +766,14 @@ flowchart LR
   T22 --> T19
   T23 --> T19
   T25 --> T19
+  T19 --> T27
   T19 --> T20[T20 perf/baseline]
   T13 --> T20
   T24 --> T20
   T25 --> T20
   T18 --> T21[T21 QA/release]
   T20 --> T21
+  T27[T27 视频页 v3 分页迁移] --> T21
 ```
 
 | 票据 | 交付物 | 依赖 | 验收（可观察） | 覆盖需求 |
@@ -771,7 +796,7 @@ flowchart LR
 | T16 | feature:search + 仓库/历史 | T06、T07 | 搜索流 UI 测试；高亮清洗；历史 | SRCH-01..04 |
 | T17 | profile/library/settings：历史、收藏、稍后再看、用户空间、设置（含 SET-08 空降/CDN 设置页） | T05、T06、T07、T24、T25 | 单一数据源同步测试；存储清理；设置生效；空降/CDN 开关与缓存清除 | LIB-01..06、USR-01..02、SET-01..06、SET-08 |
 | T18 | 安全与隐私收尾：Keystore、allowBackup=false、exported、外链清洗、SEC-04 审计（仅在 AUTH-09 回退启用时审计 GeetestHost）、依赖许可扫描（SEC-06） | T04、T05、T07、T09 | 加密与键失效测试；manifest/exported；外链清洗；WebView 白名单/bridge/销毁检查（仅启用回退时）；许可扫描未知许可用例、GPL/AGPL 清单与 GPL-NC 冲突记录；CI 门禁 | SEC-01..06、AUTH-09（条件）、许可证清单 |
-| T19 | 自适应与键盘：list-detail、video 双栏、快捷键、焦点 | T08、T11、T14、T15、T16、T17、T22、T23、T25 | 平板/折叠屏/键盘脚本；TAB 验收 | TAB-01..05、A11Y-05 |
+| T19 | 自适应与键盘：list-detail、video 双栏、快捷键、焦点；视频页 v3 内容分页迁移见 T27 | T08、T11、T14、T15、T16、T17、T22、T23、T25 | 平板/折叠屏/键盘脚本；TAB 验收 | TAB-01..05、A11Y-05 |
 | T20 | 性能基线：Baseline/Startup Profile、宏基准、稳定性配置、预取、CI 门禁 | T13、T19、T24、T25 | PERF-01..10 达标；CDN 探测不推迟起播；宏基准无回退 | PERF-01..10 |
 | T21 | QA/发布：错误矩阵、R8、无障碍、许可、真机矩阵、迁移 | T18、T20 | 发布清单全绿；SEC-06 无未知许可，GPL/AGPL 声明与 GPL-NC 冲突记录齐备；无 P0/P1 | 全量 |
 | T22 | feature:bangumi：番剧页、详情/选集（游客无分组权限时降级主剧集）、PGC 播放与权限、追番/历史；契约由 T26 冻结 | T06、T07、T10、T11、T26 | 消费 T26 冻结契约；游客降级主剧集；状态矩阵；权限分类文案；徽标截图；追番回滚；真机 1080P | PGC-01、PGC-02、PGC-03、PGC-04 |
@@ -779,8 +804,9 @@ flowchart LR
 | T24 | CDN 优选与播放器调优：CdnCandidateSelector、探测预算、失败切换、缓存、Media3 参数起点、读取 CDN 总开关 | T05、T10、T11 | 抓包确认只请求签名 URL；蜂窝不探测；≤2 并发/800ms 截止且不推迟首帧；失败切换；真机起播/弱网 | VID-15、PERF-04 |
 | T25 | 时间轴标记/空降助手：TimelineMark、SponsorBlock 兼容节点（默认留空，用户手动配置自定义节点）、view_points、本地密度、缓存、自动跳过 opt-in、读取 SET-08 行为键 | T05、T11、T12 | 解析/合并/缓存单测；默认节点留空且开关开启时不发请求，标记仍由 view_points/本地密度提供；节点失败不影响播放；默认不跳转；分类开关仅影响该分类；固定 Header 白名单抓包；离线回退 | VID-16、SET-08 |
 | T26 | 契约冻结（先于实现）：PGC 首页/时间表、season/section/playurl；私信会话/历史/发送/未读；弹幕发送端点/参数/风控。真机抓包，脱敏记录，冻结 DTO/fixtures | T04、T05 | 每域有抓包记录与冻结 DTO/fixtures；游客与登录态分别验证 PGC；确认私信鉴权与游标、发送鉴权字段、弹幕发送参数/字数/冷却；未确认域不进入实现 | PGC-01..03、MSG-01..02、DAN-07（契约门禁） |
+| T27 | 视频页 v3 迁移：`SecondaryTabRow` + `HorizontalPager` 内容分页（简介/评论/推荐）；手机固定播放器；宽屏左舞台 + 右面板与底部传输控制条；手势隔离、语义与状态保持；4 张原型截图对照 | T03、T07、T11、T19 | 390/600/840/1280/1680dp 截图与 `docs/design-preview.html` 一致；Compose UI 测试：一次一页、播放器区不切页、←/→/Home/End 仅标签焦点生效、隐藏页不可聚焦、旋转/折叠保留页签与滚动位置；TalkBack 脚本；Reduce Motion 150ms fade | VID-01、VID-17、VID-18、TAB-02、A11Y-02、A11Y-04、A11Y-05 |
 
-并行宽度：T02/T03、T04/T07、T05/T06、T08/T09/T10 可并行；T26 在 T04/T05 后可并行启动；T11/T12 完成后可并行 T13/T14/T22/T23/T24/T25（T13/T22/T23 等 T26 契约冻结）；T17 等 T24/T25 后与 T15/T16 并行；T18 在 T04/T05/T07/T09 后收尾；T11 是关键路径枢纽；T19 汇合 T17/T22/T23/T25 后进入 T20；T24/T25 并行进入 T20。
+并行宽度：T02/T03、T04/T07、T05/T06、T08/T09/T10 可并行；T26 在 T04/T05 后可并行启动；T11/T12 完成后可并行 T13/T14/T22/T23/T24/T25（T13/T22/T23 等 T26 契约冻结）；T17 等 T24/T25 后与 T15/T16 并行；T18 在 T04/T05/T07/T09 后收尾；T11 是关键路径枢纽；T19 汇合 T17/T22/T23/T25 后进入 T20；T24/T25 并行进入 T20；T27 依赖 T11 与 T19，在 T21 前完成。
 
 ## 11. 追踪矩阵（需求 → 实现 → 测试）
 
@@ -792,9 +818,10 @@ flowchart LR
 | DYN-05 | core:data ActionRepository、feature:dynamic | DynamicActionTest（乐观更新/回滚/防重复提交）、MockWebServer 失败用例 |
 | PGC-01、PGC-02、PGC-03、PGC-04 | feature:bangumi（T22）、core:data PgcRepository、core:network、core:player | PgcRepositoryTest、PgcViewModelTest、PGC fixture、番剧截图、真机 1080P |
 | MSG-01、MSG-02、MSG-03、MSG-04 | feature:messages（T23）、core:data MessageRepository、core:network | MessageRepositoryTest、MessageViewModelTest、未读 Badge 截图、MockWebServer 限流/错误 |
-| VID-01..13、VID-17（VID-14 COULD，1.0 不做，不阻塞） | feature:video、core:player、core:player-media3、feature:video SpeedSheet/PlaybackKeyPolicy | PlayerStateMachineTest、DashManifestBuilderTest、PlaybackKeyPolicyTest、VideoModelsTest、VideoViewModelTest、Media3 真机测试、PlayerPerfTrace、模拟器视频详情/操作条/播放器控件检查 |
+| VID-01..13、VID-17（VID-14 COULD，1.0 不做，不阻塞） | feature:video、core:player、core:player-media3、feature:video SpeedSheet/PlaybackKeyPolicy | PlayerStateMachineTest、DashManifestBuilderTest、PlaybackKeyPolicyTest、VideoModelsTest、VideoViewModelTest、Media3 真机测试、PlayerPerfTrace、模拟器视频详情/操作条/播放器控件检查（当前为旧纵向布局） |
 | VID-15 | core:player CdnCandidateSelector、core:player-media3、PlaybackRepository（T24） | CdnCandidateSelectorTest（排序/探测预算/缓存/失败切换）、抓包验证只请求签名 URL、真机弱网 |
 | VID-16 | core:player TimelineMark、core:data TimelineMarkRepository、feature:video、feature:settings（T25） | TimelineMarkTest（解析/合并/去重/密度）、默认节点留空时不发请求、缓存 TTL/离线回退、节点失败不阻断播放、自动跳过 opt-in 真机 |
+| VID-18（v3 设计目标，Android 迁移由 T27 完成） | feature:video 内容分页（待迁移）、docs/design-preview.html、docs/screenshots/ | 原型验证 390×844/1280×800/1680×1000/430px、0 console 错误；迁移后 Compose UI 测试（一次一页、播放器区不切页、隐藏页不可聚焦、键盘 ←/→/Home/End 仅标签焦点生效、状态保持）与多宽度截图 |
 | DAN-01..06（DAN-08/09 COULD，1.0 不做，不阻塞） | core:danmaku、core:danmaku-ui | DanmakuDecoderTest、DanmakuSchedulerTest、DanmakuBenchmark、DanmakuScreenshot |
 | DAN-07 | core:data DanmakuSendRepository、core:network、core:danmaku-ui、feature:video | DanmakuSendStateMachineTest（防重复提交/失败保留草稿/pending TTL/刷新去重）、MockWebServer、真机发送 |
 | CMT-01..06 | core:data CommentRepository、feature:video comments、core:ui RichText | CommentParserTest、CommentViewModelTest、ReplySheetTest |
@@ -803,14 +830,14 @@ flowchart LR
 | LIB-01..06 | core:data LibraryRepository、core:database、feature:profile | Room 迁移测试、LibrarySyncTest、ProgressReporterTest |
 | SET-01..06 | core:datastore、feature:settings | SettingsViewModelTest、SettingsSectionTest、截图（主题/对比度）、模拟器设置分组图标与 56dp 行检查 |
 | SET-08 | core:datastore（T05 行为键）、feature:settings（T17 设置页）、T24/T25 消费、core:data TimelineMarkRepository | SettingsViewModelTest（空降/CDN 开关与清除缓存）、空降节点默认留空持久化与自定义节点配置、开关开启但节点为空时无请求、缓存清理生效；开关默认值与播放行为一致 |
-| TAB-01..05 | core:navigation、core:ui、feature 布局、feature:video PlaybackKeyPolicy | 多宽度 Roborazzi、设备脚本、键盘脚本、PlaybackKeyPolicyTest |
+| TAB-01..05 | core:navigation、core:ui、feature 布局、feature:video PlaybackKeyPolicy、视频页双栏（T27） | 多宽度 Roborazzi、设备脚本、键盘脚本、PlaybackKeyPolicyTest、视频页左舞台/右面板截图对照 |
 | SEC-01..05 | core:datastore、core:network、manifest、core:ui | 加密往返测试、Cookie 域测试、manifest 检查、链接清洗测试、SEC-04 WebView 白名单/bridge/销毁检查（仅 AUTH-09 回退启用时） |
 | SEC-06 | build-logic 许可检查、CI、feature:settings 关于页 | 依赖许可扫描（未知许可失败用例）、GPL/AGPL 依赖登记与清单用例、GPL-NC 冲突记录、关于页许可清单截图与发布门禁 |
 | REL-01..05 | core:network 错误映射与超时、core:data 快照/缓存、core:database 迁移与自愈、core:player 重试/释放、core:common 协程边界 | MockWebServer 错误/超时/取消矩阵、Room 迁移与损坏自愈测试、PlayerStateMachineTest、20 视频切换泄漏测试、配置变化/进程重建恢复测试 |
 | I18N-01 | 资源文件（`values/values-zh-rCN`）、core:common 日期/数字格式化 | 资源 lint（无硬编码文案）、日期/数字格式化单测、默认 zh-CN 截图 |
 | OBS-01..02 | core:common 日志与脱敏、:app 调试浮层、feature:settings 关于页 | dev 日志/浮层冒烟、release 日志无 PII 检查、About 版本/许可/隐私截图与清单校验 |
 | PERF-01..10 | 全模块 | Macrobenchmark、Perfetto、APK 体积 CI、Allocation 统计 |
-| A11Y-01..06 | designsystem、core:ui、feature | 对比度扫描、TalkBack 脚本、200% 字体截图、键盘流程 |
+| A11Y-01..06 | designsystem、core:ui、feature | 对比度扫描、TalkBack 脚本、200% 字体截图、键盘流程、视频页 tab/panel 语义与隐藏页焦点 |
 | LINUX-01 | 纯模块边界、接口、依赖规则 | 架构测试（无 Android 导入）、JVM 单测 |
 
 PRD 全部 MUST 组均在上表有映射；COULD 组（AUTH-06、VID-14、DAN-08/09、CMT-07、USR-03、SET-07、LINUX-01）标明 1.0 不做，不阻塞发布。
@@ -829,6 +856,7 @@ PRD 全部 MUST 组均在上表有映射；COULD 组（AUTH-06、VID-14、DAN-08
 | 用户空间动态接口路径（PRD §8 的 space dynamic，BiliApi 契约暂未列出） | 未核实，无经核验路径 | T15 前用真机样本确认并补 BiliApi 契约；未知类型/错误时降级占位，不臆造路径 |
 | 评论表情 InlineTextContent 渲染方案 | 依赖 Compose 1.13 API | T14 原型验证；不可行则回退分段富文本 |
 | 平板/折叠屏/键盘设备覆盖 | 逻辑、单测与模拟器部分验证；真机硬件键盘/宽屏矩阵未验证 | T19 真机矩阵；Roborazzi 多宽度；发布前补齐 |
+| 视频页 v3 设计目标与 Android 1.0 实现差距 | 设计 + HTML 原型已验证（390×844/1280×800/1680×1000/430px，0 console 错误）；Android 仍为旧纵向布局（单栏 `LazyColumn` 堆叠详情/评论预览/推荐；宽屏左播放器+信息、右评论预览+推荐） | T27 迁移：先手机 tabs/pager，再宽屏左舞台/右面板；以 `docs/design-preview.html` 与 4 张截图为验收基准；迁移前 VID-18 不判通过 |
 | APK ≤15MB / 内存预算 | release unsigned APK 3,989,948 bytes（3.81 MB，预算内）；dev APK 24,957,136 bytes；内存未测 | 超标时优先移除 Ktor→OkHttp、审查依赖；真机内存待测 |
 | Baseline Profile 与宏基准 | Baseline/Startup Profile 已由 AVD CampusRun_API36 生成（各 26,521 / 26,520 行）；macrobenchmark 未运行，收益未测 | 运行 `:benchmarks` macrobenchmark 验证启动/滚动收益；真机复测 |
 | 真机与实网验证 | 模拟器已验证首页（搜索胶囊/无边框列表）、我的游客态（账号卡 + 服务 2×2）、设置（分组图标 + 56dp 行）、视频详情（统计/UP/操作条/控件）、800/1100dp 宽屏、200% 字体首页与 Reduce Motion 首页/我的；真实账号/扫码/写操作、T26、真机未验证 | 真机 DASH 硬解、AV1/HEVC/HDR、Surface、PiP、手势、焦点与键盘手感、字幕、音量、短链解析、macrobenchmark、TalkBack 全量朗读、200% 全页面与 2026-01-25 后真实接口待设备/实网验证 |
@@ -852,3 +880,4 @@ PRD 全部 MUST 组均在上表有映射；COULD 组（AUTH-06、VID-14、DAN-08
 4. 桌面媒体栈不在 1.0：立项时按性能与 SEC-06 许可复核 mediamp/MPV 等 GPL 栈（GPL 不再预禁，待桌面阶段选型）。
 5. T25 社区空降节点可用性与本地密度阈值校准：默认节点留空为硬约束，不内置第三方节点；用户手动配置后才请求；密度阈值与缓存效果需用真实弹幕样本验证。
 6. 真机硬件键盘焦点/快捷键手感、跨视频记住倍速的真机持久化回归、以及 Baseline/Startup Profile 的 macrobenchmark 收益尚未验证。
+7. 视频页 v3 迁移顺序与轨道宽度：T27 在 Android 落地时确认 Large 96dp / XL 240dp 轨道是否替换现有 `WideNavigationRail` 展开外壳，或仅视频页采用；未确认前其他页面保持现有导航外壳，视频页以旧布局验收。

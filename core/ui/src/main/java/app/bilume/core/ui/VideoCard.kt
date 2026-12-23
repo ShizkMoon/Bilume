@@ -3,7 +3,6 @@ package app.bilume.core.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -118,6 +117,7 @@ private fun VideoCardGrid(
                 url = data.coverUrl,
                 modifier = Modifier.matchParentSize(),
                 shape = MaterialTheme.shapes.medium,
+                targetWidth = VideoCardDimens.GridCoverTargetWidth,
             )
             DurationBadge(
                 seconds = data.durationSec,
@@ -168,6 +168,7 @@ private fun VideoCardList(
                     url = data.coverUrl,
                     modifier = Modifier.matchParentSize(),
                     shape = MaterialTheme.shapes.medium,
+                    targetWidth = VideoCardDimens.ListThumbnailWidth,
                 )
                 DurationBadge(
                     seconds = data.durationSec,
@@ -247,16 +248,21 @@ private val DurationBadgeScrim = Color(0x99000000)
  * @param url 原始封面地址；调用方负责给出 [modifier] 的尺寸或约束。
  * @param modifier 应用到封面容器。
  * @param shape 封面裁剪形状，默认 `MaterialTheme.shapes.medium`。
+ * @param targetWidth 用于选择 CDN 降采样档位的目标宽度，按 16:10 换算；实际解码尺寸由 Coil
+ * 按布局约束自适应，不依赖测量阶段的宽度回读。
  */
 @Composable
 fun VideoCover(
     url: String,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.medium,
+    targetWidth: Dp = VideoCardDimens.DefaultCoverTargetWidth,
 ) {
     var loadFailed by remember(url) { mutableStateOf(false) }
     val density = LocalDensity.current
-    BoxWithConstraints(
+    val targetWidthPx = with(density) { targetWidth.roundToPx() }.coerceAtLeast(1)
+    val sizedUrl = remember(url, targetWidthPx) { BiliImageUrl.cover(url, targetWidthPx) }
+    Box(
         modifier = modifier
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -267,16 +273,11 @@ fun VideoCover(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        val widthPx = with(density) { if (maxWidth.value.isFinite()) maxWidth.roundToPx() else 0 }
-        val heightPx = with(density) { if (maxHeight.value.isFinite()) maxHeight.roundToPx() else 0 }
-        val sizedUrl = remember(url, widthPx) { BiliImageUrl.cover(url, widthPx) }
         BiliImage(
             url = url,
             sizedUrl = sizedUrl,
             contentDescription = null,
             modifier = Modifier.matchParentSize(),
-            widthPx = widthPx,
-            heightPx = heightPx,
             onLoadFailed = { loadFailed = it },
         )
     }
@@ -287,4 +288,6 @@ internal object VideoCardDimens {
     const val CoverAspectRatio: Float = 16f / 10f
     val ListThumbnailWidth: Dp = 136.dp
     val BadgeInset: Dp = 6.dp
+    val GridCoverTargetWidth: Dp = 240.dp
+    val DefaultCoverTargetWidth: Dp = 128.dp
 }

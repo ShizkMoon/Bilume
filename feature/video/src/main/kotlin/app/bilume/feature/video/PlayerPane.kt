@@ -42,12 +42,15 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -93,7 +96,6 @@ import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.rememberReduceMotion
-import app.bilume.core.player.PlayerClock
 import app.bilume.core.player.PlayerEngine
 import app.bilume.core.player.PlayerState
 import app.bilume.core.player.SubtitleCue
@@ -132,7 +134,8 @@ private val PlayerScrimBottom = Color.Black.copy(alpha = 0.75f)
 /**
  * 播放器画面：视频 Surface、弹幕层、字幕层、手势层与自定义控制层。
  *
- * 进度只由底部控制条收集；控制层隐藏时不收集位置，弹幕在绘制阶段读取时钟。
+ * 进度只由底部控制条的文本与滑块叶子收集；控制层隐藏时不收集位置，弹幕在绘制阶段读取时钟，
+ * 字幕由位置流驱动并按需二分查找当前 cue。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -319,7 +322,7 @@ fun VideoPlayerPane(
             if (subtitleState.enabled && subtitleState.cues.isNotEmpty()) {
                 SubtitleOverlay(
                     state = subtitleState,
-                    clock = engine,
+                    positionMs = positionMs,
                     fontScale = uiState.subtitleFontScale,
                     backgroundOpacity = uiState.subtitleBackgroundOpacity,
                     atTop = uiState.subtitleAtTop,
@@ -782,11 +785,17 @@ private fun PlayerBottomBar(
     onResetHide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val position by positionMs.collectAsStateWithLifecycle()
-    var dragValue by remember { mutableStateOf<Float?>(null) }
-    val duration = durationMs.coerceAtLeast(1L)
-    val shownPosition = dragValue?.toLong() ?: position
+    val dragValue = remember { mutableStateOf<Float?>(null) }
     val isPlaying = playerState.isPlayingState()
+    // SliderDefaults.colors 在 Material3 1.5 中是 @Composable，无法放进 remember；
+    // 放在父级只在非位置参数变化时重建，位置每 100ms 更新不会触发这里。
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = Color.White,
+        activeTrackColor = Color.White,
+        inactiveTrackColor = Color.White.copy(alpha = 0.32f),
+        activeTickColor = Color.Transparent,
+        inactiveTickColor = Color.Transparent,
+    )
 
     Column(
         modifier = modifier
@@ -798,10 +807,9 @@ private fun PlayerBottomBar(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = formatPlaybackTime(shownPosition),
-                style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
-                color = Color.White,
+            PositionText(
+                positionMs = positionMs,
+                dragValue = dragValue,
                 modifier = Modifier.defaultMinSize(minWidth = 40.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -813,29 +821,14 @@ private fun PlayerBottomBar(
                         .padding(horizontal = 10.dp)
                         .height(4.dp),
                 )
-                Slider(
-                    value = shownPosition.toFloat().coerceIn(0f, duration.toFloat()),
-                    onValueChange = {
-                        dragValue = it
-                        onResetHide()
-                    },
-                    onValueChangeFinished = {
-                        dragValue?.let { actions.onSeek(it.toLong()) }
-                        dragValue = null
-                        onResetHide()
-                    },
-                    valueRange = 0f..duration.toFloat(),
-                    enabled = durationMs > 0L,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.32f),
-                        activeTickColor = Color.Transparent,
-                        inactiveTickColor = Color.Transparent,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "播放进度" },
+                PositionSlider(
+                    positionMs = positionMs,
+                    dragValue = dragValue,
+                    durationMs = durationMs,
+                    colors = sliderColors,
+                    onSeek = actions.onSeek,
+                    onResetHide = onResetHide,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             Text(
@@ -1031,6 +1024,53 @@ private fun PlayerBottomBar(
 }
 
 @Composable
+private fun PositionText(
+    positionMs: StateFlow<Long>,
+    dragValue: State<Float?>,
+    modifier: Modifier = Modifier,
+) {
+    val position by positionMs.collectAsStateWithLifecycle()
+    val shownPosition = dragValue.value?.toLong() ?: position
+    Text(
+        text = formatPlaybackTime(shownPosition),
+        style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
+        color = Color.White,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PositionSlider(
+    positionMs: StateFlow<Long>,
+    dragValue: MutableState<Float?>,
+    durationMs: Long,
+    colors: SliderColors,
+    onSeek: (Long) -> Unit,
+    onResetHide: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val position by positionMs.collectAsStateWithLifecycle()
+    val shownPosition = dragValue.value?.toLong() ?: position
+    val duration = durationMs.coerceAtLeast(1L)
+    Slider(
+        value = shownPosition.toFloat().coerceIn(0f, duration.toFloat()),
+        onValueChange = {
+            dragValue.value = it
+            onResetHide()
+        },
+        onValueChangeFinished = {
+            dragValue.value?.let { onSeek(it.toLong()) }
+            dragValue.value = null
+            onResetHide()
+        },
+        valueRange = 0f..duration.toFloat(),
+        enabled = durationMs > 0L,
+        colors = colors,
+        modifier = modifier.semantics { contentDescription = "播放进度" },
+    )
+}
+
+@Composable
 private fun PlayerTextButton(
     text: String,
     description: String,
@@ -1220,24 +1260,24 @@ private fun GestureFeedback(
 @Composable
 private fun SubtitleOverlay(
     state: SubtitleState,
-    clock: PlayerClock,
+    positionMs: StateFlow<Long>,
     fontScale: Float,
     backgroundOpacity: Float,
     atTop: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var cue by remember { mutableStateOf<SubtitleCue?>(null) }
-    LaunchedEffect(state.cues, clock) {
-        var last: SubtitleCue? = null
-        while (true) {
-            withFrameNanos {
-                val position = clock.currentPositionMs()
-                val current = state.cues.firstOrNull { position >= it.fromMs && position < it.toMs }
-                if (current != last) {
-                    last = current
-                    cue = current
-                }
-            }
+    val index = remember(state.cues) { SubtitleCueIndex(state.cues) }
+    var cue by remember(index) {
+        mutableStateOf(if (state.enabled) index.cueAt(positionMs.value) else null)
+    }
+    LaunchedEffect(state.enabled, index, positionMs) {
+        if (!state.enabled || index.isEmpty) {
+            if (cue != null) cue = null
+            return@LaunchedEffect
+        }
+        // 暂停 seek 或暂停切轨时也要按当前位置更新；不依赖播放状态，也不使用每帧轮询。
+        subtitleCueFlow(index, positionMs).collect { next ->
+            if (next != cue) cue = next
         }
     }
     val current = cue ?: return

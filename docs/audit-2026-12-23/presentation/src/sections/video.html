@@ -1,0 +1,188 @@
+<section class="page" id="video">
+<h2 class="t-headline-m">视频页与播放器</h2>
+<p class="sec-lead secondary">视频页当前最大的差距仍在信息架构：单栏把播放器、简介、评论预览、相关推荐纵向堆叠，双栏又把评论与推荐放在同一列，v3 的固定舞台与三页互斥尚未迁移。</p>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">真机截图</h3>
+<div class="shot-row">
+<figure class="shot" style="margin:0; max-width:260px"><img src="../shots/video-detail.png" alt="视频详情 Compact 截图" style="width:260px"><figcaption>播放器、标题、UP、动作栏与评论预览在一屏内纵向堆叠；控制条出现两个「自动」按钮，含义不可区分。 <span class="sev p0">P0</span></figcaption></figure>
+<figure class="shot" style="margin:0; max-width:620px"><img src="../shots/video-expanded-900dp.png" alt="视频详情 Expanded 截图" style="width:620px"><figcaption>宽屏左右 3:2 双栏，右栏把评论与相关推荐串在同一列；无深色舞台分界，下半屏大片留白。 <span class="sev p0">P0</span></figcaption></figure>
+</div>
+</div>
+
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">目标设计演示 · 可交互</h3>
+<p class="secondary" style="font-size:13px;margin:-4px 0 14px">用 M3E Web Components 搭建的 v3 目标模型。左侧是现状，右侧是目标——<strong>两个框内都可以滚动</strong>：现状里播放器随内容滚走，目标里播放器固定、内容在三个互斥分页里滚动。</p>
+<div class="mockrow">
+  <div>
+    <div class="vmock">
+      <div class="vp-scroll">
+        <div class="vp-player"></div>
+        <div class="blk">
+          <div class="vp-title">重置！悟吉塔VS一星龙！每一秒经费都在燃烧！可灵4.5重置龙珠GT！</div>
+          <div class="vp-meta">播放 46.2万 · 弹幕 508 · 2026-12-19</div>
+        </div>
+        <h5>评论 1283 · 查看全部</h5>
+        <div class="cmt"><div class="av"></div><div><div class="cn">暴怒的兔宝宝 · 置顶</div><div class="cb">https://www.bilibili.com/video/BV1We…（裸链接预览）</div></div></div>
+        <h5>相关推荐</h5>
+        <div class="recgrid">
+          <div><div class="vp-cover"><span class="dur">03:33</span></div><div class="t">龙珠GT最后的决战！</div></div>
+          <div><div class="vp-cover"><span class="dur">12:05</span></div><div class="t">可灵AI视频生成实测</div></div>
+        </div>
+      </div>
+    </div>
+    <p class="mockcap"><strong>现状</strong>：播放器是滚动列表的第一项，往下翻评论就滚出屏幕（VideoScreen.kt:443-582）。</p>
+  </div>
+  <div>
+    <div class="vmock">
+      <div class="vp-player">
+        <div class="centerplay"><m3e-icon-button variant="filled" size="large"><m3e-icon name="play_arrow"></m3e-icon></m3e-icon-button></div>
+        <div class="chrome">
+          <m3e-icon-button><m3e-icon name="play_arrow"></m3e-icon></m3e-icon-button>
+          <span class="tm">00:37/03:33</span>
+          <span class="prog"><i></i></span>
+          <m3e-icon-button><m3e-icon name="closed_caption"></m3e-icon></m3e-icon-button>
+          <m3e-icon-button><m3e-icon name="fullscreen"></m3e-icon></m3e-icon-button>
+        </div>
+      </div>
+      <m3e-tabs variant="secondary" style="flex:1;display:flex;flex-direction:column;min-height:0">
+        <m3e-tab selected for="vx-intro">简介</m3e-tab>
+        <m3e-tab for="vx-comments">评论 1283</m3e-tab>
+        <m3e-tab for="vx-recs">推荐</m3e-tab>
+        <m3e-tab-panel id="vx-intro" style="overflow-y:auto">
+          <div class="blk">
+            <div class="vp-title">重置！悟吉塔VS一星龙！每一秒经费都在燃烧！</div>
+            <div class="vp-meta">播放 46.2万 · 弹幕 508 · 2026-12-19 · BV1TzUEzuEEr</div>
+          </div>
+        </m3e-tab-panel>
+        <m3e-tab-panel id="vx-comments" style="overflow-y:auto">
+          <div class="cmt"><div class="av"></div><div><div class="cn">暴怒的兔宝宝 · 置顶</div><div class="cb">原作链接见简介，喜欢的话记得三连～</div></div></div>
+          <div class="cmt"><div class="av"></div><div><div class="cn">一只白色QvQ</div><div class="cb">这经费燃烧得我看哭了</div></div></div>
+          <div class="cmt"><div class="av"></div><div><div class="cn">猫儿虫的小伙伴们</div><div class="cb">冬至快乐！</div></div></div>
+          <div class="cmt"><div class="av"></div><div><div class="cn">小椰子专栏</div><div class="cb">滚动时播放器保持不动</div></div></div>
+          <div class="cmt"><div class="av"></div><div><div class="cn">cxq菜小柒</div><div class="cb">继续滚动验证</div></div></div>
+          <div class="cmt"><div class="av"></div><div><div class="cn">这里是莱里</div><div class="cb">第六行评论</div></div></div>
+        </m3e-tab-panel>
+        <m3e-tab-panel id="vx-recs" style="overflow-y:auto">
+          <div class="recgrid">
+            <div><div class="vp-cover"><span class="dur">03:33</span></div><div class="t">龙珠GT最后的决战！</div></div>
+            <div><div class="vp-cover"><span class="dur">12:05</span></div><div class="t">可灵AI视频生成实测</div></div>
+            <div><div class="vp-cover"><span class="dur">06:15</span></div><div class="t">Minecraft 折磨我们一整年</div></div>
+            <div><div class="vp-cover"><span class="dur">00:45</span></div><div class="t">冬至吃什么呢？</div></div>
+          </div>
+        </m3e-tab-panel>
+      </m3e-tabs>
+    </div>
+    <p class="mockcap"><strong>v3 目标</strong>：播放器固定页顶，简介/评论/推荐三个互斥分页（DESIGN.md:101-117）。</p>
+  </div>
+</div>
+
+<p class="secondary" style="font-size:13px;margin:22px 0 10px">宽屏 v3：左深色舞台 + 右 clamp 面板。对照上面 video-expanded-900dp.png 里 3:2 无 clamp、下半屏死白的现状。</p>
+<div class="xmock">
+  <div class="xstage"><div class="vp-player">
+    <div class="centerplay"><m3e-icon-button variant="filled" size="large"><m3e-icon name="play_arrow"></m3e-icon></m3e-icon-button></div>
+    <div class="chrome">
+      <m3e-icon-button><m3e-icon name="play_arrow"></m3e-icon></m3e-icon-button>
+      <span class="tm">00:37/03:33</span>
+      <span class="prog"><i></i></span>
+      <m3e-icon-button><m3e-icon name="volume_up"></m3e-icon></m3e-icon-button>
+      <m3e-icon-button><m3e-icon name="fullscreen"></m3e-icon></m3e-icon-button>
+    </div>
+  </div></div>
+  <div class="xpanel">
+    <m3e-tabs variant="secondary">
+      <m3e-tab for="xx-intro">简介</m3e-tab>
+      <m3e-tab selected for="xx-comments">评论 1283</m3e-tab>
+      <m3e-tab for="xx-recs">推荐</m3e-tab>
+      <m3e-tab-panel id="xx-intro"><div class="blk"><div class="vp-title">重置！悟吉塔VS一星龙！</div><div class="vp-meta">播放 46.2万 · 弹幕 508</div></div></m3e-tab-panel>
+      <m3e-tab-panel id="xx-comments"><div class="panelscroll">
+        <div class="cmt"><div class="av"></div><div><div class="cn">暴怒的兔宝宝 · 置顶</div><div class="cb">原作链接见简介</div></div></div>
+        <div class="cmt"><div class="av"></div><div><div class="cn">一只白色QvQ</div><div class="cb">这经费燃烧得我看哭了</div></div></div>
+        <div class="cmt"><div class="av"></div><div><div class="cn">猫儿虫的小伙伴们</div><div class="cb">冬至快乐！</div></div></div>
+      </div></m3e-tab-panel>
+      <m3e-tab-panel id="xx-recs"><div class="panelscroll"><div class="recgrid">
+        <div><div class="vp-cover"><span class="dur">03:33</span></div><div class="t">龙珠GT最后的决战！</div></div>
+        <div><div class="vp-cover"><span class="dur">12:05</span></div><div class="t">可灵AI视频生成实测</div></div>
+      </div></div></m3e-tab-panel>
+    </m3e-tabs>
+  </div>
+</div>
+<p class="mockcap" style="max-width:680px">左侧深色舞台（#08080B 量级、shapes.medium 外容器）固定不滚；右面板宽 clamp(360dp, 34%, 460dp)，顶部二级标签，评论/简介/推荐互斥分页（DESIGN.md:102-107）。</p>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">空间与构成对比</h3>
+<table class="cmp">
+<tr><th>部位</th><th>现状（数值+证据）</th><th>规范目标</th><th>优秀参考</th><th>差距</th></tr>
+<tr><td>单栏分区</td><td>单个 <code>LazyColumn</code> 依次放播放器、信息、评论预览、相关推荐，无二级标签与 pager <span class="mono" style="font-size:11px">VideoScreen.kt:443-582</span></td><td>简介、评论、推荐为互斥三页，<code>SecondaryTabRow</code> 高 48dp、3dp <code>primary</code> 指示条、1dp <code>outlineVariant</code> 分隔线，配横向 pager <span class="mono" style="font-size:11px">DESIGN.md:101-117</span>；<span class="mono" style="font-size:11px">lane-m3e.md:266-277</span></td><td>Bilby 右栏用 tabs 与 <code>HorizontalPager</code>，指示条按 <code>currentPage + currentPageOffsetFraction</code> 连续插值 <span class="mono" style="font-size:11px">lane-bilby.md:56-57</span></td><td><span class="sev p0">P0</span> 直接命中反模式「简介、评论、推荐纵向堆叠」<span class="mono" style="font-size:11px">DESIGN.md:210</span></td></tr>
+<tr><td>手机播放器</td><td>播放器是 <code>LazyColumn</code> 第 0 项，16:9，随内容整体滚出 <span class="mono" style="font-size:11px">VideoScreen.kt:470-493</span></td><td>手机播放器固定在页顶，内容区独立滚动 <span class="mono" style="font-size:11px">DESIGN.md:101,108</span></td><td>Bilby 竖屏画面用 <code>collapsingHeader(playerScroll)</code> 可折叠 <span class="mono" style="font-size:11px">lane-bilby.md:54</span>，与本项目固定顶要求不同</td><td><span class="sev p0">P0</span> 播放控制与弹幕随页面滚走，观看上下文中断</td></tr>
+<tr><td>宽屏分区</td><td>右列 <code>LazyColumn</code> 先放评论预览，再放相关推荐，两区同列滚动 <span class="mono" style="font-size:11px">VideoScreen.kt:674-733</span></td><td>右面板顶部二级标签加横向 pager，一次只显示一页，评论与推荐不得同页 <span class="mono" style="font-size:11px">DESIGN.md:102,106</span></td><td>Bilby 右栏 tabs 与 pager 同属信息区 <span class="mono" style="font-size:11px">lane-bilby.md:56-57</span></td><td><span class="sev p0">P0</span> 评论与推荐同屏，命中 <span class="mono" style="font-size:11px">DESIGN.md:210</span> 反模式</td></tr>
+<tr><td>双栏宽度</td><td>左 <code>weight(3f)</code>、右 <code>weight(2f)</code>；840dp 时右宽 336dp，1600dp 时右宽 640dp（推导，<span class="mono" style="font-size:11px">VideoScreen.kt:611-613,675-677</span>）</td><td>右面板 <code>clamp(360dp,34%,460dp)</code> <span class="mono" style="font-size:11px">DESIGN.md:102</span>；<span class="mono" style="font-size:11px">docs/PRD.md:188</span> TAB-02</td><td>Bilby 右栏默认窗宽三分之一，夹在 320–440dp，并可拖动调宽后持久化 <span class="mono" style="font-size:11px">lane-bilby.md:51</span></td><td><span class="sev p0">P0</span> 840dp 低于下限 24dp，1600dp 高于上限 180dp</td></tr>
+<tr><td>左舞台</td><td>左列 <code>verticalScroll</code> 连播放器一起滚；16:9 黑底直接贴顶，无 <code>#08080B</code> 舞台，无 <code>shapes.medium</code> 外容器 <span class="mono" style="font-size:11px">VideoScreen.kt:608-637</span></td><td>左舞台固定，16:9 播放器居中不加圆角，深色底 <code>#08080B</code> 量级，容器用 <code>shapes.medium</code> 裁切 <span class="mono" style="font-size:11px">DESIGN.md:107</span></td><td>Bilby 左栏整列为黑底 <code>Box</code>，全屏时右栏不组合、左栏权重给满，布局树形状不变 <span class="mono" style="font-size:11px">lane-bilby.md:49</span></td><td><span class="sev p0">P0</span> 舞台与内容没有容器分界，播放器跟着左列滚动</td></tr>
+<tr><td>评论入口</td><td>评论为主页 88% 高 <code>ModalBottomSheet</code>，<code>skipPartiallyExpanded = true</code>，无独立评论页 <span class="mono" style="font-size:11px">CommentSheet.kt:71-81</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:394-407</span></td><td>评论是独立页，含排序、列表与输入条 <span class="mono" style="font-size:11px">DESIGN.md:106</span>；<span class="mono" style="font-size:11px">docs/PRD.md:114</span> VID-18</td><td>Bilby 用右栏 tabs 加 pager 管理内容页 <span class="mono" style="font-size:11px">lane-bilby.md:56-57</span></td><td><span class="sev p0">P0</span> 主内容被装进 88% 弹层，页面分区没有体现</td></tr>
+<tr><td>控件对比度</td><td><code>PlayerControlContainer = Color(0x66000000)</code>，白字叠纯白画面合成约 <code>#999999</code>，对比度约 2.85:1（推导，<span class="mono" style="font-size:11px">PlayerPane.kt:130</span>）</td><td>固定色 scrim <code>#8C000000</code> 保证白字在纯白画面上至少 4.5:1 <span class="mono" style="font-size:11px">DESIGN.md:39,196</span>；WCAG 文字 4.5:1、UI 图形 3:1 <span class="mono" style="font-size:11px">lane-md3spec.md:512</span></td><td>Bilby 浮层控件用 <code>surfaceContainerHighest</code> 72% 不透明，并加 1dp 白色 8% 内高光边 <span class="mono" style="font-size:11px">lane-bilby.md:70</span></td><td><span class="sev p0">P0</span> 控件底色随画面变化，亮画面上低于文字与图形对比线</td></tr>
+<tr><td>全屏重建</td><td>全屏、PiP、普通三处分别渲染 <code>VideoPlayerPane</code>；切分支会重建 <code>DanmakuSession</code>、重挂 <code>PlayerSurface</code>，无过渡动画 <span class="mono" style="font-size:11px">VideoScreen.kt:279-349</span>；<span class="mono" style="font-size:11px">ComposeDanmakuTextMeasurer.kt:132-139</span>；<span class="mono" style="font-size:11px">BilumeVideoSurface.kt:45-53</span></td><td>旋转、分屏、折叠、断点切换保留标签与滚动位置，不重建播放器；默认不用 jump cut <span class="mono" style="font-size:11px">DESIGN.md:117-118,166</span></td><td>Bilby 全屏时右栏不组合、左栏权重给满，布局树形状不变，播放器不重挂 <span class="mono" style="font-size:11px">lane-bilby.md:49</span></td><td><span class="sev p0">P0</span> 全屏切换重建播放器会话，状态与画面连续性受损</td></tr>
+<tr><td>阅读宽上限</td><td>信息区只有 16/24dp 水平边距，无 <code>widthIn(max = 720dp)</code>；XL 左列 960dp 时简介行宽约 900dp（推导，<span class="mono" style="font-size:11px">VideoDetailContent.kt:84,474-476</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:611-613</span>）</td><td>评论、简介等阅读内容最大 720dp 并居中 <span class="mono" style="font-size:11px">DESIGN.md:61</span>；MD3 采样实现为可读文本区 <code>widthIn(max = 640dp)</code> <span class="mono" style="font-size:11px">lane-md3spec.md:556</span></td><td>—</td><td><span class="sev p1">P1</span> 大屏文本行长超阅读舒适区，视线回扫距离过大</td></tr>
+<tr><td>面板契约</td><td>5 个面板各自直接调用 <code>ModalBottomSheet</code>：倍速、弹幕设置、发送弹幕、时间轴、评论 <span class="mono" style="font-size:11px">SpeedSheet.kt:54</span>；<span class="mono" style="font-size:11px">DanmakuSheets.kt:109,510</span>；<span class="mono" style="font-size:11px">TimelineSheet.kt:45</span>；<span class="mono" style="font-size:11px">CommentSheet.kt:72</span>；仓库无 <code>PaneSheet</code> 与 <code>ModalSideSheet</code></td><td>播放器设置、弹幕设置、评论回复、分享、更多统一走 <code>PaneSheet</code>；默认底 sheet <code>surfaceContainerLow</code>、<code>extraLarge</code> 顶角、最大高度 88%、统一 drag handle，Expanded/Large 用侧面板 <span class="mono" style="font-size:11px">DESIGN.md:178</span></td><td>Bilby <code>PaneSheet</code> 自动选右栏内嵌、<code>ModalSideSheet</code>、<code>ModalBottomSheet</code> 三种形态，标题、主体、footer 槽位共用 <span class="mono" style="font-size:11px">lane-bilby.md:33-35</span></td><td><span class="sev p1">P1</span> 5 处标题行、内边距、关闭按钮重复实现，大屏仍走底 sheet</td></tr>
+<tr><td>播放器 scrim</td><td>顶部 scrim 高 120dp，<code>Black</code> 65%；底部高 184dp，<code>Black</code> 75% <span class="mono" style="font-size:11px">PlayerPane.kt:130-132,528-548</span>；360dp 宽时 16:9 画面高 202.5dp，两层 scrim 合计 304dp，已覆盖整幅画面（推导）</td><td>固定色 scrim 为 <code>#8C000000</code>，只作功能性可读衬底 <span class="mono" style="font-size:11px">DESIGN.md:39,183</span></td><td>Bilby 顶部 <code>MediaTopScrim</code> 高 72dp，底部控件条用 <code>0x73000000</code> 到 <code>0xB3000000</code> 渐变 <span class="mono" style="font-size:11px">lane-bilby.md:66-67,71</span></td><td><span class="sev p1">P1</span> 手机竖屏上下遮罩重叠，画面几乎全被压暗</td></tr>
+<tr><td>chrome 组成</td><td>底栏有进度、播放暂停、倍速、清晰度、编码、字幕、弹幕开关、发送弹幕、全屏；无音量、无锁定；锁定藏在更多菜单；顶部无画质 chip <span class="mono" style="font-size:11px">PlayerPane.kt:657-760,849-1022</span></td><td>顶部返回、标题、弹幕开关、画质 chip、更多；底部进度、时间、倍速、字幕、全屏与锁定；VID-06 另有音量与锁定 <span class="mono" style="font-size:11px">DESIGN.md:183</span>；<span class="mono" style="font-size:11px">docs/PRD.md:102</span></td><td>Bilby 传输控制簇为五槽一体，按屏宽决定是否给档名 chip 与内联弹幕输入 <span class="mono" style="font-size:11px">lane-bilby.md:74-75,79</span></td><td><span class="sev p1">P1</span> 底栏缺音量与锁定，多出编码 pill，功能层级与原定顺序不符</td></tr>
+<tr><td>底栏占比</td><td>TopBar 约 56dp；BottomBar 两行推导约 104–108dp；360dp 宽画面高 202.5dp，两者合计约占画面 78%–82%（推导，<span class="mono" style="font-size:11px">PlayerPane.kt:675-678,800-804</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:490-491</span>）</td><td>触控目标不得小于 48dp，控件可自动隐藏，不得压缩触控目标 <span class="mono" style="font-size:11px">DESIGN.md:183,199</span></td><td>Bilby 普通状态用单行控制条，只有全屏或双栏整列高时才堆成两行 <span class="mono" style="font-size:11px">lane-bilby.md:75</span></td><td><span class="sev p1">P1</span> 手机非全屏也占两行，视频可见区被控制层挤占</td></tr>
+<tr><td>评论长文</td><td>预览 <code>maxContentLines = 3</code> 直接截断，无展开；评论 sheet 内正文 <code>Int.MAX_VALUE</code>，无限拉长；置顶用 <code>primary</code> 纯文本 <code>labelSmall</code> <span class="mono" style="font-size:11px">CommentRow.kt:49-50,82-88</span>；<span class="mono" style="font-size:11px">CommentSheet.kt:140-147</span>；<span class="mono" style="font-size:11px">VideoDetailContent.kt:548-558</span></td><td>长文超过 6 行给“展开”；<code>UP</code>、置顶用小型 tonal 标签 <span class="mono" style="font-size:11px">DESIGN.md:48,179,182</span></td><td>—</td><td><span class="sev p1">P1</span> 预览 3 行不可读全，sheet 内又完全展开，两个端点都不符合 6 行折叠规则</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l">人机交互逻辑对比</h3>
+<table class="cmp">
+<tr><th>交互点</th><th>现状行为</th><th>直觉/规范预期</th><th>优秀参考</th><th>差距</th></tr>
+<tr><td>系统返回</td><td><code>BackHandler(enabled = !inPip)</code> 始终启用，按锁定、全屏、控件可见、离页顺序消费并手动 <code>onBack()</code> <span class="mono" style="font-size:11px">VideoScreen.kt:226-236</span></td><td>详情返回可预测、可中断，按层级先弹层、再全屏、最后页面 <span class="mono" style="font-size:11px">DESIGN.md:151,160</span>；<span class="mono" style="font-size:11px">docs/PRD.md:188</span></td><td>Orbit 返回键优先收控件，再退出播放器 <span class="mono" style="font-size:11px">lane-refs.md:38</span></td><td><span class="sev p0">P0</span> 外层已接 <code>predictivePopTransitionSpec</code>，该页被 <code>BackHandler</code> 挡住，滑动预览与取消不可用</td></tr>
+<tr><td>全屏切换</td><td>直接切 composition 分支，无动画，重建播放器、弹幕会话与本地状态 <span class="mono" style="font-size:11px">VideoScreen.kt:279-349</span></td><td>保留播放与页面状态，不重建播放器 <span class="mono" style="font-size:11px">DESIGN.md:117-118</span></td><td>Bilby 全屏只收起右栏、左栏权重给满，播放器不重挂 <span class="mono" style="font-size:11px">lane-bilby.md:49</span></td><td><span class="sev p0">P0</span> 全屏与退出出现 jump cut，播放器会话重来</td></tr>
+<tr><td>画中画入口</td><td>Manifest 未声明 <code>supportsPictureInPicture</code>；<code>enterPictureInPictureMode</code> 失败被 <code>catch (_: Throwable)</code> 吞掉；自动 PiP 失败还执行 <code>viewModel.onLeave()</code> <span class="mono" style="font-size:11px">AndroidManifest.xml:15-20</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:135-186</span></td><td>播放中可进入 PiP，返回恢复；失败需要有可见反馈 <span class="mono" style="font-size:11px">docs/PRD.md:106</span> VID-10</td><td>—</td><td><span class="sev p0">P0</span> 入口点击无反馈，自动 PiP 失败会把用户带离播放页</td></tr>
+<tr><td>自动隐藏</td><td>固定 3000ms；条件含控件可见、锁定、缓冲、错误、菜单、倍速面板；未检查键盘焦点、鼠标悬停与读屏计时 <span class="mono" style="font-size:11px">PlayerPane.kt:129,178-183,273-289</span></td><td>暂停、缓冲、拖动、菜单打开时不隐藏，关闭后重新计时；焦点与无障碍操作不被移出 <span class="mono" style="font-size:11px">DESIGN.md:161,183</span></td><td>Bilby 3000ms 加 <code>calculateRecommendedTimeoutMillis</code>，暂停常驻，菜单与悬停不计时 <span class="mono" style="font-size:11px">lane-bilby.md:77</span>；biliplus 移出后 260ms 延时收起 <span class="mono" style="font-size:11px">lane-refs.md:15</span></td><td><span class="sev p1">P1</span> 键盘焦点落到控件后 3 秒仍会被隐藏，焦点丢失；菜单、悬停、读屏没有独立请求来源</td></tr>
+<tr><td>空格与聚焦</td><td>根 <code>Box</code> 的 <code>onPreviewKeyEvent</code> 先处理 Space/K，焦点在底栏按钮上按空格仍触发播放暂停 <span class="mono" style="font-size:11px">PlayerPane.kt:231-250,302</span></td><td>聚焦按钮应由 Space/Enter 激活；播放器快捷键只在玩家区域或无冲突焦点下生效 <span class="mono" style="font-size:11px">DESIGN.md:161-162</span>；<span class="mono" style="font-size:11px">docs/PRD.md:189</span> TAB-03</td><td>Orbit 在控件可见时把左右、确认、上下交给焦点系统，控件隐藏时才处理播放器动作 <span class="mono" style="font-size:11px">lane-refs.md:30</span></td><td><span class="sev p0">P0</span> 键盘用户无法用空格操作任何聚焦控件</td></tr>
+<tr><td>方向键焦点</td><td>父级把 <code>DirectionLeft/Right</code> 映射为 ±5s；底栏 <code>horizontalScroll</code> 不能滚动，也无法用方向键移入 <span class="mono" style="font-size:11px">PlayerPane.kt:236-243,845</span></td><td>焦点在标签或控件上时方向键走焦点；播放器获得焦点时才 seek <span class="mono" style="font-size:11px">DESIGN.md:113-116</span>；<span class="mono" style="font-size:11px">docs/PRD.md:189</span></td><td>Orbit 控件可见时左右键交给焦点系统，隐藏时左右键快退快进 <span class="mono" style="font-size:11px">lane-refs.md:30</span></td><td><span class="sev p0">P0</span> 方向键被统一吞作 seek，底栏横向内容键盘不可达</td></tr>
+<tr><td>焦点可见</td><td>播放器控件用原生 <code>Button</code>/<code>FilledIconButton</code>，未接 <code>bilumeFocusBorder</code>；根 <code>focusable()</code> 无 role；控件隐藏后未归还焦点 <span class="mono" style="font-size:11px">PlayerPane.kt:178-183,273-303,1092-1166</span></td><td>获得焦点显示 2dp <code>primary</code> 描边；键盘可达；隐藏控件时焦点回到合理节点 <span class="mono" style="font-size:11px">DESIGN.md:162,196</span></td><td>Orbit <code>visionFocusBorder</code> 提供 2dp primary 边框，收起后按状态回收焦点 <span class="mono" style="font-size:11px">lane-refs.md:34,37</span>；Bilby 控制层隐藏且菜单关闭后把焦点还给播放器 <span class="mono" style="font-size:11px">lane-bilby.md:78</span></td><td><span class="sev p0">P0</span> 焦点不可见，焦点还会被自动隐藏移除</td></tr>
+<tr><td>纵向手势</td><td>单栏播放器在 <code>LazyColumn</code> 内；播放器垂直拖动算亮度或音量，页面纵向滚动无优先级判断，两个 drag detector 不读 <code>isConsumed</code> <span class="mono" style="font-size:11px">VideoScreen.kt:470-493</span>；<span class="mono" style="font-size:11px">PlayerPane.kt:423-467</span></td><td>页内纵向滚动优先于播放器手势，轴锁定后不串手势 <span class="mono" style="font-size:11px">DESIGN.md:113-116</span></td><td>—</td><td><span class="sev p1">P1</span> 在播放器上起手想滚页面，可能先改亮度或音量</td></tr>
+<tr><td>亮度与音量</td><td>左半垂直拖窗口亮度，系统默认 <code>-1</code> 时按 0.5 起步；右半只改引擎音量，不改系统媒体音量；未检查修饰键 <span class="mono" style="font-size:11px">PlayerPane.kt:421-467</span></td><td>起始值不跳变；音量符合系统媒体音量预期；可关闭整套手势 <span class="mono" style="font-size:11px">docs/PRD.md:103</span> VID-07</td><td>—</td><td><span class="sev p2">P2</span> 第一次亮度拖动会从 50% 起跳，音量与系统音量不同步</td></tr>
+<tr><td>未登录清晰度</td><td>登录档显示“（登录）”并 <code>enabled = false</code>，无提示文案与跳转入口 <span class="mono" style="font-size:11px">PlayerPane.kt:885-919</span></td><td>未登录高画质要被明确提示，不能静默失败 <span class="mono" style="font-size:11px">docs/PRD.md:100</span> VID-04</td><td>Orbit 请求画质未获授权时用实际画质文案提示，不静默成功 <span class="mono" style="font-size:11px">lane-refs.md:40</span></td><td><span class="sev p1">P1</span> 用户只能看到一个灰掉的文字项，不知道下一步做什么</td></tr>
+<tr><td>字幕设置</td><td>点击字幕按钮只打开 <code>DropdownMenu</code>，不直接开关；<code>contentDescription</code> 随状态写“关闭字幕”或“字幕”；播放器内没有字号与位置入口 <span class="mono" style="font-size:11px">PlayerPane.kt:953-999</span></td><td>字幕独立于弹幕，有开关、字号、位置设置；按钮语义与动作一致 <span class="mono" style="font-size:11px">DESIGN.md:183,200</span></td><td>—</td><td><span class="sev p1">P1</span> 读屏把菜单入口播成开关，播放器内没有字幕字号与位置入口</td></tr>
+<tr><td>评论预览</td><td>预览最多 5 条、每条 3 行截断，无展开；“查看全部”打开 88% sheet；sheet 内不限行数并自动分页 <span class="mono" style="font-size:11px">VideoDetailContent.kt:548-558</span>；<span class="mono" style="font-size:11px">CommentSheet.kt:71-81,140-147</span></td><td>独立评论页；长文 6 行后展开；置顶与 UP 用 tonal 标签 <span class="mono" style="font-size:11px">DESIGN.md:48,106,179,182</span></td><td>—</td><td><span class="sev p1">P1</span> 预览读不全，sheet 内又无限拉长，两个入口的阅读节奏都不对</td></tr>
+<tr><td>评论输入</td><td>输入框 <code>extraLarge</code> 加 <code>surfaceContainerHigh</code>；发送中只把按钮文案改成“发送中…”；错误文本无 <code>liveRegion</code>；底部仅 <code>navigationBarsPadding + imePadding</code> <span class="mono" style="font-size:11px">CommentSheet.kt:310-314,336-396</span></td><td>输入条放 footer 槽；按钮内用 inline indicator；错误用 <code>liveRegion</code> 宣布 <span class="mono" style="font-size:11px">DESIGN.md:178,180,197</span></td><td>Bilby <code>PaneSheet</code> 的 footer 槽由 <code>surfaceContainer</code> 承托并处理导航条与 IME padding <span class="mono" style="font-size:11px">lane-bilby.md:35</span></td><td><span class="sev p1">P1</span> 发送状态缺少进度指示，错误不被读屏播报，键盘弹起时输入区无固定承托</td></tr>
+<tr><td>弹幕设置面板</td><td>默认 <code>rememberModalBottomSheetState()</code>，无 <code>skipPartiallyExpanded</code>，固定 88% 高；每次修改立即持久化，无保存或取消；输入框与正则编辑器实时校验 <span class="mono" style="font-size:11px">DanmakuSheets.kt:108,151-186,379-465</span></td><td>带输入框或确认按钮的面板 <code>skipPartiallyExpanded = true</code>；modal 初始高度不超过 50% <span class="mono" style="font-size:11px">DESIGN.md:178</span>；<span class="mono" style="font-size:11px">lane-md3spec.md:405</span></td><td>Bilby 带 footer 或键鼠操作时强制跳过半开，滚轮也不会把面板拖到一半 <span class="mono" style="font-size:11px">lane-bilby.md:39</span></td><td><span class="sev p1">P1</span> 输入区可能停在半开状态，键盘出现时编辑项与底部操作被截断</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l">视觉引导与轻重</h3>
+<p>首屏的视觉重心落在控制层。360dp 宽时 16:9 画面高 <span class="tag">202.5dp</span>，顶部 120dp 与底部 184dp 两层 scrim 合计 <span class="tag">304dp</span>，已经超过整幅画面；TopBar 与两行 BottomBar 合计约占画面 78%–82%（推导，<span class="mono" style="font-size:11px">PlayerPane.kt:528-548,675-678,800-804</span>）。画面只剩一条窄带，视线先落在按钮与遮罩上。</p>
+<p>色彩层级被写死的黑色继续压低。控件容器 <code>0x66000000</code> 在纯白画面上合成约 <code>#999999</code>，白色图标对比度约 2.85:1；错误面板 α0.6 又画在控制层下方，出错时文字让位给进度条和按钮（<span class="mono" style="font-size:11px">PlayerPane.kt:130,479,511,1178-1189</span>）。界面最需要读清的控件和报错反而最弱。</p>
+<p>信息区的主次也倒置。标题用 <code>titleLargeEmphasized</code> 22/28sp 且可占 3 行，播放与弹幕统计用 <code>bodySmall</code> 12/16sp，操作条计数使用 <code>labelSmall</code> 且未开 <code>tnum</code>（<span class="mono" style="font-size:11px">VideoDetailContent.kt:87-104,133-149,400-414</span>）。标题占据最大权重，关键数字却落在最小字级。</p>
+<p>宽屏没有舞台与内容的明暗分界。左列 60% 与右列 40% 共用同一表面，无 <code>#08080B</code> 舞台容器（<span class="mono" style="font-size:11px">VideoScreen.kt:608-637,675-677</span>）；右列又把评论预览和相关推荐串在一起（<span class="mono" style="font-size:11px">VideoScreen.kt:683-732</span>）。视线在两栏之间平均分配，没有先落在播放画面。</p>
+<p>弹层内部同样缺少主次。弹幕设置每行设置再套 28dp <code>extraLarge</code> 卡片，外层也是 28dp 顶角 sheet（<span class="mono" style="font-size:11px">DanmakuSheets.kt:303-308,339-344</span>）。相同圆角、相同容器角色连续出现，分组只能靠内容辨认。</p>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l">改进建议</h3>
+<table class="cmp">
+<tr><th>优先级</th><th>改进项</th><th>依据</th><th>验收方式</th></tr>
+<tr><td><span class="sev p0">P0</span></td><td>迁移单栏为 v3 结构：固定顶 16:9 播放器、48dp <code>SecondaryTabRow</code>、横向 pager，把简介、评论、推荐拆成三个互斥页</td><td><span class="mono" style="font-size:11px">DESIGN.md:101-117,210</span>；<span class="mono" style="font-size:11px">docs/PRD.md:114,188</span>；<span class="mono" style="font-size:11px">lane-m3e.md:266-277</span>；<span class="mono" style="font-size:11px">lane-bilby.md:56-57</span></td><td>390×844 长度超过一屏时滚动内容，播放器仍停在页顶；同一时刻只存在一个内容页；TalkBack 与 Tab 焦点不进入隐藏页；播放进度与弹幕状态不因切页重置</td></tr>
+<tr><td><span class="sev p0">P0</span></td><td>双栏改为固定左舞台加右面板，右宽 <code>clamp(360dp,34%,460dp)</code>，右面板顶部二级标签加 pager；左舞台加深色 <code>#08080B</code> 容器与 <code>shapes.medium</code> 裁切</td><td><span class="mono" style="font-size:11px">DESIGN.md:102,106-107</span>；<span class="mono" style="font-size:11px">docs/PRD.md:188</span>；<span class="mono" style="font-size:11px">lane-bilby.md:49,51</span></td><td>在 840dp 与 1600dp 窗口截图量取右栏宽分别为 360dp 与 460dp；长简介滚动时播放器位置不变；右面板一次仅出现一页</td></tr>
+<tr><td><span class="sev p0">P0</span></td><td>播放器控件容器与 scrim 改用固定色 token：容器至少达到 <code>#8C000000</code>，scrim 改为自适应高度，手机竖屏不得重叠覆盖整幅画面</td><td><span class="mono" style="font-size:11px">DESIGN.md:39,183,196</span>；<span class="mono" style="font-size:11px">lane-md3spec.md:512</span>；<span class="mono" style="font-size:11px">lane-bilby.md:70-71</span></td><td>在 360dp 宽纯白画面截图取色，文字对比度 ≥4.5:1、图形 ≥3:1；上下 scrim 不重叠；暂停、错误、全屏三态分别检查画面可见区</td></tr>
+<tr><td><span class="sev p0">P0</span></td><td>重做键盘焦点模型：键鼠隐藏中央按钮并移到底栏最左；所有玩家控件接 2dp <code>primary</code> 焦点描边；Space 激活聚焦按钮；方向键按焦点上下文分配；控件隐藏前归还焦点</td><td><span class="mono" style="font-size:11px">DESIGN.md:161-162,183,196</span>；<span class="mono" style="font-size:11px">docs/PRD.md:189</span>；<span class="mono" style="font-size:11px">lane-refs.md:30,34,37</span>；<span class="mono" style="font-size:11px">lane-bilby.md:72,78</span></td><td>只接键盘完成播放、切清晰度、开字幕、全屏；Tab 焦点全程可见；聚焦底栏按钮按 Space 不触发播放暂停；控件隐藏后焦点回到播放器或触发节点</td></tr>
+<tr><td><span class="sev p0">P0</span></td><td>返回键改走预测返回，不再用常驻 <code>BackHandler</code> 始终拦截；返回顺序保持弹层、全屏、页面，并允许中途取消</td><td><span class="mono" style="font-size:11px">DESIGN.md:151,160</span>；<span class="mono" style="font-size:11px">docs/PRD.md:188</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:226-236</span></td><td>从屏幕边缘滑入出现预测返回预览，中途松手取消不退出；打开面板或全屏时返回只退当前一层</td></tr>
+<tr><td><span class="sev p0">P0</span></td><td>全屏复用同一播放器实例与弹幕会话，只改变布局占比；加入与页面一致的转场，避免跳切</td><td><span class="mono" style="font-size:11px">DESIGN.md:117-118,166</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:279-349</span>；<span class="mono" style="font-size:11px">lane-bilby.md:49</span></td><td>全屏与退出时记录播放器/弹幕会话创建次数不变；进度、弹幕、倍速、字幕状态连续；录屏检查无 1 帧黑场或跳切</td></tr>
+<tr><td><span class="sev p0">P0</span></td><td>给 Manifest 声明 <code>supportsPictureInPicture="true"</code>；PiP 进入失败给出可见反馈；自动 PiP 失败不得直接离页</td><td><span class="mono" style="font-size:11px">AndroidManifest.xml:15-20</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:135-186</span>；<span class="mono" style="font-size:11px">docs/PRD.md:106</span></td><td>API 26 模拟器点击 PiP 成功缩小并保留播放；模拟失败时出现明确文案且停留在当前页；PiP 中不渲染弹幕</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>实现统一 <code>PaneSheet</code> 契约，5 个面板接入；Expanded/Large 与短高窗口改侧面板或右栏内嵌；带输入框、确认按钮或键鼠操作时强制跳过半开；输入条放 <code>surfaceContainer</code> footer</td><td><span class="mono" style="font-size:11px">DESIGN.md:178</span>；<span class="mono" style="font-size:11px">lane-md3spec.md:405,412</span>；<span class="mono" style="font-size:11px">lane-bilby.md:33-39</span></td><td>1280×800 打开倍速、弹幕、评论、时间轴，均以侧面板或内嵌面板出现；弹幕设置与评论输入框不出现 50% 半开截断；IME 弹起时输入条与发送按钮完整可见</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>按 <code>DESIGN.md:183</code> 重排 chrome：顶部加画质 chip，底部补音量与锁定，移出编码文字 pill 或收入音质次级菜单；常规手机保持单行控制条，仅在宽屏或全屏堆叠</td><td><span class="mono" style="font-size:11px">DESIGN.md:183</span>；<span class="mono" style="font-size:11px">docs/PRD.md:102</span>；<span class="mono" style="font-size:11px">lane-bilby.md:75</span></td><td>320dp 与 360dp 截图检查底栏不横向滚动、不溢出；音量、锁定、画质 chip 入口均在预期位置；全屏与非全屏分别确认行数</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>自动隐藏改为请求源机制：菜单、拖动、键盘焦点、读屏探索、鼠标悬停都注册请求并刷新或取消计时，并使用系统无障碍超时；键鼠不沿用固定 3 秒</td><td><span class="mono" style="font-size:11px">DESIGN.md:161,183,196</span>；<span class="mono" style="font-size:11px">lane-bilby.md:77</span>；<span class="mono" style="font-size:11px">lane-refs.md:15,36,61,108-109</span></td><td>菜单打开超过 3 秒不隐藏；键盘焦点停留超过 3 秒不隐藏；读屏开启时按推荐超时延长；退出控件后按预期重新计时</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>视频信息排版按规范重排：标题改 display/headline 强调并最多 2 行，元信息改 <code>labelMedium</code>，统计、计数、操作条数字统一开 <code>tnum</code>；阅读区限制 720dp 居中</td><td><span class="mono" style="font-size:11px">DESIGN.md:46-48,61</span>；<span class="mono" style="font-size:11px">lane-md3spec.md:556</span>；<span class="mono" style="font-size:11px">VideoDetailContent.kt:87-104,400-414</span></td><td>在 430dp 与 1600dp 截图量取标题行数 ≤2、内容行宽 ≤720dp；播放量、评论数、粉丝数、操作条计数等宽对齐</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>评论预览与评论页统一 6 行折叠规则，置顶与 UP 改小型 tonal 标签；评论入口从 88% sheet 迁移为独立页</td><td><span class="mono" style="font-size:11px">DESIGN.md:48,106,179,182</span>；<span class="mono" style="font-size:11px">CommentRow.kt:49-50,82-88</span>；<span class="mono" style="font-size:11px">CommentSheet.kt:71-81,140-147</span></td><td>构造 20 行评论，预览与评论页均先显示 6 行并出现“展开”，展开后不撑破容器；置顶/UP 标签不是 <code>primary</code> 纯文本；从“查看全部”进入内容页，不再打开 sheet</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>空态、错误态统一迁到 <code>BilumeStateMessage</code>，错误加 <code>liveRegion</code>；播放器错误面板移到控制层上方并避开自动隐藏控件；评论发送按钮加入 inline indicator</td><td><span class="mono" style="font-size:11px">DESIGN.md:180,197</span>；<span class="mono" style="font-size:11px">VideoDetailContent.kt:541-545</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:735-774</span>；<span class="mono" style="font-size:11px">PlayerPane.kt:479,511,1175-1204</span></td><td>断网、空评论、空推荐、播放失败四态截图结构一致；TalkBack 自动读出错误且焦点可到重试；错误面板不被进度条或 scrim 遮挡；发送中按钮内出现进度指示</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>建立手势隔离：先轴锁定再分派，播放器内横滑不切 pager；播放器上纵向拖动优先滚动页面；保留关闭整套手势的设置</td><td><span class="mono" style="font-size:11px">DESIGN.md:113-116</span>；<span class="mono" style="font-size:11px">docs/PRD.md:103</span>；<span class="mono" style="font-size:11px">VideoScreen.kt:470-493</span>；<span class="mono" style="font-size:11px">PlayerPane.kt:385-467</span></td><td>在播放器区域左右滑不切内容页；在播放器上竖滑优先滚动页面；关闭手势设置后左右上下拖动均不改变亮度、音量或进度；记录误触测试结果</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>未登录清晰度点击给出“登录后可选 1080P 及以上”一类提示与登录入口；字幕按钮改为语义明确的菜单入口，并在播放器内提供字号、位置入口</td><td><span class="mono" style="font-size:11px">docs/PRD.md:100,104</span>；<span class="mono" style="font-size:11px">DESIGN.md:183,200</span>；<span class="mono" style="font-size:11px">PlayerPane.kt:885-919,953-999</span></td><td>未登录点高画质出现提示与可点入口，不出现无响应；读屏读字幕按钮为“字幕设置”，不读作“关闭字幕”；能从播放器直接调整字号与位置</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>弹幕设置改为分组容器，去掉逐行 28dp 嵌套卡片，列表行高至少 56dp；把“文字描边”改名为“文字阴影”或实现真正的描边</td><td><span class="mono" style="font-size:11px">DESIGN.md:55,174,207</span>；<span class="mono" style="font-size:11px">DanmakuSheets.kt:146-150,303-344</span></td><td>弹幕设置截图检查不出现卡片套卡片；每行高度 ≥56dp；开关文案与画面对应，开启后视觉表现与文案一致</td></tr>
+<tr><td><span class="sev p2">P2</span></td><td>跳过 pill 的 <code>bottom = 112dp</code> 改为跟随底栏实测高度；弹幕 Canvas 加 semantics 说明或从无障碍树剔除为装饰层；亮度手势首次从系统默认值起步，音量手势写系统媒体音量</td><td><span class="mono" style="font-size:11px">DESIGN.md:199,197</span>；<span class="mono" style="font-size:11px">docs/PRD.md:103</span>；<span class="mono" style="font-size:11px">PlayerPane.kt:627-636,421-467</span>；<span class="mono" style="font-size:11px">DanmakuOverlay.kt:189-228</span></td><td>200% 与 150% 字号截图跳过 pill 与底栏不重叠、计数与时间不截断；TalkBack 不把弹幕 Canvas 读成空白节点；首次亮度拖动不跳 50%；音量手势改变系统音量条</td></tr>
+</table>
+</div>
+</section>

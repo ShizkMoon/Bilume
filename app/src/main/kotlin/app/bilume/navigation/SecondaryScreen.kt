@@ -114,7 +114,7 @@ fun SecondaryScreen(
         is MessageThreadRoute -> MessageThreadScreen(
             repository = container.repositories.message,
             sessionId = route.sessionId,
-            authState = container.authRepository.authState,
+            authState = container.authState,
             onBack = onBack,
             onLogin = onOpenLogin,
             modifier = modifier,

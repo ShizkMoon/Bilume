@@ -37,15 +37,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
 /**
@@ -70,104 +68,148 @@ internal class AuthCleanupGate {
  *
  * Network clients, the database, encrypted stores, repositories and the Media3 player factory
  * are created once per process. Activity recreation only re-reads this container.
+ *
+ * Construction builds only a lightweight shell. [warmUp] starts heavy construction on
+ * [applicationScope], and [ready] flips after that attempt completes. Auth state is mirrored into
+ * [authState]/[isLoggedIn] before the repository exists, so observing login state never blocks on
+ * repository construction.
  */
 class AppContainer(context: Context) {
     private val appContext: Context = context.applicationContext
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val authStateBridge = AuthStateBridge(applicationScope)
+    val authState: StateFlow<AuthState> = authStateBridge.authState
+    val isLoggedIn: StateFlow<Boolean> = authStateBridge.isLoggedIn
+
     private val logoutCleanupMutex = Mutex()
     private val authErrorMutex = Mutex()
     private val logoutCleanupGate = AuthCleanupGate()
 
-    val settingsRepository: SettingsRepository = DataStoreSettingsRepository.create(appContext)
+    // Heavy subsystems stay lazy: [warmUp] pre-builds them on a background thread, and if a step
+    // fails the lazy initializer remains available for a later on-demand retry.
+    val settingsRepository: SettingsRepository by lazy {
+        DataStoreSettingsRepository.create(appContext)
+    }
 
-    private val cookieStore = EncryptedCookieStore.create(appContext)
-    private val wbiKeyStore = EncryptedWbiKeyStore.create(appContext)
-    private val sessionStore = EncryptedSessionStore.create(appContext)
-    private val sessionManager = SessionManager(sessionStore, cookieStore)
+    private val cookieStore: EncryptedCookieStore by lazy { EncryptedCookieStore.create(appContext) }
+    private val wbiKeyStore: EncryptedWbiKeyStore by lazy { EncryptedWbiKeyStore.create(appContext) }
+    private val sessionStore: EncryptedSessionStore by lazy { EncryptedSessionStore.create(appContext) }
+    private val sessionManager: SessionManager by lazy { SessionManager(sessionStore, cookieStore) }
 
-    private val imageLoader: ImageLoader = createImageLoader(appContext)
-
-    val network: BiliNetwork = BiliNetwork.create(
-        cookieStore = cookieStore,
-        wbiKeyStore = wbiKeyStore,
-        onAuthRequired = { error -> handleAuthRequired(error) },
-    )
-
-    val authRepository: AuthRepository = DefaultAuthRepository(
-        api = network.api,
-        sessionManager = sessionManager,
-        cookieStore = cookieStore,
-        geetestSolver = NativeGeetestSolver(),
-    )
-
-    val database: BilumeDatabase = BilumeDatabaseFactory.create(appContext)
-
-    val repositories: DataRepositories = DataRepositoryFactory.create(
-        api = network.api,
-        database = database,
-        cookieStore = cookieStore,
-        settingsRepository = settingsRepository,
-        scope = applicationScope,
-        manifestDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_MANIFEST_DIRECTORY_NAME),
-        isLoggedIn = { authRepository.authState.value is AuthState.LoggedIn },
-        onClearImageCache = {
-            withContext(Dispatchers.IO) {
-                imageLoader.memoryCache?.clear()
-                imageLoader.diskCache?.clear()
-            }
-        },
-    )
-
-    val isLoggedIn: StateFlow<Boolean> = authRepository.authState
-        .map { state -> state is AuthState.LoggedIn }
-        .stateIn(
-            scope = applicationScope,
-            started = SharingStarted.Eagerly,
-            initialValue = authRepository.authState.value is AuthState.LoggedIn,
+    private val networkDelegate = lazy {
+        BiliNetwork.create(
+            cookieStore = cookieStore,
+            wbiKeyStore = wbiKeyStore,
+            onAuthRequired = { error -> handleAuthRequired(error) },
         )
+    }
+    val network: BiliNetwork by networkDelegate
 
-    val videoDependencies: VideoDependencies = createVideoDependencies(
-        videoRepository = repositories.video,
-        playbackRepository = repositories.playback,
-        libraryRepository = repositories.library,
-        danmakuRepository = repositories.danmaku,
-        danmakuSendRepository = repositories.danmakuSend,
-        commentRepository = repositories.comment,
-        commentPagerFactory = VideoCommentPagerFactory { scope, oid, sort ->
-            CursorVideoCommentPager(
-                repositories.comment.createCommentsPager(
-                    scope = scope,
-                    oid = oid,
-                    sort = when (sort) {
-                        VideoCommentSort.Hot -> CommentSort.Hot
-                        VideoCommentSort.Latest -> CommentSort.Time
-                    },
-                ),
-            )
-        },
-        actionRepository = repositories.action,
-        settingsRepository = settingsRepository,
-        playerFactory = Media3VideoPlayerFactory(
-            context = appContext,
-            config = Media3PlayerConfig(),
-            cacheDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_DIRECTORY_NAME),
+    // Coil reuses the no-cookie CDN OkHttp client instead of allocating a fourth client.
+    private val imageLoaderDelegate = lazy {
+        createImageLoader(appContext, network.cdnClient.okHttpClient)
+    }
+    private val imageLoader: ImageLoader by imageLoaderDelegate
+
+    private val authRepositoryDelegate = lazy {
+        DefaultAuthRepository(
+            api = network.api,
+            sessionManager = sessionManager,
+            cookieStore = cookieStore,
+            geetestSolver = NativeGeetestSolver(),
+        ).also { repository ->
+            authStateBridge.attach(repository.authState)
+            observeLogoutCleanup(repository)
+        }
+    }
+    val authRepository: AuthRepository by authRepositoryDelegate
+
+    private val databaseDelegate = lazy { BilumeDatabaseFactory.create(appContext) }
+    val database: BilumeDatabase by databaseDelegate
+
+    private val repositoriesDelegate = lazy {
+        DataRepositoryFactory.create(
+            api = network.api,
+            database = database,
+            cookieStore = cookieStore,
+            settingsRepository = settingsRepository,
+            scope = applicationScope,
+            manifestDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_MANIFEST_DIRECTORY_NAME),
+            isLoggedIn = { authState.value is AuthState.LoggedIn },
+            onClearImageCache = {
+                withContext(Dispatchers.IO) {
+                    if (imageLoaderDelegate.isInitialized()) {
+                        imageLoader.memoryCache?.clear()
+                        imageLoader.diskCache?.clear()
+                    }
+                }
+            },
+        ).also { created -> created.observeClearRequests(applicationScope) }
+    }
+    val repositories: DataRepositories by repositoriesDelegate
+
+    private val videoDependenciesDelegate = lazy {
+        createVideoDependencies(
+            videoRepository = repositories.video,
+            playbackRepository = repositories.playback,
+            libraryRepository = repositories.library,
+            danmakuRepository = repositories.danmaku,
+            danmakuSendRepository = repositories.danmakuSend,
+            commentRepository = repositories.comment,
+            commentPagerFactory = VideoCommentPagerFactory { scope, oid, sort ->
+                CursorVideoCommentPager(
+                    repositories.comment.createCommentsPager(
+                        scope = scope,
+                        oid = oid,
+                        sort = when (sort) {
+                            VideoCommentSort.Hot -> CommentSort.Hot
+                            VideoCommentSort.Latest -> CommentSort.Time
+                        },
+                    ),
+                )
+            },
+            actionRepository = repositories.action,
+            settingsRepository = settingsRepository,
+            playerFactory = Media3VideoPlayerFactory(
+                context = appContext,
+                config = Media3PlayerConfig(),
+                cacheDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_DIRECTORY_NAME),
+            ),
+            isLoggedIn = isLoggedIn,
+            timelineMarkRepository = repositories.timeline,
+        )
+    }
+    val videoDependencies: VideoDependencies by videoDependenciesDelegate
+
+    private val bootstrap = BootstrapCoordinator(
+        scope = applicationScope,
+        steps = listOf(
+            { settingsRepository },
+            { network },
+            { authRepository },
+            { repositories },
+            { imageLoader },
         ),
-        isLoggedIn = isLoggedIn,
-        timelineMarkRepository = repositories.timeline,
     )
+
+    /** True after [warmUp] finished its background construction attempt. */
+    val ready: StateFlow<Boolean> = bootstrap.ready
 
     private var closed = false
 
     init {
         SingletonImageLoader.setSafe { imageLoader }
-        repositories.observeClearRequests(applicationScope)
-        observeLogoutCleanup()
     }
 
-    private fun observeLogoutCleanup() {
+    /** Starts heavy subsystem warm-up once; safe to call from the main thread. */
+    fun warmUp() {
+        bootstrap.start()
+    }
+
+    private fun observeLogoutCleanup(repository: AuthRepository) {
         applicationScope.launch {
-            authRepository.authState.collect { state ->
+            repository.authState.collect { state ->
                 if (logoutCleanupGate.onState(state)) {
                     withContext(NonCancellable) {
                         logoutCleanupMutex.withLock { repositories.clearForLogout() }
@@ -193,7 +235,7 @@ class AppContainer(context: Context) {
         }
     }
 
-    private fun createImageLoader(context: Context): ImageLoader {
+    private fun createImageLoader(context: Context, okHttpClient: OkHttpClient): ImageLoader {
         val memoryCache = MemoryCache.Builder()
             .maxSizeBytes(24L * 1024L * 1024L)
             .build()
@@ -204,7 +246,7 @@ class AppContainer(context: Context) {
         return ImageLoader.Builder(context)
             .memoryCache(memoryCache)
             .diskCache(diskCache)
-            .components { add(OkHttpNetworkFetcherFactory()) }
+            .components { add(OkHttpNetworkFetcherFactory(okHttpClient)) }
             .build()
     }
 
@@ -215,8 +257,8 @@ class AppContainer(context: Context) {
             closed = true
         }
         applicationScope.cancel()
-        repositories.close()
-        network.close()
-        database.close()
+        if (repositoriesDelegate.isInitialized()) repositoriesDelegate.value.close()
+        if (networkDelegate.isInitialized()) networkDelegate.value.close()
+        if (databaseDelegate.isInitialized()) databaseDelegate.value.close()
     }
 }

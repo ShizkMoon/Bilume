@@ -1,0 +1,85 @@
+## 4. 视频页与播放器
+
+视频页当前最大的差距仍在信息架构：单栏把播放器、简介、评论预览、相关推荐纵向堆叠，双栏又把评论与推荐放在同一列，v3 的固定舞台与三页互斥尚未迁移。
+
+证据边界：以下为源码静态读取，未上机截图。标注「推导」的数值按源码常量换算，真机像素对比度、200% 字号布局、TalkBack 顺序、PiP 行为与帧耗时均未验证。
+
+### 4.1 空间与构成对比
+
+| 部位 | 现状（数值+证据 路径:行号） | 规范目标（DESIGN.md/MD3E 数值+出处） | 优秀参考（Bilby/Orbit 等做法+出处） | 差距 |
+|---|---|---|---|---|
+| 单栏内容分区 | 单个 `LazyColumn` 依次放播放器、信息、评论预览、相关推荐，无二级标签与 pager（`feature/video/src/main/kotlin/app/bilume/feature/video/VideoScreen.kt:443-582`） | 简介、评论、推荐为互斥三页，`SecondaryTabRow` 高 48dp、3dp `primary` 指示条、1dp `outlineVariant` 分隔线，配横向 pager（`DESIGN.md:101-117`；`lane-m3e.md:266-277`） | Bilby 右栏用 tabs 与 `HorizontalPager`，指示条按 `currentPage + currentPageOffsetFraction` 连续插值（`lane-bilby.md:56-57`） | P0. 直接命中反模式「简介、评论、推荐纵向堆叠」（`DESIGN.md:210`） |
+| 手机播放器位置 | 播放器是 `LazyColumn` 第 0 项，16:9，随内容整体滚出（`VideoScreen.kt:470-493`） | 手机播放器固定在页顶，内容区独立滚动（`DESIGN.md:101,108`） | Bilby 竖屏画面用 `collapsingHeader(playerScroll)` 可折叠（`lane-bilby.md:54`），与本项目固定顶要求不同 | P0. 播放控制与弹幕随页面滚走，观看上下文中断 |
+| 宽屏内容分区 | 右列 `LazyColumn` 先放评论预览，再放相关推荐，两区同列滚动（`VideoScreen.kt:674-733`） | 右面板顶部二级标签加横向 pager，一次只显示一页，评论与推荐不得同页（`DESIGN.md:102,106`） | Bilby 右栏 tabs 与 pager 同属信息区（`lane-bilby.md:56-57`） | P0. 评论与推荐同屏，命中 `DESIGN.md:210` 反模式 |
+| 双栏宽度 | 左 `weight(3f)`、右 `weight(2f)`；840dp 时右宽 336dp，1600dp 时右宽 640dp（推导，`VideoScreen.kt:611-613,675-677`） | 右面板 `clamp(360dp,34%,460dp)`（`DESIGN.md:102`；`docs/PRD.md:188` TAB-02） | Bilby 右栏默认窗宽三分之一，夹在 320–440dp，并可拖动调宽后持久化（`lane-bilby.md:51`） | P0. 840dp 低于下限 24dp，1600dp 高于上限 180dp |
+| 左舞台容器 | 左列 `verticalScroll` 连播放器一起滚；16:9 黑底直接贴顶，无 `#08080B` 舞台，无 `shapes.medium` 外容器（`VideoScreen.kt:608-637`） | 左舞台固定，16:9 播放器居中不加圆角，深色底 `#08080B` 量级，容器用 `shapes.medium` 裁切（`DESIGN.md:107`） | Bilby 左栏整列为黑底 `Box`，全屏时右栏不组合、左栏权重给满，布局树形状不变（`lane-bilby.md:49`） | P0. 舞台与内容没有容器分界，播放器跟着左列滚动 |
+| 阅读宽度上限 | 信息区只有 16/24dp 水平边距，无 `widthIn(max = 720dp)`；XL 左列 960dp 时简介行宽约 900dp（推导，`feature/video/src/main/kotlin/app/bilume/feature/video/VideoDetailContent.kt:84,474-476`；`VideoScreen.kt:611-613`） | 评论、简介等阅读内容最大 720dp 并居中（`DESIGN.md:61`）；MD3 采样实现为可读文本区 `widthIn(max = 640dp)`（`lane-md3spec.md:556`） | — | P1. 大屏文本行长超阅读舒适区，视线回扫距离过大 |
+| 评论入口形态 | 评论为主页 88% 高 `ModalBottomSheet`，`skipPartiallyExpanded = true`，无独立评论页（`feature/video/src/main/kotlin/app/bilume/feature/video/CommentSheet.kt:71-81`；`VideoScreen.kt:394-407`） | 评论是独立页，含排序、列表与输入条（`DESIGN.md:106`；`docs/PRD.md:114` VID-18） | Bilby 用右栏 tabs 加 pager 管理内容页（`lane-bilby.md:56-57`） | P0. 主内容被装进 88% 弹层，页面分区没有体现 |
+| 二级面板统一契约 | 5 个面板各自直接调用 `ModalBottomSheet`：倍速、弹幕设置、发送弹幕、时间轴、评论（`SpeedSheet.kt:54`；`DanmakuSheets.kt:109,510`；`TimelineSheet.kt:45`；`CommentSheet.kt:72`）；仓库无 `PaneSheet` 与 `ModalSideSheet` | 播放器设置、弹幕设置、评论回复、分享、更多统一走 `PaneSheet`；默认底 sheet `surfaceContainerLow`、`extraLarge` 顶角、最大高度 88%、统一 drag handle，Expanded/Large 用侧面板（`DESIGN.md:178`） | Bilby `PaneSheet` 自动选右栏内嵌、`ModalSideSheet`、`ModalBottomSheet` 三种形态，标题、主体、footer 槽位共用（`lane-bilby.md:33-35`） | P1. 5 处标题行、内边距、关闭按钮重复实现，大屏仍走底 sheet |
+| 面板高度与大屏形态 | 评论 sheet 设 `skipPartiallyExpanded = true` 并以 `fillMaxHeight(0.88f)` 完全展开；弹幕设置用默认 partial；大屏均不切侧面板（`CommentSheet.kt:71-81`；`DanmakuSheets.kt:102-109`） | modal 初始高度不得超过屏高 50%；Medium/Expanded 最大宽 640dp，Desktop/Expanded 可换 side sheet，大屏不继续用底 modal（`lane-md3spec.md:405,412`） | Bilby 悬浮侧边面板最大宽 400dp，底面板在键鼠或带 footer 时强制跳过半开（`lane-bilby.md:38-39`） | P1. 评论 sheet 跳过半开直接以 88% 起步，高于 MD3 初始 50% 上限；大屏形态未分流 |
+| 弹幕设置逐行套卡 | 每行设置是 `Surface(shapes.extraLarge 28dp, surfaceContainerHigh)`，外层也是 28dp 顶角 sheet（`DanmakuSheets.kt:303-308,339-344`） | 不允许卡片里套卡片，同心圆角按 padding 递减（`DESIGN.md:55,207`） | — | P1. 28dp 外角内重复 28dp 卡片，层次被压平 |
+| 播放器 scrim 高度 | 顶部 scrim 高 120dp，`Black` 65%；底部高 184dp，`Black` 75%（`feature/video/src/main/kotlin/app/bilume/feature/video/PlayerPane.kt:130-132,528-548`）；360dp 宽时 16:9 画面高 202.5dp，两层 scrim 合计 304dp，已覆盖整幅画面（推导） | 固定色 scrim 为 `#8C000000`，只作功能性可读衬底（`DESIGN.md:39,183`） | Bilby 顶部 `MediaTopScrim` 高 72dp，底部控件条用 `0x73000000` 到 `0xB3000000` 渐变（`lane-bilby.md:66-67,71`） | P1. 手机竖屏上下遮罩重叠，画面几乎全被压暗 |
+| 控件容器对比度 | `PlayerControlContainer = Color(0x66000000)`，白字叠纯白画面合成约 `#999999`，对比度约 2.85:1（推导，`PlayerPane.kt:130`） | 固定色 scrim `#8C000000` 保证白字在纯白画面上至少 4.5:1（`DESIGN.md:39,196`）；WCAG 文字 4.5:1、UI 图形 3:1（`lane-md3spec.md:512`） | Bilby 浮层控件用 `surfaceContainerHighest` 72% 不透明，并加 1dp 白色 8% 内高光边（`lane-bilby.md:70`） | P0. 控件底色随画面变化，亮画面上低于文字与图形对比线 |
+| 播放器 chrome 组成 | 底栏有进度、播放暂停、倍速、清晰度、编码、字幕、弹幕开关、发送弹幕、全屏；无音量、无锁定；锁定藏在更多菜单；顶部无画质 chip（`PlayerPane.kt:657-760,849-1022`） | 顶部返回、标题、弹幕开关、画质 chip、更多；底部进度、时间、倍速、字幕、全屏与锁定；VID-06 另有音量与锁定（`DESIGN.md:183`；`docs/PRD.md:102`） | Bilby 传输控制簇为五槽一体，按屏宽决定是否给档名 chip 与内联弹幕输入；播放器设置分类清晰（`lane-bilby.md:74-75,79`） | P1. 底栏缺音量与锁定，多出编码 pill，功能层级与原定顺序不符 |
+| 底栏高度与画面占比 | TopBar 约 56dp；BottomBar 两行推导约 104–108dp；360dp 宽画面高 202.5dp，两者合计约占画面 78%–82%（推导，`PlayerPane.kt:675-678,800-804`；`VideoScreen.kt:490-491`） | 触控目标不得小于 48dp，控件可自动隐藏，不得压缩触控目标（`DESIGN.md:183,199`） | Bilby 普通状态用单行控制条，只有全屏或双栏整列高时才堆成两行，并用负间距叠放（`lane-bilby.md:75`） | P1. 手机非全屏也占两行，视频可见区被控制层挤占 |
+| 中央播放按钮输入模式 | `FilledIconButton` 64dp、图标 36dp，任何输入模式都渲染在画面中心（`PlayerPane.kt:569-591`）；只有 Keyboard 模式请求根焦点（`PlayerPane.kt:193-201`） | 触屏保留画面中央播放按钮；键鼠模式隐藏中央按钮，改用底栏最左按钮（`DESIGN.md:161,183`） | Bilby 按 `isTouchLike` 判定，触屏显示中央键，键鼠隐藏并改到底栏最左，另给快捷键提示与鼠标指针（`lane-bilby.md:72`） | P1. 键鼠模式中央按钮遮挡画面，也缺少对应底栏按钮的形态 |
+| 全屏切换与重建 | 全屏、PiP、普通三处分别渲染 `VideoPlayerPane`；切分支会重建 `DanmakuSession`、重挂 `PlayerSurface`，无过渡动画（`VideoScreen.kt:279-349`；`core/danmaku-ui/src/main/kotlin/app/bilume/core/danmaku/ui/ComposeDanmakuTextMeasurer.kt:132-139`；`core/player-media3/src/main/kotlin/app/bilume/core/player/media3/BilumeVideoSurface.kt:45-53`） | 旋转、分屏、折叠、断点切换保留标签与滚动位置，不重建播放器；默认不用 jump cut（`DESIGN.md:117-118,166`） | Bilby 全屏时右栏不组合、左栏权重给满，布局树形状不变，播放器不重挂（`lane-bilby.md:49`） | P0. 全屏切换重建播放器会话，状态与画面连续性受损 |
+| 标题与元信息排版 | 标题 `titleLargeEmphasized`（默认 22/28sp）最多 3 行；播放与弹幕统计、日期分区、bvid 用 `bodySmall`（12/16sp）；统计、计数无 `tnum`（`VideoDetailContent.kt:87-104,133-149`；`VideoDetailContent.kt:400-414`） | display/headline 强调样式用于视频标题；标题最多 2 行；元信息用 `labelMedium`；数字用 tabular figures（`DESIGN.md:46-48`） | — | P1. 标题字级偏小却可占 3 行，元信息字号低一档，关键计数未对齐 |
+| 评论长文与标签 | 预览 `maxContentLines = 3` 直接截断，无展开；评论 sheet 内正文 `Int.MAX_VALUE`，无限拉长；置顶用 `primary` 纯文本 `labelSmall`（`CommentRow.kt:49-50,82-88`；`CommentSheet.kt:140-147`；`VideoDetailContent.kt:548-558`） | 长文超过 6 行给“展开”；`UP`、置顶用小型 tonal 标签（`DESIGN.md:48,179,182`） | — | P1. 预览 3 行不可读全，sheet 内又完全展开，两个端点都不符合 6 行折叠规则 |
+| 空态与错误态 | 评论空态、推荐空态是裸 `Text`；详情错误自造 Column，无 `liveRegion`；播放器错误面板无 `liveRegion`，且绘制在控制层之前（`VideoDetailContent.kt:541-545`；`VideoScreen.kt:558-567,735-774`；`PlayerPane.kt:479,511,1175-1204`） | 空、错、离线统一 `BilumeStateMessage`：40dp 图标、标题、一句可行动文案、行动按钮；Empty 用 `Sunny`；错误用 `liveRegion` 宣布（`DESIGN.md:180,197`） | — | P1. 错误信息被控件与 scrim 压住，读屏也不会主动播报 |
+| 弹幕覆盖层 | Canvas 实现，无 `semantics` 节点；设置文案“文字描边”实际写 `prefs.shadow`，绘制为 1.5px 偏移、3px 模糊阴影；顶部 120dp scrim 与 TopBar 会压住顶部弹幕（`core/danmaku-ui/src/main/kotlin/app/bilume/core/danmaku/ui/DanmakuOverlay.kt:129-133,189-228`；`DanmakuSheets.kt:146-150`；`PlayerPane.kt:310-319`） | 弹幕层可关闭；TalkBack 可操作；固定色只用于播放器，避免亮底反色（`DESIGN.md:39,197`） | — | P2. 控件名与视觉行为不一致，覆盖层在语义树中缺少说明 |
+
+### 4.2 人机交互逻辑对比
+
+| 交互点 | 现状行为（证据） | 直觉/规范预期 | 优秀参考 | 差距 |
+|---|---|---|---|---|
+| 系统返回与预测返回 | `BackHandler(enabled = !inPip)` 始终启用，按锁定、全屏、控件可见、离页顺序消费并手动 `onBack()`（`VideoScreen.kt:226-236`） | 详情返回可预测、可中断，按层级先弹层、再全屏、最后页面（`DESIGN.md:151,160`；`docs/PRD.md:188`） | Orbit 返回键优先收控件，再退出播放器（`lane-refs.md:38`） | P0. 外层已接 `predictivePopTransitionSpec`，该页被 `BackHandler` 挡住，滑动预览与取消不可用 |
+| 全屏切换 | 直接切 composition 分支，无动画，重建播放器、弹幕会话与本地状态（`VideoScreen.kt:279-349`） | 保留播放与页面状态，不重建播放器（`DESIGN.md:117-118`） | Bilby 全屏只收起右栏、左栏权重给满，播放器不重挂（`lane-bilby.md:49`） | P0. 全屏与退出出现 jump cut，播放器会话重来 |
+| 画中画入口 | Manifest 未声明 `supportsPictureInPicture`；`enterPictureInPictureMode` 失败被 `catch (_: Throwable)` 吞掉；自动 PiP 失败还执行 `viewModel.onLeave()`（`app/src/main/AndroidManifest.xml:15-20`；`VideoScreen.kt:135-186`） | 播放中可进入 PiP，返回恢复；失败需要有可见反馈（`docs/PRD.md:106` VID-10） | — | P0. 入口点击无反馈，自动 PiP 失败会把用户带离播放页 |
+| 控制层自动隐藏 | 固定 3000ms；条件含控件可见、锁定、缓冲、错误、菜单、倍速面板；没有按来源登记的请求机制，未检查键盘焦点、鼠标悬停与读屏计时（`PlayerPane.kt:129,178-183,273-289`） | 暂停、缓冲、拖动、菜单打开时不隐藏，关闭后重新计时；焦点与无障碍操作不被移出（`DESIGN.md:161,183`） | bilimiao2 用 `alwaysOnRequests`、`progressBarRequesters`、`inlineProgressSliderRequesters` 三组请求源，并随 `DisposableEffect` 自动取消（`lane-refs.md:108-109`）；Bilby 3000ms 加 `calculateRecommendedTimeoutMillis`，暂停常驻，菜单与悬停不计时（`lane-bilby.md:77`）；biliplus 移出后 260ms 延时收起，焦点留在控件内时不收起（`lane-refs.md:15`） | P1. 键盘焦点落到控件后 3 秒仍会被隐藏，焦点丢失；菜单、悬停、读屏没有独立请求来源 |
+| 空格键与聚焦按钮 | 根 `Box` 的 `onPreviewKeyEvent` 先处理 Space/K，焦点在底栏按钮上按空格仍触发播放暂停（`PlayerPane.kt:231-250,302`） | 聚焦按钮应由 Space/Enter 激活；播放器快捷键只在玩家区域或无冲突焦点下生效（`DESIGN.md:161-162`；`docs/PRD.md:189` TAB-03） | Orbit 在控件可见时把左右、确认、上下交给焦点系统，控件隐藏时才处理播放器动作（`lane-refs.md:30`） | P0. 键盘用户无法用空格操作任何聚焦控件 |
+| 方向键与焦点移动 | 父级把 `DirectionLeft/Right` 映射为 ±5s；底栏 `horizontalScroll` 不能滚动，也无法用方向键移入（`PlayerPane.kt:236-243,845`） | 焦点在标签或控件上时方向键走焦点；播放器获得焦点时才 seek；弹幕与标签页的左右键只在控件或标签范围内生效（`DESIGN.md:113-116`；`docs/PRD.md:189`） | Orbit 控件可见时左右键交给焦点系统，隐藏时左右键快退快进（`lane-refs.md:30`） | P0. 方向键被统一吞作 seek，底栏横向内容键盘不可达 |
+| 焦点可见与回收 | 播放器控件用原生 `Button`/`FilledIconButton`，未接 `bilumeFocusBorder`；根 `focusable()` 无 role；控件隐藏后未归还焦点（`PlayerPane.kt:178-183,273-303,1092-1166`） | 获得焦点显示 2dp `primary` 描边；键盘可达；隐藏控件时焦点回到合理节点（`DESIGN.md:162,196`） | Orbit `visionFocusBorder` 提供 2dp primary 边框，收起后按状态回收焦点（`lane-refs.md:34,37`）；Bilby 控制层隐藏且菜单关闭后把焦点还给播放器（`lane-bilby.md:78`） | P0. 焦点不可见，焦点还会被自动隐藏移除 |
+| 纵向手势与页面滚动 | 单栏播放器在 `LazyColumn` 内；播放器垂直拖动算亮度或音量，页面纵向滚动无优先级判断，两个 drag detector 不读 `isConsumed`（`VideoScreen.kt:470-493`；`PlayerPane.kt:423-467`） | 页内纵向滚动优先于播放器手势，轴锁定后不串手势（`DESIGN.md:113-116`） | — | P1. 在播放器上起手想滚页面，可能先改亮度或音量 |
+| 横向手势与 pager | 水平 drag 与垂直 drag 独立挂载，均未处理 `isConsumed`；水平窗口固定 60s；当前无 pager（`PlayerPane.kt:385-414`） | 播放器区域横滑只归播放器，内容区 pager 才响应；轴锁定后不串页（`DESIGN.md:113-116`） | Bilby pager 在键鼠模式禁用滑动，触屏才允许（`lane-bilby.md:57`） | P1. 接入 pager 后会与 seek 手势争抢，当前没有隔离基础 |
+| 亮度与音量手势 | 左半垂直拖窗口亮度，系统默认 `-1` 时按 0.5 起步；右半只改引擎音量，不改系统媒体音量；未检查修饰键（`PlayerPane.kt:421-467`） | 起始值不跳变；音量符合系统媒体音量预期；可关闭整套手势（`docs/PRD.md:103` VID-07） | — | P2. 第一次亮度拖动会从 50% 起跳，音量与系统音量不同步 |
+| 未登录清晰度 | 登录档显示“（登录）”并 `enabled = false`，无提示文案与跳转入口（`PlayerPane.kt:885-919`） | 未登录高画质要被明确提示，不能静默失败（`docs/PRD.md:100` VID-04） | Orbit 请求画质未获授权时用实际画质文案提示，不静默成功（`lane-refs.md:40`） | P1. 用户只能看到一个灰掉的文字项，不知道下一步做什么 |
+| 字幕按钮与独立设置 | 点击字幕按钮只打开 `DropdownMenu`，不直接开关；`contentDescription` 随状态写“关闭字幕”或“字幕”；播放器内没有字号与位置入口，设置页可达路径未核对（`PlayerPane.kt:953-999`） | 字幕独立于弹幕，有开关、字号、位置设置；按钮语义与动作一致（`DESIGN.md:183,200`） | — | P1. 读屏把菜单入口播成开关，播放器内没有字幕字号与位置入口 |
+| 评论预览与展开 | 预览最多 5 条、每条 3 行截断，无展开；“查看全部”打开 88% sheet；sheet 内不限行数并自动分页（`VideoDetailContent.kt:548-558`；`CommentSheet.kt:71-81,140-147`） | 独立评论页；长文 6 行后展开；置顶与 UP 用 tonal 标签（`DESIGN.md:48,106,179,182`） | — | P1. 预览读不全，sheet 内又无限拉长，两个入口的阅读节奏都不对 |
+| 评论输入与发送 | 输入框 `extraLarge` 加 `surfaceContainerHigh`；发送中只把按钮文案改成“发送中…”；错误文本无 `liveRegion`；底部仅 `navigationBarsPadding + imePadding`（`CommentSheet.kt:310-314,336-396`） | 输入条放 footer 槽；按钮内用 inline indicator；错误用 `liveRegion` 宣布（`DESIGN.md:178,180,197`） | Bilby `PaneSheet` 的 footer 槽由 `surfaceContainer` 承托并处理导航条与 IME padding（`lane-bilby.md:35`） | P1. 发送状态缺少进度指示，错误不被读屏播报，键盘弹起时输入区无固定承托 |
+| 弹幕设置面板 | 默认 `rememberModalBottomSheetState()`，无 `skipPartiallyExpanded`，固定 88% 高；每次修改立即持久化，无保存或取消；输入框与正则编辑器实时校验（`DanmakuSheets.kt:108,151-186,379-465`） | 带输入框或确认按钮的面板 `skipPartiallyExpanded = true`，不得 50% 半开截出操作区（`DESIGN.md:178`）；modal 初始高度不超过 50%（`lane-md3spec.md:405`） | Bilby 带 footer 或键鼠操作时强制跳过半开，滚轮也不会把面板拖到一半（`lane-bilby.md:39`） | P1. 输入区可能停在半开状态，键盘出现时编辑项与底部操作被截断 |
+
+### 4.3 视觉引导与轻重
+
+手机首屏的视觉重心落在控制层。360dp 宽时 16:9 画面高 202.5dp，顶部 120dp 与底部 184dp 两层 scrim 合计 304dp，已经超过整幅画面；TopBar 与两行 BottomBar 合计约占画面 78%–82%（推导，`PlayerPane.kt:528-548,675-678,800-804`）。画面只剩一条窄带，视线先落在按钮与遮罩上。
+
+色彩层级被写死的黑色继续压低。控件容器 `0x66000000` 在纯白画面上合成约 `#999999`，白色图标对比度约 2.85:1；错误面板 α0.6 又画在控制层下方，出错时文字让位给进度条和按钮（`PlayerPane.kt:130,479,511,1178-1189`）。界面最需要读清的控件和报错反而最弱。
+
+信息区的主次也倒置。标题用 `titleLargeEmphasized` 22/28sp 且可占 3 行，播放与弹幕统计用 `bodySmall` 12/16sp，操作条计数使用 `labelSmall` 且未开 `tnum`（`VideoDetailContent.kt:87-104,133-149,400-414`）。标题占据最大权重，关键数字却落在最小字级。
+
+宽屏没有舞台与内容的明暗分界。左列 60% 与右列 40% 共用同一表面，无 `#08080B` 舞台容器（`VideoScreen.kt:608-637,675-677`）；右列又把评论预览和相关推荐串在一起（`VideoScreen.kt:683-732`）。视线没有先落在播放画面，而是在两栏之间平均分配。
+
+弹层内部同样缺少主次。弹幕设置每行设置再套 28dp `extraLarge` 卡片，外层也是 28dp 顶角 sheet（`DanmakuSheets.kt:303-308,339-344`）。相同圆角、相同容器角色连续出现，分组只能靠内容辨认。
+
+### 4.4 改进建议
+
+| 优先级 | 改进项 | 依据（规范/参考出处） | 验收方式 |
+|---|---|---|---|
+| P0 | 迁移单栏为 v3 结构：固定顶 16:9 播放器、48dp `SecondaryTabRow`、横向 pager，把简介、评论、推荐拆成三个互斥页 | `DESIGN.md:101-117,210`；`docs/PRD.md:114,188`；`lane-m3e.md:266-277`；Bilby tabs 与 pager 指示条插值（`lane-bilby.md:56-57`） | 390×844 长度超过一屏时滚动内容，播放器仍停在页顶；检查同一时刻只存在一个内容页；TalkBack 与 Tab 焦点不进入隐藏页；播放进度与弹幕状态不因切页重置 |
+| P0 | 双栏改为固定左舞台加右面板，右宽 `clamp(360dp,34%,460dp)`，右面板顶部二级标签加 pager；左舞台加深色 `#08080B` 容器与 `shapes.medium` 裁切 | `DESIGN.md:102,106-107`；`docs/PRD.md:188`；Bilby 左栏黑底与右栏宽度约束（`lane-bilby.md:49,51`） | 在 840dp 与 1600dp 窗口截图量取右栏宽分别为 360dp 与 460dp；长简介滚动时播放器位置不变；右面板一次仅出现一页 |
+| P0 | 播放器控件容器与 scrim 改用固定色 token：容器至少达到 `#8C000000`，scrim 改为自适应高度，手机竖屏不得重叠覆盖整幅画面 | `DESIGN.md:39,183,196`；`lane-md3spec.md:512`；Bilby 浮层容器用 `surfaceContainerHighest` 72% 与 72dp 顶 scrim（`lane-bilby.md:70-71`） | 在 360dp 宽纯白画面截图取色，文字对比度 ≥4.5:1、图形 ≥3:1；上下 scrim 不重叠；暂停、错误、全屏三态分别检查画面可见区 |
+| P0 | 重做键盘焦点模型：键鼠隐藏中央按钮并移到底栏最左；所有玩家控件接 2dp `primary` 焦点描边；Space 激活聚焦按钮；方向键按焦点上下文分配；控件隐藏前归还焦点 | `DESIGN.md:161-162,183,196`；`docs/PRD.md:189`；Orbit 焦点可见与控件可见时交给焦点系统（`lane-refs.md:30,34,37`）；Bilby 输入模式分化（`lane-bilby.md:72,78`） | 只接键盘完成播放、切清晰度、开字幕、全屏；Tab 焦点全程可见；聚焦底栏按钮按 Space 不触发播放暂停；切控件隐藏后焦点回到播放器或触发节点 |
+| P0 | 返回键改走预测返回，不再用常驻 `BackHandler` 始终拦截；返回顺序保持弹层、全屏、页面，并允许中途取消 | `DESIGN.md:151,160`；`docs/PRD.md:188`；`VideoScreen.kt:226-236` | 从屏幕边缘滑入出现预测返回预览，中途松手取消不退出；打开面板或全屏时返回只退当前一层 |
+| P0 | 全屏复用同一播放器实例与弹幕会话，只改变布局占比；加入与页面一致的转场，避免跳切 | `DESIGN.md:117-118,166`；`VideoScreen.kt:279-349`；Bilby 全屏只隐藏右栏、不重挂播放器（`lane-bilby.md:49`） | 全屏与退出时记录播放器/弹幕会话创建次数不变；进度、弹幕、倍速、字幕状态连续；录屏检查无 1 帧黑场或跳切 |
+| P0 | 给 Manifest 声明 `supportsPictureInPicture="true"`；PiP 进入失败给出可见反馈；自动 PiP 失败不得直接离页 | `app/src/main/AndroidManifest.xml:15-20`；`VideoScreen.kt:135-186`；`docs/PRD.md:106` | API 26 模拟器点击 PiP 成功缩小并保留播放；模拟失败时出现明确文案且停留在当前页；PiP 中不渲染弹幕 |
+| P1 | 实现统一 `PaneSheet` 契约，5 个面板接入；Expanded/Large 与短高窗口改侧面板或右栏内嵌；带输入框、确认按钮或键鼠操作时强制跳过半开；输入条放 `surfaceContainer` footer | `DESIGN.md:178`；`lane-md3spec.md:405,412`；Bilby 三形态与 footer 槽（`lane-bilby.md:33-39`） | 1280×800 打开倍速、弹幕、评论、时间轴，均以侧面板或内嵌面板出现；弹幕设置与评论输入框不出现 50% 半开截断；IME 弹起时输入条与发送按钮始终完整可见 |
+| P1 | 按 `DESIGN.md:183` 重排 chrome：顶部加画质 chip，底部补音量与锁定，移出编码文字 pill 或收入音质次级菜单；常规手机保持单行控制条，仅在宽屏或全屏堆叠 | `DESIGN.md:183`；`docs/PRD.md:102`；Bilby 控制条三档与宽屏 chip（`lane-bilby.md:75`） | 320dp 与 360dp 截图检查底栏不横向滚动、不溢出；检查音量、锁定、画质 chip 入口均在预期位置；全屏与非全屏分别确认行数 |
+| P1 | 自动隐藏改为请求源机制：菜单、拖动、键盘焦点、读屏探索、鼠标悬停都注册请求并刷新或取消计时，并使用系统无障碍超时；键鼠不沿用固定 3 秒 | `DESIGN.md:161,183,196`；`lane-bilby.md:77`；`lane-refs.md:15,36,61,108-109` | 菜单打开超过 3 秒不隐藏；键盘焦点停留超过 3 秒不隐藏；读屏开启时按推荐超时延长；退出控件后按预期重新计时 |
+| P1 | 视频信息排版按规范重排：标题改 display/headline 强调并最多 2 行，元信息改 `labelMedium`，统计、计数、操作条数字统一开 `tnum`；阅读区限制 720dp 居中 | `DESIGN.md:46-48,61`；`lane-md3spec.md:556`；`VideoDetailContent.kt:87-104,400-414` | 在 430dp 与 1600dp 截图量取标题行数 ≤2、内容行宽 ≤720dp；检查所有播放量、评论数、粉丝数、操作条计数等宽对齐 |
+| P1 | 评论预览与评论页统一 6 行折叠规则，置顶与 UP 改小型 tonal 标签；评论入口从 88% sheet 迁移为独立页 | `DESIGN.md:48,106,179,182`；`CommentRow.kt:49-50,82-88`；`CommentSheet.kt:71-81,140-147` | 构造 20 行评论，预览与评论页均先显示 6 行并出现“展开”，展开后不撑破容器；检查置顶/UP 标签不是 `primary` 纯文本；从“查看全部”进入内容页，不再打开 sheet |
+| P1 | 空态、错误态统一迁到 `BilumeStateMessage`，错误加 `liveRegion`；播放器错误面板移到控制层上方并避开自动隐藏控件；评论发送按钮加入 inline indicator | `DESIGN.md:180,197`；`VideoDetailContent.kt:541-545`；`VideoScreen.kt:735-774`；`PlayerPane.kt:479,511,1175-1204` | 断网、空评论、空推荐、播放失败四态截图结构一致；TalkBack 自动读出错误且焦点可到重试；错误面板不被进度条或 scrim 遮挡；发送中按钮内出现进度指示 |
+| P1 | 建立手势隔离：先轴锁定再分派，播放器内横滑不切 pager；播放器上纵向拖动优先滚动页面；保留关闭整套手势的设置 | `DESIGN.md:113-116`；`docs/PRD.md:103`；`VideoScreen.kt:470-493`；`PlayerPane.kt:385-467` | 在播放器区域左右滑不切内容页；在播放器上竖滑优先滚动页面；关闭手势设置后左右上下拖动均不改变亮度、音量或进度；记录误触测试结果 |
+| P1 | 未登录清晰度点击给出“登录后可选 1080P 及以上”一类提示与登录入口；字幕按钮改为语义明确的菜单入口，并在播放器内提供字号、位置入口 | `docs/PRD.md:100,104`；`DESIGN.md:183,200`；`PlayerPane.kt:885-919,953-999` | 未登录点高画质出现提示与可点入口，不出现无响应；读屏读字幕按钮为“字幕设置”，不读作“关闭字幕”；能从播放器直接调整字号与位置 |
+| P1 | 弹幕设置改为分组容器，去掉逐行 28dp 嵌套卡片，列表行高至少 56dp；把“文字描边”改名为“文字阴影”或实现真正的描边 | `DESIGN.md:55,174,207`；`DanmakuSheets.kt:146-150,303-344` | 弹幕设置截图检查不出现卡片套卡片；每行高度 ≥56dp；开关文案与画面对应，开启后视觉表现与文案一致 |
+| P2 | 跳过 pill 的 `bottom = 112dp` 改为跟随底栏实测高度，避免大字号下重叠；控件图标统一按 24dp 设计网格取形 | `DESIGN.md:199`；`PlayerPane.kt:627-636` | 系统字体放大到 200% 与 150% 时截图，跳过 pill 与底栏不重叠；计数与时间不截断 |
+| P2 | 弹幕 Canvas 加 semantics 说明或从无障碍树剔除为装饰层；亮度手势首次从系统默认值起步，音量手势写系统媒体音量 | `DESIGN.md:197`；`docs/PRD.md:103`；`PlayerPane.kt:421-467`；`DanmakuOverlay.kt:189-228` | TalkBack 浏览播放器时不把弹幕 Canvas 读成空白节点；首次亮度拖动不跳 50%；音量手势改变系统音量条并保持应用内一致 |

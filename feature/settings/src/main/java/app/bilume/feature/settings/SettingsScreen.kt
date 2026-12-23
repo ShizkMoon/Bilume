@@ -170,7 +170,7 @@ private fun SettingsSingleColumn(
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.SectionGap),
         ) {
             SettingsSection.entries.forEach { section ->
-                item(key = section.name) {
+                item(key = section.name, contentType = "section") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsSectionTitle(
                             text = section.title,
@@ -186,7 +186,7 @@ private fun SettingsSingleColumn(
                     }
                 }
             }
-            item(key = "bottom_spacer") {
+            item(key = "bottom_spacer", contentType = "spacer") {
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
@@ -217,7 +217,7 @@ private fun SettingsTwoPane(
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(SettingsSection.entries, key = { it.name }) { section ->
+            items(SettingsSection.entries, key = { it.name }, contentType = { "section" }) { section ->
                 SettingsNavigationItem(
                     section = section,
                     selected = section == selectedSection,
@@ -237,7 +237,7 @@ private fun SettingsTwoPane(
                     .fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
-                item(key = selectedSection.name) {
+                item(key = selectedSection.name, contentType = "section") {
                     SettingsSectionContent(
                         section = selectedSection,
                         preferences = preferences,

@@ -1,0 +1,267 @@
+## 5. 动态
+
+动态页最大的差距是卡片容器三层嵌套（`surfaceContainerLow` 20dp → `surfaceContainerHigh` 16dp → `surfaceContainerHighest` 12dp），命中 DESIGN.md §8「卡片里套卡片」反模式；点赞/转发激活态只换文字色、不可点项与可点项同形、空态无行动按钮、骨架无 200ms 延迟，作为根页签缺少可见焦点。
+
+证据路径约定：`dynamic/`、`bangumi/`、`messages/`、`profile/`、`login/`、`settings/` 分别指 `feature/<模块>/src/main/...` 下对应包目录，`designsystem/` 指 `core/designsystem`，`ui/` 指 `core/ui`。
+
+### 5.1 空间与构成对比
+
+| 部位 | 现状（数值+证据 路径:行号） | 规范目标（DESIGN.md/MD3E 数值+出处） | 优秀参考（Bilby/Orbit 等做法+出处） | 差距 |
+|---|---|---|---|---|
+| 卡片容器层级 | 外层 `BilumeCard` 为 `surfaceContainerLow`、`shapes.largeIncreased`(20dp)、padding 16dp；视频/文章块 `surfaceContainerHigh` 16dp、padding 12dp；转发引用块 `surfaceContainerHighest` 12dp、padding 12dp（`dynamic/DynamicCard.kt:75-77,292-294,385-386,448-449`） | §8 反模式「卡片里套卡片」；§5 卡片内不再套卡（`DESIGN.md:207,172`） | Bilby 全站零 `HorizontalDivider`，只用 `surfaceContainerLowest..Highest` 色阶与留白分层（`lane-bilby.md` §10，`docs/ui-style-guide.md` §2.3c） | **P0** 一条动态最多叠三层容器底，层级依赖三层嵌套色块，留白与缩进不承担分层。 |
+| 嵌套圆角 | 外层 20dp、内块 16dp、引用块 12dp；外层 padding 16dp 时 16dp 内块同心值应约 4dp；嵌套图片每层再扣 `DynamicContentNestedInset = 24dp`（`dynamic/DynamicCard.kt:75-77,240-247`；`dynamic/DynamicImage.kt:124`） | §2 同心圆角按 padding 递减，不出现外层 28 内层 8 的乱配（`DESIGN.md:55`） | — | **P1** 20→16→12 的半径阶梯不随 12→16dp 内边距递减，内层边缘相对外层偏心。 |
+| 页边距与阅读列 | Compact 16dp、其余 24dp；内容列上限 720dp 居中（`dynamic/DynamicScreen.kt:82,173,178`；`designsystem/BilumeWidthClass.kt:35-36`） | §2 页面水平边距 16/24dp；阅读内容 720dp 居中（`DESIGN.md:59,61`） | — | 符合。 |
+| 列表间距 | contentPadding top 8dp、bottom 24dp；项间 12dp（`dynamic/DynamicScreen.kt:281-282`） | §2 列表项间距 12dp（`DESIGN.md:59`） | — | 符合。 |
+| 卡片内边距 | 外层 16dp、内块 12dp（`dynamic/DynamicCard.kt:77,294,449`） | §2 卡片内边距 12–16dp（`DESIGN.md:59`） | — | **P2** 单看数值合规，两层叠加后最内文字相对卡片边缘缩进 28dp。 |
+| 视频/文章块 | `shapes.large`(16dp)、`surfaceContainerHigh`、padding 12dp、16:10 封面 `shapes.medium`(12dp)；「视频」角标 `shapes.extraLarge`/`secondaryContainer`，时长角标 `shapes.medium`/`inverseSurface`（`dynamic/DynamicCard.kt:291-338,448-483`） | §5 视频卡 16:10 封面 `shapes.medium`，时长胶囊内缩 6dp（`DESIGN.md:172`） | Bilby 所有封面统一走 `Media` 入口，16:10 比例与源图一致（`lane-bilby.md` §11 第 6 条） | **P1** 内容块自带整块容器底，在卡片内形成第二层外壳。 |
+| 转发引用块 | `shapes.large`(16dp)、`surfaceContainerHighest`、padding 12dp；引用头像 24dp；昵称 `titleSmallEmphasized`；时间 `labelSmall`（`dynamic/DynamicCard.kt:384-425`） | §2 元信息 `labelMedium`（`DESIGN.md:46`） | — | **P2** 12dp 内边距再叠 24dp 嵌套图片缩进；引用时间用 `labelSmall`，低于元信息档。 |
+| 作者行 | minHeight 48dp、`shapes.medium` 裁剪；头像 40dp；昵称 `titleMediumEmphasized`；时间 `labelMedium`（`dynamic/DynamicCard.kt:121-160`） | §5 触控目标 ≥48dp；§2 元信息 `labelMedium`（`DESIGN.md:60,46`） | — | 符合；整行可点但未接焦点描边，见 5.2。 |
+| 关注按钮 | minHeight 48dp、水平 padding 12dp；未关注 `FilledTonalButton`、已关注 `OutlinedButton`、`ButtonDefaults.shapes()`（`dynamic/DynamicCard.kt:180-206`） | §7 触控 ≥48dp；§5 次操作用 `FilledTonalButton`（`DESIGN.md:196,170`） | — | **P2** 尺寸与样式达标；M3 按钮未接 `bilumeFocusBorder`。 |
+| 正文排版 | `ExpandableRichText` 默认 `bodyLarge`/`onSurface`；根级折叠 6 行、嵌套 3 行、纯文字嵌套 4 行（`dynamic/DynamicCard.kt:219,237,252,257`；`dynamic/DynamicText.kt:39-50`） | §2 正文 `bodyLarge`；评论长文超过 6 行给展开（`DESIGN.md:46,49`） | — | **P2** 同一页面存在 6/3/4 三套截断阈值，嵌套正文的可读行数无规范出处。 |
+| 多图网格 | 列数 1/2/3/2/3（1/2/3/4–9 张），方形格间距 4dp，最多 9 张，`shapes.medium`（`dynamic/DynamicImage.kt:154-160,181-227`） | §2 4dp 基线，`space50` 可用（`DESIGN.md:59`） | — | **P2** 4dp 网格缝与 12/16dp 卡片内边距混在同一容器，留白节奏突变。 |
+| 操作栏布局 | `FlowRow` 水平间距 4dp；可点项 `TextButton` minHeight 48dp、水平 padding 8dp、图标 24dp；计数 `labelMediumEmphasized` + tnum（`dynamic/DynamicCard.kt:526-575,594-628`） | §5 视频动作栏 5 项等宽，最小 48×64dp（`DESIGN.md:171`） | Bilby 五格动作栏 `ButtonGroup` 每格 `weight(1f)` 并 `animateWidth`（`lane-bilby.md` §3） | **P1** 只有 3 项且宽度随计数文字变化，各行操作栏位置对不齐。 |
+| 操作栏颜色 | 选中项图标与文字改 `primary`，未选 `onSurfaceVariant`；非视频项点赞/转发 `onClick = null`，退化为不可点 `Row`（`dynamic/DynamicCard.kt:557-567,577-628`） | §4 点赞/收藏 `toggleable` 激活态 `secondaryContainer`/`onSecondaryContainer` + `stateDescription`；§5 视频动作栏同（`DESIGN.md:151,171`） | Bilby 选中态实心图标 + 容器色，写操作本地乐观更新（`lane-bilby.md` §3、§10） | **P0** 激活态借用 `primary` 主操作色，非视频项的点赞/转发外观可点却无点击能力。 |
+| 图片查看器 | 全屏 `scrim`、`WindowInsets.safeDrawing`、右上圆形关闭键内缩 8dp；进入 fade + scale 0.92→1，退出 `fast` 档；Reduce Motion 150ms fade（`dynamic/DynamicScreen.kt:507-563`；`designsystem/BilumeMotion.kt:111`） | §4 Reduce Motion 位移/缩放改为约 150ms 淡入或 snap（`DESIGN.md:166`） | — | **P2** 动效降级正确；内容语义为「动态大图」、`Role.Image`，见 5.2。 |
+| 骨架结构 | 3 张卡；头像 40dp 圆、两行文字条、16:10 图块；`BilumeSkeleton` 900ms 0.6↔1.0 alpha，Reduce Motion 静态（`dynamic/DynamicScreen.kt:437-500`；`designsystem/BilumeFeedback.kt:51-73`） | §4 900ms 克制脉动，Reduce Motion 静态（`DESIGN.md:164`） | — | 结构符合；缺 200ms 延迟与加载语义，见 5.2。 |
+| 空/错态容器 | `StatusPage` → `BilumeStateMessage`：Empty 列最大宽 320dp、Error 360dp、页面 padding 24/32dp、Sunny 图标容器 80dp（`designsystem/BilumeStateMessage.kt:89-169`；`ui/StatusPage.kt:76-120`） | §5 空/错/离线 = 40dp 图标 + 标题 + 一句可行动文案 + 重试/行动按钮（`DESIGN.md:180`） | — | **P1** 无关注动态空态未传 `actionLabel`，只有标题与说明（`dynamic/DynamicScreen.kt:205-213`）。 |
+
+### 5.2 人机交互逻辑对比
+
+| 交互点 | 现状行为（证据） | 直觉/规范预期 | 优秀参考 | 差距 |
+|---|---|---|---|---|
+| 点赞/转发反馈 | `ActionCount` 用 `TextButton`，`selected` 只把图标、计数换成 `primary`；非视频项 `onClick = null` 且无 `stateDescription`（`dynamic/DynamicCard.kt:526-628,585-589`） | 可切换控件用 `toggleable`，选中态 `secondaryContainer`/`onSecondaryContainer`，读屏有 `stateDescription`（`DESIGN.md:151`） | Bilby 动作栏选中用实心图标 + 容器色，点赞/收藏本地乐观更新并失败回滚（`lane-bilby.md` §3、§10） | **P1** 状态只靠文字颜色；非视频项 TalkBack 读不到已点赞/已转发。 |
+| 首屏加载 | `!state.initialized && refreshError == null` 直接渲染 `DynamicFeedSkeleton`，无 200ms 延迟（`dynamic/DynamicScreen.kt:195-196`） | 延迟 200ms 才显示指示器，防闪烁（`DESIGN.md:164`） | Bilby 加载 200ms 内不闪指示器（`lane-bilby.md` §7） | **P1** 缓存命中或快速返回时骨架一闪而过。 |
+| 骨架读屏 | `DynamicFeedSkeleton` 无 `clearAndSetSemantics`/`contentDescription`（`dynamic/DynamicScreen.kt:437-446`） | 加载状态可读，TalkBack 读出正在加载（`DESIGN.md:197`） | 番剧、私信骨架均已设「正在加载」语义，可作本仓基准（`bangumi/BangumiScreen.kt:183-185`；`messages/MessagesScreen.kt:469-470`） | **P2** 同为骨架，动态缺加载描述。 |
+| 空态行动 | 「还没有关注动态」空态只有 `title`、`description`、`icon`，无 `actionLabel`（`dynamic/DynamicScreen.kt:205-213`）；登录空态有「去登录」（182-194） | 空态提供可执行按钮（`DESIGN.md:180`） | — | **P1** 文案说关注 UP 主后会有更新，页面没有去搜索或发现 UP 主的入口。 |
+| 刷新与加载更多 | 顶栏刷新在 `refreshing`/`loginRequired` 时禁用；列表非空才启用 `PullToRefreshBox`；末项可见触发 `onVisibleIndexChanged`；底部三态为失败重试、`BilumeLoading`、「没有更多动态了」（`dynamic/DynamicScreen.kt:166,262-277,310-336`） | 刷新与加载更多互斥，失败可就地重试（`DESIGN.md:180`） | — | 符合；底部失败重试复用 `BilumeButton` 未核对，标未验证。 |
+| 错误 banner 重试 | banner 行 padding start 12/end 4/top 4/bottom 4dp，尾部 `TextButton("重试")` 未设最小高（`dynamic/DynamicScreen.kt:389-407`） | 触控目标 ≥48dp（`DESIGN.md:60,196`） | Bilby 最小触控 48×48dp，视觉可小但热区补足（`lane-bilby.md` §10） | **P0** `TextButton` 默认约 40dp（M3 默认值，未在本仓复核），重试热区不足。 |
+| 焦点可见 | 作者行 `clickable`、图片 `clickable`、操作栏 `TextButton` 均未调用 `bilumeFocusBorder`（`dynamic/DynamicCard.kt:123-130,615-628`；`dynamic/DynamicImage.kt:91-102`） | 获焦绘制 2dp `primary` 描边，不改布局（`DESIGN.md:162`） | Orbit 统一用 `visionFocusBorder` 2dp primary 边框（`lane-refs.md` §2） | **P1** 键盘焦点落在这些元素上不可见。 |
+| 键盘操作 | 模块源码检索不到 `FocusRequester`、`keyboard`、`onPreviewKeyEvent`、`BackHandler`（`lane-dynamic.md` §1.3、§6 grep 无命中） | 键盘完整可达，Tab 能走到全部交互元素（`DESIGN.md:196-197`） | Orbit 键盘模式自动请求焦点，最小高度 48dp（`lane-refs.md` §2） | **P1** 键盘模式无初始焦点与快捷键。 |
+| 非视频项点击 | 点赞/转发行显示 24dp 图标与计数，`onClick = null`，`semantics(mergeDescendants)` 无点击动作（`dynamic/DynamicCard.kt:557-611`） | 不可点项与可点项在视觉、语义上可区分（`DESIGN.md:196`） | — | **P1** 外观与可点项相同，点击无任何反馈。 |
+| 图片查看器 | 点击图片打开全屏 `Dialog`；关闭键、点图、系统返回均关闭；大图 `contentDescription = "动态大图"`，`onClick` 语义 `Role.Image`（`dynamic/DynamicScreen.kt:503-570`） | 可交互图片描述动作与序号，标签不写控件类型（`DESIGN.md:197`） | — | **P2** TalkBack 只读「动态大图」，与缩略图「动态图片 N」不连续。 |
+| 错误 banner 一致性 | 动态 banner 单行 `"标题，描述"`、`bodyMedium`；番剧与私信为两行 `titleSmallEmphasized` + `bodySmall`，三处各写一份（`dynamic/DynamicScreen.kt:377-410`；`bangumi/BangumiScreen.kt:434-478`；`messages/MessageThreadScreen.kt:566-616`） | 共享组件结构统一（`DESIGN.md:180`） | Bilby 二级面板统一走 `PaneSheet` 的 `title/subheader/body/footer` 槽位（`lane-bilby.md` §2） | **P2** 同名 banner 三种结构与字号。 |
+| 返回行为 | 根页签无返回；图片查看器由 `Dialog` `onDismissRequest` 与关闭按钮处理返回（`dynamic/DynamicScreen.kt:182-213,513-541`） | 根页无返回，浮层返回关闭浮层 | — | 符合。 |
+
+### 5.3 视觉引导与轻重
+
+`surfaceContainerLow` 外层上又叠 `surfaceContainerHigh` 视频块和 `surfaceContainerHighest` 转发块，视线先落在三块不同亮度的矩形边界，作者与正文退到第二落点。视频块 16:10 封面面积最大，权重合理；它自带 16dp 圆角、12dp 内边距，外层只留 16dp，两层边界同时可见，读起来像列表卡里又嵌了一张卡。操作栏选中态用 `primary` 给图标和数字上色，与页面主操作争夺颜色；非视频项的点赞/转发无点击能力却与可点项同形，视觉权重给错了对象。作者头 40dp 头像加 `titleMediumEmphasized` 昵称、`labelMedium` 时间在卡片顶部形成清楚起点，正文 `bodyLarge` 的层级成立。
+
+### 5.4 改进建议
+
+| 优先级 | 改进项 | 依据（规范/参考出处） | 验收方式 |
+|---|---|---|---|
+| P0 | 去掉视频/文章/转发块的内嵌容器底，卡片内只保留一层 `BilumeCard`；转发引用用缩进、间距与字重区分，不另铺 `surfaceContainerHighest` | `DESIGN.md:207,172,55` | 截图与语义树检查：一条动态内 `surfaceContainer*` 容器最多一层；圆角同心，不出现 20→16→12 阶梯。 |
+| P0 | 点赞/转发改用 `toggleable` + `secondaryContainer`/`onSecondaryContainer` + `stateDescription`；非视频项要么同样可点，要么收起点赞/转发计数，不留不可点的可点外观 | `DESIGN.md:151,171`；`lane-bilby.md` §3 | TalkBack 读出已点赞/未点赞；选中态有容器底色；非视频项点击有状态变化或整项不显示。 |
+| P0 | banner 重试 `TextButton` 设 `heightIn(min = 48.dp)`，行高随内容增长 | `DESIGN.md:60,196` | Compose 语义树节点高 ≥48dp；fontScale 200% 文本不重叠。 |
+| P1 | 无关注动态空态补 `actionLabel`「去搜索」，接到搜索页路由 | `DESIGN.md:180` | 空态出现 Primary 按钮，点击进入搜索页；文案与按钮动作一致。 |
+| P1 | 首屏骨架加 200ms 延迟门控，200ms 内数据返回不渲染骨架 | `DESIGN.md:164`；`lane-bilby.md` §7 | 假数据 150ms 返回无骨架闪烁；300ms 返回显示骨架。 |
+| P1 | 作者行、图片、操作栏按钮接 `bilumeFocusBorder`；键盘模式给首屏可见元素初始焦点 | `DESIGN.md:162,196-196`；`lane-refs.md` §2 | Tab 逐项移动时 2dp primary 描边可见；语义树焦点顺序自顶向下。 |
+| P1 | 点赞/转发操作栏由 `FlowRow` 改等宽布局，或给每个操作固定最小宽，消除计数跳动 | `DESIGN.md:171`；`lane-bilby.md` §3 | 计数从 99 到 9999 时操作栏各项位置不移动。 |
+| P2 | 动态骨架补「正在加载动态」语义；嵌套正文统一一套折叠行数 | `DESIGN.md:197,48` | TalkBack 首屏读出加载描述；根级与嵌套截断阈值一致。 |
+| P2 | 图片查看器 `contentDescription` 带序号与动作，揭示语义改为按钮；引用时间改 `labelMedium` | `DESIGN.md:197,46` | TalkBack 读「查看第 N 张动态图片」；引用时间样式为 `labelMedium`。 |
+| P2 | 抽出共享错误 banner 组件，三 feature 统一两行结构与 `liveRegion` | `DESIGN.md:180`；`lane-bilby.md` §2 | 动态、番剧、私信 banner 复用同一可组合项，结构与字号一致。 |
+
+跨页共性：三个 feature 源码均无 `FocusRequester`/`keyboard`/`BackHandler` 实现，M3 `TextButton` 等控件不走 `bilumeFocusBorder`；`TextButton` 触控低于 48dp 出现在动态 banner、私信失败气泡、番剧刷新 banner；错误 banner 三处各写一份；动态、番剧、私信首屏骨架均无 200ms 延迟（`lane-dynamic.md` §6）。
+
+## 6. 番剧与私信
+
+番剧与私信最大的差距是真实装配路径下 T26 门禁把所有内容页固定映射为 `StatusPageState.Error(canRetry = true)` 加必败重试，并把「接口待校验」「T26 契约冻结」这类内部工程词直接写给用户；番剧没有封面字段、全程占位，私信气泡手写圆角、固定 320dp 宽，feature 层直接调用实验 API `CircularWavyProgressIndicator`。
+
+### 6.1 空间与构成对比
+
+| 部位 | 现状（数值+证据 路径:行号） | 规范目标（DESIGN.md/MD3E 数值+出处） | 优秀参考（Bilby/Orbit 等做法+出处） | 差距 |
+|---|---|---|---|---|
+| T26 门禁映射 | 番剧列表、番剧详情、私信列表、会话页的 `GateUnavailable` 全部渲染 `StatusPageState.Error(canRetry = true)`，重试回调在同一配置下重复失败（`bangumi/BangumiScreen.kt:129-137`；`bangumi/BangumiDetailScreen.kt:136-145`；`messages/MessagesScreen.kt:196-203`；`messages/MessageThreadScreen.kt:249-266`） | §5 空/错/离线 = 标题 + 一句可行动文案 + 重试/行动按钮，行动必须可执行（`DESIGN.md:180`） | Bilby 空/错只陈述事实，不做导流（`lane-bilby.md` §10） | **P0** 页面以错误态占位且给必败重试，内容态在真实路径永远不可达。 |
+| 门禁文案 | 标题「番剧接口待校验，暂不可用」、描述「稍后重试，或先到搜索页查找其他番剧」；「T26 契约冻结后自动启用，稍后重试或先使用其他功能」；列表头「时间表接口待校验，当前展示已配置剧集」（`bangumi/BangumiModels.kt:19-23`；`messages/MessagesModels.kt:25-26`；`bangumi/BangumiScreen.kt:242-267`） | §6 中文为主、动作开头、可行动，错误说明发生了什么与下一步（`DESIGN.md:188-190`） | Bilby 只写书面语动作，不用口语和内部流程词（`lane-bilby.md` §10）；Orbit 失败提示写实际值（`lane-refs.md` §2） | **P0** 内部里程碑词与端点状态直接暴露给用户，用户无法据文案采取动作。 |
+| 番剧封面数据 | `BangumiItemUi` 只有 `seasonId/title/episodeLabel/statusLabel`，`BangumiDetailUi` 无 `coverUrl` 字段（`bangumi/BangumiModels.kt:27-32,75-84`） | §5 视频卡 16:10 封面，封面加载带 Referer 并统一 https（`DESIGN.md:172`） | Bilby 所有图片走统一 `Media` 入口补 Referer、协议与占位（`lane-bilby.md` §11 第 6 条、§10） | **P1** 封面数据缺失，列表、网格、详情、骨架都围绕占位搭建。 |
+| 番剧封面占位 | `Surface(shapes.medium, surfaceContainerHigh, aspectRatio 16:10)` + 40dp `OndemandVideo` 图标，列表、网格、详情、骨架同一形态（`bangumi/BangumiScreen.kt:383-407`；`bangumi/BangumiDetailScreen.kt:261-278`） | §5 封面 16:10、`shapes.medium`(12dp)（`DESIGN.md:172`） | — | **P1** 大块 16:10 灰底加同款图标重复出现，占位灰块主导页面，标题被压住。 |
+| 番剧卡片 | `BilumeCard` 默认 20dp 圆角、`surfaceContainerLow`、padding 12dp；行式封面宽 136dp、16:10；标题 `titleMediumEmphasized` 2 行；状态 `SemanticBadge` + 集数 `labelMedium`（`bangumi/BangumiScreen.kt:330-333,341-349,364-366,410-430`） | §5 列表左 136dp 封面；卡片内边距 12–16dp（`DESIGN.md:172,59`） | — | **P2** 136dp、8dp 纵向间距为页面硬编码，没有 token 出处。 |
+| 番剧网格列数 | Compact 1 列、Medium 2 列、Expanded 及以上固定 3 列，内容最大宽 1280dp（`bangumi/BangumiScreen.kt:222,301`） | §3 断点由窗口宽度决定，Expanded 2 窗格、Large/XL 可 2–3（`lane-md3spec.md` §1.1） | Bilby 按最大格宽反算列数，不固定列数（`lane-bilby.md` §11 第 10 条） | **P2** XL 下 3 列每卡约 400dp 宽，信息密度偏低（`lane-dynamic.md` B-08，推断未截图）。 |
+| 番剧详情头部 | 内容最大宽 840dp；Compact 满宽封面，非 Compact 240dp；标题 `headlineSmallEmphasized`；元信息 `labelLargeEmphasized` + tnum；简介 `bodyMedium` 固定 4 行省略无展开（`bangumi/BangumiDetailScreen.kt:185,237-250,285-326`） | §2 阅读内容 720dp 居中；长简介折叠，长文提供展开（`DESIGN.md:61,49`） | Bilby 简介展开用 `expandVertically` + `fadeIn` 原地展开，下方队列不卸载（`lane-bilby.md` §3） | **P2** 840dp、240dp、4 行省略均为硬编码，长简介无法查看全文。 |
+| 剧集行 | 整行 `ToggleButton`，minHeight 48dp，padding 16×8dp；标题 `titleSmallEmphasized`；仅选中项写 `stateDescription = "当前剧集"`；已选中项点击得到 `checked=false` 但不触发回调（`bangumi/BangumiDetailScreen.kt:336-361`） | §7 整行可点合并语义并给 `stateDescription`；触控 ≥48dp（`DESIGN.md:197,196`） | Orbit 选集项聚焦同时改形状、3dp 边框与 `Role.RadioButton`（`lane-refs.md` §2）；catalog 连体组给每项 `Role.RadioButton`（`lane-refs.md` §6） | **P1** 播放动作挂在开关控件上，语义为复选，已选中点击被吞且无反馈。 |
+| 番剧空态 | Empty 文案「去搜索页找到番剧」但不传 `actionLabel`（`bangumi/BangumiScreen.kt:139-146`；`bangumi/BangumiModels.kt:22`） | §5 空态需标题 + 可行动文案 + 行动按钮（`DESIGN.md:180`） | — | **P1** 文案承诺搜索入口，页面上只有静态文字。 |
+| 私信双栏窗格 | 单栏最大宽 840dp；双栏最大宽 1280dp，左栏 Expanded 320dp、Large/XL 360dp，分栏间距 24dp（`messages/MessagesScreen.kt:259,277,284,299`） | MD3 固定窗格 Expanded 360dp、Large/XL 412dp，分栏 24dp（`lane-md3spec.md` §1.2；`DESIGN.md:59`） | Bilby 右栏宽夹 320–440dp、可拖拽并持久化（`lane-bilby.md` §3） | **P1** 左栏两侧硬编码宽度均小于 M3 固定窗格，且不可调。 |
+| 会话行 | `BilumeCard` 20dp、padding 12dp；选中 `surfaceContainerHigh`、未选 `surfaceContainerLow`；头像 40dp；昵称 `titleMediumEmphasized`；时间 `labelSmall` + tnum；预览 `bodyMedium` 1 行；未读 M3 `Badge`，`stateDescription` 写「已选中，N 条未读」（`messages/MessagesScreen.kt:378-455`） | §2 元信息 `labelMedium`；§7 状态有非颜色提示（`DESIGN.md:46,196`） | — | **P1** 选中态只换底色，无 `Modifier.selected`/`selectable` 选中语义；时间 `labelSmall` 小于元信息档。 |
+| 未读 Badge | M3 `Badge`，`labelSmall` + tnum，>99 显示「99+」，语义清空，由行 `stateDescription` 朗读未读数（`messages/MessagesScreen.kt:443-455,378-384`） | §5 未读只在「消息」导航项与会话列表用 M3 Badge 呈现真实未读（`DESIGN.md:181`） | — | 符合。 |
+| 私信气泡 | 列最大宽写死 320dp；自己 `RoundedCornerShape(20,20,20,4)` + `primaryContainer`；对方 `(16,16,4,16)` + `surfaceContainerHighest`；正文 `bodyLarge`、padding 12×8dp（`messages/MessageThreadScreen.kt:469-505`） | §2 只用 `MaterialTheme.shapes` 与少量 `MaterialShapes`（`DESIGN.md:52`） | Bilby 面板容器与列表项均用 `MaterialTheme.shapes` token，不手写半径（`lane-bilby.md` §2） | **P1** 两套手写半径并存，自己气泡 20dp 顶角与对方 16dp 顶角不一致。 |
+| 私信输入条 | `OutlinedTextField` 圆角 `shapes.extraLarge`(28dp)、`bodyLarge`、maxLines 4，未设 `keyboardOptions`/`keyboardActions`；发送 `FilledIconButton` 48dp、`bilumeFocusBorder`（`messages/MessageThreadScreen.kt:335-405`） | §7 键盘完整可达，触控 ≥48dp（`DESIGN.md:197,196`） | — | **P1** 输入框圆角 28dp 为全应用最大，IME 动作默认换行，不能从键盘发送。 |
+| 发送中指示 | feature 页 `@OptIn(ExperimentalMaterial3ExpressiveApi)` 直接使用 `CircularWavyProgressIndicator`：按钮内 18dp、气泡下 16dp、stroke 2dp、`onSurfaceVariant`、透明 track（`messages/MessageThreadScreen.kt:25-27,334,388-395,509-514`） | §9 `LoadingIndicator` 仍属实验 API，只在 `core:designsystem` 内 `@OptIn` 封装，页面不直接引用（`DESIGN.md:237`） | catalog 波浪圆形指示器示例放 52dp、8dp 圆头描边；MD3 指出小尺寸下波浪不明显，小按钮用 flat（`lane-md3spec.md` §9.3；`lane-refs.md` §6） | **P0** 实验 API 泄漏到 feature 层；16/18dp 小尺寸波浪被描边宽度淹没。 |
+| 失败气泡操作 | 气泡下「发送失败」`labelSmall` + `TextButton("重试")`、`TextButton("删除")`，水平 padding 8dp、垂直 0，未设最小高（`messages/MessageThreadScreen.kt:525-551`） | §7 触控 ≥48dp；§5 破坏性操作用 `OutlinedButton` + error 色（`DESIGN.md:196,170`） | Bilby 最小触控 48×48dp（`lane-bilby.md` §10） | **P0** 两个按钮均低于 48dp；删除是破坏性动作却用普通文字按钮。 |
+| 门禁下的会话输入 | `GateUnavailable` 与 `Error` 分支包 `ThreadWithComposer`，输入条保留且可编辑、可点发送（`messages/MessageThreadScreen.kt:249-266,316-332`） | §5 错误态给出可行动路径，不保留必失败操作（`DESIGN.md:180`） | — | **P1** 用户可输入并发送，结果仍然失败，控件不反映不可用状态。 |
+| 骨架与加载 | 番剧骨架 `clearAndSetSemantics("正在加载番剧")`，私信骨架「正在加载私信」；首屏无 200ms 延迟（`bangumi/BangumiScreen.kt:176-196`；`messages/MessagesScreen.kt:461-507`） | §4 延迟 200ms 才显示指示器（`DESIGN.md:164`） | Bilby 200ms 内不闪指示器（`lane-bilby.md` §7） | **P1** 骨架语义完整，但快速返回时会闪烁。 |
+
+### 6.2 人机交互逻辑对比
+
+| 交互点 | 现状行为（证据） | 直觉/规范预期 | 优秀参考 | 差距 |
+|---|---|---|---|---|
+| 门禁重试 | 番剧列表、番剧详情、私信列表的门禁态提供「重试」，点击调用同一 `onRetry`，未配置 seasonId 时重复失败（`bangumi/BangumiScreen.kt:129-137`；`bangumi/BangumiViewModel.kt:100-103`；`messages/MessagesScreen.kt:196-203`） | 重试按钮必须通向成功或改变状态（`DESIGN.md:180`） | — | **P0** 按钮承诺恢复，结果停在原错误态。 |
+| 错误态下一步 | 门禁描述写「再试一次或到搜索页找其他番剧」，页面上只有重试按钮，没有去搜索页的动作（`bangumi/BangumiModels.kt:20`） | 文案提到的动作在页面上可执行（`DESIGN.md:180,188`） | — | **P1** 文案与可操作控件不对应。 |
+| 空态行动 | 番剧空态、私信空态均无 `actionLabel`，文案分别写「去搜索页」「去视频页找到 UP 主」（`bangumi/BangumiScreen.kt:139-146`；`messages/MessagesScreen.kt:205-212`） | 空态给行动按钮（`DESIGN.md:180`） | — | **P1** 两处空态都不能一键到达文案所说的页面。 |
+| 剧集选择 | `ToggleButton(checked = episode.selected, onCheckedChange = { checked -> if (checked) onClick() })`，未选中项点击播放，已选中项点击被吞，仅选中项带状态描述（`bangumi/BangumiDetailScreen.kt:336-345`） | 列表项点击执行单一动作，选中态由数据决定（`DESIGN.md:197`） | Orbit 选集项用 `Role.RadioButton` + `selected` + 3dp 边框 + 形状变化（`lane-refs.md` §2） | **P1** 开关语义与播放动作错配，重复点击无反馈。 |
+| 剧集焦点 | `ToggleButton` 未走 `bilumeFocusBorder`（`bangumi/BangumiDetailScreen.kt:336-345`） | 键盘焦点可见（`DESIGN.md:162,196`） | Orbit `visionFocusBorder` 统一 2dp primary 边框（`lane-refs.md` §2） | **P1** 键盘选中剧集时看不到焦点。 |
+| IME 与发送 | 会话输入框未设 `keyboardOptions`/`keyboardActions`，IME 动作为默认换行；进入会话不请求焦点（`messages/MessageThreadScreen.kt:368-376`） | 键盘能完成发送，键盘模式焦点落入输入框（`DESIGN.md:196-197`） | — | **P1** 键盘用户只能点击发送按钮，输入前需多按一次 Tab 或点屏。 |
+| 自动滚动 | `LaunchedEffect(bubbles.size, lastBubble.key, state)` 调 `listState.animateScrollToItem(lastIndex)`，未判断 `rememberReduceMotion()`（`messages/MessageThreadScreen.kt:412-418`） | Reduce Motion 下位移改 150ms fade 或 snap（`DESIGN.md:166`） | Bilby 统一由主题 `LocalReducedMotion` 门控动画（`lane-bilby.md` §8） | **P2** 代码层没有显式降级，实际依赖 Compose 对系统动画缩放的处理，未真机验证。 |
+| 双栏选中 | 双栏选中会话写入 `rememberSaveable`；点击行更新 `selectedSessionId` 并调 `openSession`；选中但线程未就绪时以 Loading 兜底（`messages/MessagesScreen.kt:119-155,290-321`） | 配置变化保留选中，切换不丢上下文 | — | 符合；选中项无 `Modifier.selected` 语义属性（`lane-dynamic.md` M-03）。 |
+| 双栏选中语义 | 选中只有 `surfaceContainerLow`→`High` 底色变化，另在 `stateDescription` 写「已选中」（`messages/MessagesScreen.kt:386-395`） | 状态有非颜色提示，选中用语义属性（`DESIGN.md:196,197`） | — | **P2** 选中状态放在描述文本里，没有选中语义。 |
+| 失败气泡操作 | 「重试」「删除」`TextButton` 垂直 padding 0、未设最小高（`messages/MessageThreadScreen.kt:532-551`） | 触控 ≥48dp，破坏性动作 `OutlinedButton` + error 色（`DESIGN.md:196,170`） | — | **P0** 按钮热区不足，重试与删除无视觉区分。 |
+| 门禁会话输入 | 输入条在门禁和错误状态下保持可编辑、发送按钮可点（`messages/MessageThreadScreen.kt:249-266,316-332,368-383`） | 不可用状态下禁用或隐藏输入（`DESIGN.md:180`） | — | **P1** 输入与发送必然失败，状态与能力不符。 |
+| 骨架与加载 | 番剧与私信首屏直接骨架，无 200ms 延迟；会话页加载用裸 `StatusPageState.Loading`，`BilumeLoading` 无语义（`bangumi/BangumiScreen.kt:128,176-196`；`messages/MessagesScreen.kt:183,461-507`；`messages/MessageThreadScreen.kt:241-244`；`designsystem/BilumeFeedback.kt:31-35`） | 延迟 200ms 显示；TalkBack 读加载描述（`DESIGN.md:164,197`） | Bilby 200ms 内不闪指示器（`lane-bilby.md` §7） | **P1** 首屏闪烁风险；会话加载对 TalkBack 无提示（代码层）。 |
+| banner 一致性 | 番剧、私信刷新错误条与动态各写一份，结构与字体不一致（`bangumi/BangumiScreen.kt:434-478`；`messages/MessageThreadScreen.kt:566-616`；`dynamic/DynamicScreen.kt:377-410`） | 共享组件一致性（`DESIGN.md:180`） | Bilby 二级面板统一槽位（`lane-bilby.md` §2） | **P2** 同名组件三套实现。 |
+| 返回 | 详情与会话顶栏返回按钮调 `onBack`，无 `BackHandler`；导航栈由外壳处理（`bangumi/BangumiDetailScreen.kt:121-123`；`messages/MessageThreadScreen.kt:161-167`） | 返回按层级回退 | — | 符合（外壳转场不在本 lane 范围，未验证）。 |
+
+### 6.3 视觉引导与轻重
+
+门禁页把 80dp Sunny 色块、40dp 图标、`titleLargeEmphasized` 标题和 Primary 重试按钮放在整屏中央，用户的第一眼全部落在一条内部接口错误上，番剧与私信的内容从未进入视野。番剧列表的 16:10 灰底封面加 40dp 图标在行式卡里占 136dp 宽，在网格卡里铺满整宽，连续几张下来，重复的灰块成为页面最重的面积，标题 `titleMediumEmphasized` 的层级被压住。会话行用 `surfaceContainerHigh` 与 `surfaceContainerLow` 区分选中，色差比正文标题小得多，选中位置在快速扫视时不够明确。私信气泡里 `primaryContainer` 是页面最重的颜色，自己发送的消息因此自然优先，权重合理；28dp 输入框圆角比 20dp 卡片还圆，视觉上把输入区抬成了第二个焦点。
+
+### 6.4 改进建议
+
+| 优先级 | 改进项 | 依据（规范/参考出处） | 验收方式 |
+|---|---|---|---|
+| P0 | 门禁态改为中性不可用提示或入口隐藏，移除 `Error` 图标与必败重试；用户文案删除「接口待校验」「T26」「契约冻结」「时间表接口」等工程词 | `DESIGN.md:180,188-190` | 装配路径下界面无 Error 图标、无重试按钮、无工程词；组件测试断言门禁文案与操作。 |
+| P0 | 失败气泡「重试」「删除」设 48dp 最小高；删除改 `OutlinedButton` + `error` 色 | `DESIGN.md:170,196` | 语义树节点高 ≥48dp；截图删除按钮为描边 error 样式。 |
+| P0 | `CircularWavyProgressIndicator` 收敛进 `core:designsystem` 封装，feature 移除 `@OptIn(ExperimentalMaterial3ExpressiveApi)`；按钮内小尺寸改用平面指示器或同色无 track 版本 | `DESIGN.md:237`；`lane-md3spec.md` §9.3 | `grep` feature 无 `CircularWavyProgressIndicator` 与实验 API 注解；指示器在按钮内仍可辨。 |
+| P1 | `BangumiItemUi`、`BangumiDetailUi` 增加 `coverUrl`，通过统一图片组件加载，16:10、`shapes.medium`，加载中与失败占位同结构 | `DESIGN.md:172`；`lane-bilby.md` §11 第 6 条 | 真机或截图有真实封面；断网时回到统一占位；骨架与成卡结构一致。 |
+| P1 | 番剧空态、私信空态补 `actionLabel`，分别导航到搜索页与视频页 | `DESIGN.md:180` | 空态出现主按钮，点击到达文案所述页面。 |
+| P1 | 剧集行改为单一播放动作的列表项语义（`selectable` 或 `Role.Button`），选中项保留 `stateDescription "当前剧集"`，点击已选中项有明确反馈或不显示为开关 | `DESIGN.md:196`；`lane-refs.md` §2 | TalkBack 读出当前剧集；键盘可聚焦并播放任一剧集；重复点击已选中项有确定结果。 |
+| P1 | 私信气泡圆角改为 `MaterialTheme.shapes` token，自己的与对方的气泡各定一个 token；320dp 最大宽改共享 token | `DESIGN.md:52` | `grep` 页面无 `RoundedCornerShape`；四角取自 shape token；宽屏与 fontScale 下气泡不溢出。 |
+| P1 | 门禁与错误态下禁用输入条或整条隐藏 | `DESIGN.md:180` | 不可输入、发送按钮禁用；截图输入区呈不可用或不存在。 |
+| P1 | 输入框设 `ImeAction.Send` + `keyboardActions`，键盘模式下进入会话请求输入焦点 | `DESIGN.md:196-197` | 软键盘回车发送草稿；键盘模式打开会话后焦点落在输入框。 |
+| P1 | 私信双栏窗格宽改 Expanded 360dp、Large/XL 412dp 或提供可调宽；骨架补 200ms 延迟 | `lane-md3spec.md` §1.2；`DESIGN.md:164` | 840/1200/1600dp 窗口实测列宽符合档位；快速返回无骨架闪烁。 |
+| P2 | 会话行时间、引用时间、失败状态文案升到 `labelMedium`，数字统一 tnum | `DESIGN.md:46` | 样式中无 `labelSmall` 元信息；时间数字等宽对齐。 |
+| P2 | 会话列表选中态补 `Modifier.selected`/`selectable`；双栏左栏选中不靠 `stateDescription` 充当选中属性 | `DESIGN.md:196-197` | TalkBack 读出选中状态；语义树包含 selected 属性。 |
+| P2 | 详情简介支持原地展开/收起；抽出共享错误 banner 组件 | `DESIGN.md:48`；`lane-bilby.md` §3 | 长简介展开不重置列表滚动；三 feature 复用同一 banner。 |
+
+跨页共性：同第 5 章列出的零键盘实现、`TextButton` 低于 48dp、banner 各写一份、骨架无 200ms 延迟；本章另有私信独有的实验 API 直调，以及番剧与私信共有的门禁错误映射和工程文案（`lane-dynamic.md` §6）。
+
+## 7. 我的与登录
+
+我的与登录最大的差距是登录页缺少注册与忘记密码入口，游客页主按钮却写「登录 / 注册」，同时三个登录方式 Tab 在 fontScale 200% 下截断；游客 2×2 服务卡不等高、二维码切换高度跳变、国家码控件自造、`Color.White` 绕过 `FixedColors`、`SubmitButton` 未复用 `BilumeButton` 叠加在同一流程。
+
+### 7.1 空间与构成对比
+
+| 部位 | 现状（数值+证据 路径:行号） | 规范目标（DESIGN.md/MD3E 数值+出处） | 优秀参考（Bilby/Orbit 等做法+出处） | 差距 |
+|---|---|---|---|---|
+| 游客账号卡内边距 | `BilumeCard` padding 20dp，`shapes.largeIncreased`，`surfaceContainerLow`（`profile/ProfileScreen.kt:325-329`） | §2 卡片内边距 12–16dp（`DESIGN.md:59`） | — | **P2** 20dp 超出规范上限，与下方 16dp 服务卡不等边。 |
+| 游客 2×2 服务卡 | 两行独立 `Row`，每行两张 `weight(1f)`，行内与行间 12dp；无等高约束（`profile/ProfileScreen.kt:391-431`） | §7 字体缩放 200% 不截断、不重叠（`DESIGN.md:199`） | — | **P1** fontScale≥1.3 标签换行后同行两卡高度不等。 |
+| 服务卡图标尺度 | 图标块 40dp、图标 22dp（`profile/ProfileScreen.kt:446-461`） | §5 设置分区图标块 32dp、图标 18dp（`DESIGN.md:174`） | — | **P2** 服务入口与设置分区两套图标尺度，无共享 token。 |
+| 游客页排版骨架 | 页边距 16/24dp；内容最大宽 720dp；top 8dp、bottom 24dp；区块间距 24dp（`profile/ProfileScreen.kt:297-306`） | §2 页面边距 16/24dp、组间 24dp、阅读内容 720dp（`DESIGN.md:59,61`） | — | 符合。 |
+| 账号卡内容 | 64dp 圆形头像 `primaryContainer`、36dp 图标；标题 `titleLargeEmphasized`；副标题 `bodyMedium`；主按钮 `BilumeButton Primary` min 48dp、实测 339×48dp（`profile/ProfileScreen.kt:336-376`） | §5 主操作 `FilledButton`，触控 ≥48dp（`DESIGN.md:170,60`） | — | 符合。 |
+| 顶栏设置图标 | `IconButton` 24dp 图标；无障碍树节点 40×40dp（`profile/ProfileScreen.kt:246-250`；`docs/audit-2026-12-23/ui-profile.xml` 节点 2） | §7 触控目标 ≥48dp（`DESIGN.md:196`） | Bilby 最小触控 48×48dp，图标可小但热区补足（`lane-bilby.md` §10） | **P0** 无障碍树节点仅 40×40dp；M3 热区扩展未在真机复核。 |
+| 已登录双栏 | `widthClass != Compact && != Medium` 起双栏；容器最大宽 1320dp，左栏 300dp，右栏最大 960dp（`profile/ProfileScreen.kt:473-503,557-571,612-616`） | MD3 Expanded 起 2 窗格，固定窗格 360/412dp，导航 rail collapsed 80dp（`lane-md3spec.md` §1.2、§2.2） | myBV 平板设置左列 380dp、右栏圆角 28 分栏（`lane-refs.md` §4） | **P1** 300dp 自造侧栏与设置页 264dp 并存，均不对应 M3 rail。 |
+| 侧栏导航 | 三段 `SegmentedListItem`，min 48dp，`segmentedShapes(index,count)`，列间距 `ListItemDefaults.SegmentedGap`（`profile/ProfileScreen.kt:654-688`） | MD3 rail 选中指示器 56×32dp、项高 56dp、选中至少两重提示（`lane-md3spec.md` §2.2；§2.3） | Bilby ≥600dp 改用 80dp 精简 `NavigationRail`（`lane-bilby.md` §7） | **P2** 选中只体现在 `selected` 参数，视觉无 M3 rail 指示器规格。 |
+| 顶栏退出入口 | Compact 顶栏溢出菜单「退出登录」，菜单 min 宽 160dp、`shapes.large`、项 min 48dp；Expanded 侧栏常驻 Destructive「退出登录」（`profile/ProfileScreen.kt:246-279,579-598`） | §5 顶栏与侧栏操作一致性 | — | **P2** 同一破坏性动作在两种布局的入口位置与视觉语言不一致。 |
+| 登录页布局 | 水平边距 16/24dp；Compact 单栏最大 420dp；宽屏 `Row` 最大 1120dp、品牌区 + 卡宽 46% 夹 320–420dp、间距 32/48dp（`login/LoginScreen.kt:274-320`） | MD3 split-pane 两窗格默认 50%，避免自定义宽度（`lane-md3spec.md` §1.2） | Bilby 右栏宽 320–440dp 可拖拽持久化（`lane-bilby.md` §3） | **P2** 420/1120/46% 均为硬编码，宽屏卡宽随窗口比例漂移。 |
+| 登录方式切换 | `BilumeChoiceToggleGroup`：`Row` 间距 8dp、每项 `weight(1f)`、`ToggleButton`、`labelLargeEmphasized`、`maxLines = 1` + ellipsis（`login/LoginScreen.kt:370-373`；`designsystem/BilumeToggle.kt:44-61`） | §7 字体缩放 200% 不截断关键信息（`DESIGN.md:199`）；按钮标签不截断不换行（`lane-md3spec.md` §9.4） | — | **P0** 200% 字号下「扫码登录 / 密码登录 / 短信登录」会截断。 |
+| 二维码容器 | `widthIn(max = 240dp)`、`aspectRatio(1f)`、`shapes.extraLarge`、硬编码 `Color.White`（`login/LoginScreen.kt:449-455`） | §2 固定色集中为 `FixedColors`，二维码白底黑码加 4 模块静区（`DESIGN.md:39`） | Bilby 把 QR 底、媒体遮罩等固定色隔离在固定色表（`lane-bilby.md` §11 第 5 条） | **P1** 颜色正确但绕开集中表，主题或固定色表变更时遗漏。 |
+| 二维码状态布局 | `QrLoading` 固定 `heightIn(min = 260dp)`；`QrReady` 含 240dp 图、状态文案、链接、复制/打开按钮；状态切换不在 `AnimatedContent` 内，只有 Tab 用了 `AnimatedContent`（`login/LoginScreen.kt:379-397,437-561`） | §4 用 skeleton/稳定占位，状态切换不跳动（`DESIGN.md:167`） | — | **P1** 加载、就绪、过期三种状态高度不同，切换瞬间卡片高度跳变。 |
+| 表单输入框 | `OutlinedTextField` 圆角 `shapes.extraLarge`(28dp)、容器 `surfaceContainerHigh`，密码错误时密码与账号两个输入框同时标红（`login/LoginScreen.kt:615-667,634,641`） | §6 错误说明发生了什么与下一步；`error` 只给错误（`DESIGN.md:38,190`） | — | **P2** 两个字段同时报错，用户无法判断是账号还是密码出错。 |
+| 国家码选择 | `OutlinedButton` min 56dp、`shapes.extraLarge`、`surfaceContainerHigh` + `DropdownMenu` min 宽 240dp、项 48dp；无 `menuAnchor` 语义（`login/LoginScreen.kt:781-835`） | MD3 下拉用 `ExposedDropdownMenuBox`；同仓设置页已用该组件（`settings/SettingsComponents.kt:282-341`） | — | **P1** 自造下拉与设置页下拉两套外观与语义，TalkBack 无菜单锚点。 |
+| 提交按钮 | 手写 `Button`，min 高 56dp、`ButtonDefaults.shapes()`、contentPadding 24/12dp，提交中内嵌 18dp `LoadingIndicator` + `labelLargeEmphasized`（`login/LoginScreen.kt:885-915`） | §5 主操作 `FilledButton`；`BilumeButton` 统一形状与焦点能力（`DESIGN.md:170`） | — | **P1** 未复用 `BilumeButton`，焦点描边与后续按钮能力无法统一获得。 |
+| 身份区数字 | UID 用 `labelMedium`，未设 tabular figures（`profile/ProfileScreen.kt:751-754`）；仅时长胶囊有 `tnum`（`profile/ProfileTabContent.kt:944`） | §2 数字用 tabular figures（`DESIGN.md:47`） | — | **P2** UID 数字宽度随内容变化。 |
+| 确认对话框 | 退出/清空 `AlertDialog`，`extraLarge`、`surfaceContainerHigh`；标题 `headlineSmallEmphasized`、正文 `bodyMedium`；确认 Destructive，取消 `TextButton` min 48dp（`profile/ProfileScreen.kt:814-858,864-905`） | MD3 容器 `surfaceContainerHigh`，最多 2 个操作，确认可禁用、dismiss 不禁用（`lane-md3spec.md` §9.5） | — | 符合。 |
+
+### 7.2 人机交互逻辑对比
+
+| 交互点 | 现状行为（证据） | 直觉/规范预期 | 优秀参考 | 差距 |
+|---|---|---|---|---|
+| 注册入口 | 游客主按钮写「登录 / 注册」（`profile/ProfileScreen.kt:371`）；登录页全文无注册、忘记密码入口（`lane-profile.md` §4 检索 `注册`/`忘记` 无命中） | 按钮承诺的动作在流程中存在（`DESIGN.md:188`） | — | **P0** 点「登录 / 注册」只到登录表单，无注册与找回密码路径。 |
+| 登录方式 Tab | 三项等宽、`maxLines = 1`、ellipsis（`designsystem/BilumeToggle.kt:50-58`） | 200% 字号不截断关键信息（`DESIGN.md:199`） | — | **P0** 200% 字号下三项标签截断，关键选择不可读。 |
+| 设置图标触控 | 顶栏设置按钮语义节点 40×40dp（`docs/audit-2026-12-23/ui-profile.xml` 节点 2） | 触控目标 ≥48dp（`DESIGN.md:196`） | Bilby 视觉可小、热区补足 48dp（`lane-bilby.md` §10） | **P0** 语义节点尺寸低于 48dp，真机热区需复核。 |
+| 服务卡高度 | 两行 `Row` 无 `IntrinsicSize`、无等高约束（`profile/ProfileScreen.kt:391-431`） | 同行卡片高度一致，字号放大不破版（`DESIGN.md:199`） | — | **P1** fontScale≥1.3 时同行服务卡高低不齐。 |
+| 二维码切换 | 加载态固定 260dp，就绪态由 240dp 图与外部元素撑开，切换无过渡容器（`login/LoginScreen.kt:543-611`） | 用稳定占位与 Crossfade 保持布局稳定（`DESIGN.md:167`） | — | **P1** 扫码成功、过期、刷新时卡片高度跳变。 |
+| 国家码下拉 | `OutlinedButton` + `DropdownMenu`，无 `menuAnchor` 语义（`login/LoginScreen.kt:781-835`） | 使用 M3 `ExposedDropdownMenuBox`，与设置页同一类控件一致（`settings/SettingsComponents.kt:282-341`） | — | **P1** 登录页与设置页两套下拉，TalkBack 语义与外观不一致。 |
+| 收藏夹子层返回 | 收藏夹进入后同一 tab 内切换，仅返回头 `BilumeIconButton` 调 `onFolderBack`；页面无 `BackHandler`（`profile/ProfileTabContent.kt:402-406`；`lane-profile.md` §3） | 系统返回回到子层上一级，而非退出整页 | — | **P1** 在收藏夹内按系统返回会退出到外层导航，无法回到收藏夹列表。 |
+| 密码错误定位 | `isError = form.error != null` 同时作用于账号与密码输入框（`login/LoginScreen.kt:634,641`） | 错误只标对应字段，文案说明下一步（`DESIGN.md:38,190`） | — | **P2** 两个输入框同时标红，用户不知道改哪项。 |
+| 验证码按钮顺序 | 全宽「获取验证码」放在验证码输入框下方（`login/LoginScreen.kt:726-735`） | 验证码输入与获取按钮相邻，先获取后填写 | — | **P2** 按钮视觉顺序与填写顺序相反。 |
+| 删除撤销一致性 | 历史删除立即提交，成功 toast「已删除」，无撤销；稍后再看移出带「撤销」snackbar（`profile/ProfileViewModel.kt:464-475,1016-1018`；`profile/ProfileScreen.kt:138-144`） | 同类破坏性操作给同等撤销能力 | — | **P2** 两个列表的删除行为不对称。 |
+| 二维码链接与外链 | 仅 https 且主机为 `passport.bilibili.com`、`account.bilibili.com` 时显示「在浏览器打开」；支持复制链接与刷新/重试（`login/LoginUrlPolicy.kt:14-30`；`login/LoginScreen.kt:485-517,563-611`） | 外链只打开受信域名，过期可刷新 | — | 符合。 |
+| 表单键盘 | 账号/手机号 `ImeAction.Next`，密码/验证码 `ImeAction.Done` 提交并清焦点；提交中禁用输入与按钮（`login/LoginScreen.kt:629-660,736-744`；`login/LoginScreen.kt:621,638,700,714`） | IME 动作推进并提交，提交中防重复 | — | 符合。 |
+| Tab 切换状态 | `onTabSelected` 清空 `securityChallenge`，切换登录方式后需要重走安全验证（`login/LoginViewModel.kt:123`） | 切换方式保留或明确提示已重置 | — | **P2** 用户在验证框弹出时误切方式会丢失验证进度。 |
+| 标题层级 | Compact 顶栏标题「登录」与品牌头「登录哔哩哔哩」重复（`login/LoginScreen.kt:235,330-333`） | 页面同一信息不重复表达（`lane-md3spec.md` §3 顶栏规则） | — | **P2** 首屏顶部出现两遍登录标题。 |
+
+### 7.3 视觉引导与轻重
+
+游客页第一眼落在 64dp 头像、`titleLargeEmphasized` 「登录 Bilume」和 339×48dp 全宽主按钮上，层级正确；下方四张同权重服务卡与「我的服务」标题同处一屏，「设置」与「观看历史」的视觉权重相同，设置入口在卡片区重复了顶栏图标一次。登录页 Compact 顶栏「登录」压在品牌头「登录哔哩哔哩」上方，两行大标题占掉卡片上方空间；卡片内三 Tab 每项等宽，选中态只有容器色，二维码区 `Color.White` 在深色主题下成为卡片里唯一的纯白块，视线先于标题被吸走。二维码状态文本在非等待态使用 `primary`，同一张卡里与唯一主按钮争主色，提示语权重高于它承担的信息量。服务卡 40dp 图标块与设置页 32dp 分区图标两种尺度并存，进入不同页面时同类入口的视觉分量不同。
+
+### 7.4 改进建议
+
+| 优先级 | 改进项 | 依据（规范/参考出处） | 验收方式 |
+|---|---|---|---|
+| P0 | 登录页补「注册」「忘记密码」入口，或把游客页主按钮文案改成与现有流程一致的「登录」 | `profile/ProfileScreen.kt:371`；`DESIGN.md:188` | 游客页按钮文案对应的每个动作都能在登录页找到入口；两条路径各有可点控件。 |
+| P0 | 登录方式三 Tab 允许换行或不强制等宽，超长标签不截断 | `DESIGN.md:199`；`lane-md3spec.md` §9.4 | fontScale 200% 下三项标签完整显示、不重叠；320dp 窄屏可用。 |
+| P0 | 顶栏设置图标触控热区补到 48×48dp（用 `BilumeIconButton` 或最小交互尺寸），并在真机核对 | `DESIGN.md:196`；`lane-bilby.md` §10 | 无障碍树节点 ≥48×48dp；真机点击边缘区域可命中。 |
+| P1 | 游客 2×2 服务卡改等高布局（同行 `IntrinsicSize.Min` 或统一网格），标签允许 2 行 | `DESIGN.md:199` | fontScale 1.3 与 2.0 下同行卡片上下边缘对齐。 |
+| P1 | 二维码加载、就绪、过期三态放同一 `AnimatedContent`，容器保留稳定最小高度，切换不改变卡片高度 | `DESIGN.md:167` | 状态切换录屏逐帧高度不变；长状态文案不撑破容器。 |
+| P1 | `Color.White` 收进 `FixedColors`，二维码容器引用固定色 token | `DESIGN.md:39`；`lane-bilby.md` §11 第 5 条 | `grep` feature 无 `Color.White`；固定色表含二维码白底。 |
+| P1 | `SubmitButton` 改用 `BilumeButton`，保留 18dp 内嵌进度与禁用逻辑 | `DESIGN.md:170` | 登录页无手写 `Button`；键盘焦点出现 2dp primary 描边；按下形状 morph 与全站一致。 |
+| P1 | 国家码选择改用 `ExposedDropdownMenuBox`，与设置页下拉同一组件与语义 | `settings/SettingsComponents.kt:282-341` | 两页下拉外观一致；TalkBack 读出菜单锚点与当前国家码。 |
+| P1 | 收藏夹子层加 `BackHandler`，系统返回回到收藏夹列表，再返回才退出页面 | `lane-profile.md` §3 | 收藏夹内按系统返回先回列表；返回头按钮与系统返回结果一致。 |
+| P2 | UID、时长、验证码倒计时等数字统一加 `tnum` | `DESIGN.md:47` | 样式检索所有数字文本均带 tabular figures。 |
+| P2 | 密码错误只标对应字段；登录方式切换弹框流程保留或提示验证已重置 | `DESIGN.md:38,190` | 仅错误字段标红并读屏；切换 Tab 时验证进度有明确状态。 |
+| P2 | 登录页 Compact 去掉重复的顶栏或品牌标题；验证码按钮与输入框同行或上下顺序符合先获取后填写 | `lane-md3spec.md` §3 | 首屏只有一个登录标题；验证码输入与获取按钮的视觉顺序与操作顺序一致。 |
+
+跨页共性：本章的问题集中在登录表单、游客服务卡与 profile 子层；零键盘实现、按钮/图标焦点描边与 TextButton 触控问题同第 5 章（`lane-dynamic.md` §6）。登录页国家码下拉与设置页下拉的两套实现跨第 7、8 两章。
+
+## 8. 设置
+
+设置最大的差距是双栏用自造 264dp 导航列代替 M3 rail/drawer，右栏直接渲染分区内容而缺 `SettingsSectionTitle`，叠加 `SettingsGroup` 4dp 内边距、56dp 行高四套重复定义、`AboutDialog` 长文本不可滚动，以及滑块与胶囊的触控和语义不完整。
+
+### 8.1 空间与构成对比
+
+| 部位 | 现状（数值+证据 路径:行号） | 规范目标（DESIGN.md/MD3E 数值+出处） | 优秀参考（Bilby/Orbit 等做法+出处） | 差距 |
+|---|---|---|---|---|
+| 双栏导航列 | 自造 `LazyColumn` 宽 264dp，6 个 `SettingsNavigationItem`（`Surface(onClick)`、min 48dp、`largeIncreased`、选中 `secondaryContainer`/`onSecondaryContainer`、padding 16/12dp、图文间距 12dp、`titleMediumEmphasized`）（`settings/SettingsScreen.kt:57,216,255-292`） | MD3 rail collapsed 80dp、flexible 220–360dp，选中指示器 56×32dp、目标横跨 rail 全宽、选中至少两重提示（`lane-md3spec.md` §2.2、§2.3）；Bilby ≥600dp 用 80dp rail（`lane-bilby.md` §7） | myBV 平板设置左列 380dp、右栏圆角 28 分栏（`lane-refs.md` §4） | **P1** 自造导航列不对应 rail/drawer 宽度与指示器规格，也没有导航层语义。 |
+| 双栏右栏标题 | 右栏 `LazyColumn` 首项直接渲染 `SettingsSectionContent`，没有 `SettingsSectionTitle`（`settings/SettingsScreen.kt:226-236`） | §5 设置分组用 `SettingsSectionTitle`（32dp 图标块 + 18dp 图标）与 `SettingsRow`（`DESIGN.md:174`） | — | **P1** 宽屏下当前分区缺标题、图标与定位信息，单栏与双栏首项不一致。 |
+| 单栏结构 | 6 个条目的 `LazyColumn`，每条 `SettingsSectionTitle` + `SettingsSectionContent`，列内 8dp，页面边距 16/24dp，区块间距 24dp，底部留白 24dp（`settings/SettingsScreen.kt:160-190`） | §2 页面边距 16/24dp，组间 24dp（`DESIGN.md:59`） | — | 符合。 |
+| 阅读宽度 | 单栏与双栏右栏最大宽 720dp（`settings/SettingsScreen.kt:56,213`） | §2 阅读内容 720dp 居中（`DESIGN.md:61`） | Bilby 长文、媒体、网格按语义分别设宽（`lane-bilby.md` §11 第 1 条） | 符合。 |
+| 分区图标块 | `SettingsSectionTitle`：32dp 图标块 `shapes.medium` + `secondaryContainer`、图标 18dp、间距 12dp、`titleMediumEmphasized`（`settings/SettingsComponents.kt:81-107`） | §5 列出 6 个分区图标与 32dp 图标块（`DESIGN.md:174`） | — | 符合。 |
+| SettingsGroup 内边距 | `BilumeCard` 默认 `surfaceContainerLow`、`largeIncreased`，`contentPadding = 4dp`，行间 2dp（`settings/SettingsComponents.kt:64-78`） | §2 卡片内边距 12–16dp（`DESIGN.md:59`） | — | **P1** 卡片内边距仅 4dp，靠行内 12dp padding 补到 16dp，容器 token 名不副实。 |
+| 行高 token | `SettingsRow` min 56dp、padding 水平 12/垂直 10dp；`SettingsSegmentedItem`、`SettingsDropdownItem`、`SettingsSliderItem`、`SettingsEntryEditorItem` 各自重复 `heightIn(min = 56.dp)` 与 12/10dp padding（`settings/SettingsComponents.kt:132-152,247-266,272-341,346-404,467-601`） | §5 `SettingsRow` 最小高 56dp、垂直 padding 10dp（`DESIGN.md:174`） | — | **P2** 一个行高规格四份拷贝，改一处易漏其余。 |
+| 开关行 | 整行 `toggleable(role = Switch)`，尾部 `Switch(onCheckedChange = null)`（`settings/SettingsComponents.kt:174-196`） | §5 整行可点用 `selectable/toggleable` 合并语义（`DESIGN.md:174`） | — | 符合。 |
+| 下拉行 | `ExposedDropdownMenuBox` + 只读 `OutlinedTextField`，`shapes.extraLarge`、`surfaceContainerHigh`、`bodyLargeEmphasized`；菜单 `shapes.large`、项 min 48dp（`settings/SettingsComponents.kt:272-341`） | MD3 下拉菜单与文本字段标准组合（`lane-md3spec.md` §9.5 通用项） | Bilby 菜单统一走组件契约（`lane-bilby.md` §2） | **P2** 输入框 28dp 圆角比所在卡片 20dp 更圆，同一行两套圆角。 |
+| 滑块行 | `SliderState(value, steps, range)`；标题与数值一行 `labelLargeEmphasized`；`Slider` 仅 `contentDescription = label`（`settings/SettingsComponents.kt:346-404`） | §7 进度条提供可读值（`DESIGN.md:197`）；MD3 Slider 数值标签容器 44×48dp（`lane-md3spec.md` §9.5） | — | **P2** TalkBack 只读标签，不读范围与步进；没有步长说明。 |
+| 可选胶囊 | `ToggleButton`，水平 padding 16dp、`labelLargeEmphasized`、单行，未显式设最小高（`settings/SettingsComponents.kt:406-424`） | §7 触控目标 ≥48dp（`DESIGN.md:196`）；MD3 Toggle 按钮按组件默认值（`lane-md3spec.md` §9.4） | Bilby 最小触控 48×48dp（`lane-bilby.md` §10） | **P1** 未显式设 48dp，实际高度依赖 M3 默认，未在真机或语义树核对。 |
+| 可移除胶囊 | `Surface(onClick)`、`shapes.small`、`surfaceContainerHighest`、min 48dp、padding start 12/end 8dp；关闭图标 18dp 带「移除 $label」描述（`settings/SettingsComponents.kt:427-460`） | §7 触控 ≥48dp、图标旁有文字时描述归整（`DESIGN.md:196,197`） | — | **P2** 尺寸达标；胶囊 `shapes.small` 与同页可选胶囊 `ToggleButton` 的圆角不统一，两种胶囊并存。 |
+| 横向滚动胶囊 | 弹幕类型屏蔽、自动跳过分类用 `Row.horizontalScroll`，没有滚动指示（`settings/SettingsSections.kt:349-357,492-499`） | §5 chip 用 `FilterChip` 分类筛选（`DESIGN.md:175`） | — | **P2** 横向列表可发现性低，右侧隐藏项无提示。 |
+| 关于对话框 | `AboutDialog`：`AlertDialog`、`extraLarge`、`surfaceContainerHigh`，正文 `Text` 纯文本无滚动容器（`settings/SettingsSections.kt:804-837,819-828`） | MD3 Dialog 内容尽量不滚，必须滚时标题顶置、按钮底置（`lane-md3spec.md` §9.5）；§4 用 skeleton/稳定结构（`DESIGN.md:167`） | Bilby 面板主体 `weight(1f)` 独立滚动，footer 粘底（`lane-bilby.md` §2） | **P1** 许可证与依赖声明文本会溢出或被裁切，用户无法读全文。 |
+| 清除缓存动作行 | 每个 `CacheClearTarget` 一行动作行，trailing 用 Delete 图标而非 Chevron；重置默认设置走组下方 Destructive 按钮 + 确认框（`settings/SettingsSections.kt:642-670`） | §5 破坏性操作 `OutlinedButton` + error 色，确认类走对话框（`DESIGN.md:170`） | — | **P2** 动作行尾图标语义不统一，删除用图标而非统一动作行图形。 |
+| 骨架 | 3 组：标题条 20dp 高（35% 宽）+ 两行 64dp；`semantics(mergeDescendants)` 含「正在读取设置」（`settings/SettingsScreen.kt:296-322`） | §4 skeleton 保持布局稳定（`DESIGN.md:167`）；§7 加载状态可读（`DESIGN.md:196`） | — | 结构符合；200ms 延迟未在本 lane 核对，标未验证。 |
+| 页顶栏 | `BilumeMediumFlexibleTopAppBar("设置", onNavigationClick = onBack)`，底部 `BilumeSnackbarHost`（`settings/SettingsScreen.kt:101-148`） | §5 除首页外根页用 `BilumeMediumFlexibleTopAppBar`（`DESIGN.md:170`） | — | 符合。 |
+
+### 8.2 人机交互逻辑对比
+
+| 交互点 | 现状行为（证据） | 直觉/规范预期 | 优秀参考 | 差距 |
+|---|---|---|---|---|
+| 关于对话框滚动 | 正文 `Text` 无 `verticalScroll`，长文本在 `AlertDialog` 文本槽内溢出（`settings/SettingsSections.kt:819-828`） | 长内容可滚动阅读，按钮保持可见（`lane-md3spec.md` §9.5；`lane-bilby.md` §2） | Bilby 面板主体 `weight(1f)` 滚动，`footer` 固定（`lane-bilby.md` §2） | **P1** 长许可证文本被裁切，无法读完。 |
+| 双栏导航语义 | 导航项为 `Surface(onClick)`，选中只改容器色；无 rail 的选中指示器与 Tab/方向键语义说明（`settings/SettingsScreen.kt:255-292`） | 导航项提供导航语义与选中态，选中至少两重提示（`lane-md3spec.md` §2.2、§2.3） | Bilby 宽屏 `NavigationRail` 80dp（`lane-bilby.md` §7）；catalog 宽 rail 折叠态给 `stateDescription`（`lane-refs.md` §6） | **P1** 读屏只读出可点击项，选中状态与导航层级不明确。 |
+| 可选胶囊触控 | `SettingsSelectableChip` 只设 `contentPadding(16, 0)`，未设 min 高（`settings/SettingsComponents.kt:406-424`） | 触控目标 ≥48dp（`DESIGN.md:196`） | Bilby 最小触控 48×48dp（`lane-bilby.md` §10） | **P1** 高度依赖 `ToggleButton` 默认值，需在语义树与真机核对。 |
+| 滑块语义 | 只传 `contentDescription = label`；数值变化由 TalkBack 读当前值，读不到范围与步进（`settings/SettingsComponents.kt:383-392`） | 进度条提供可读值与范围，设置项说明步进（`DESIGN.md:197`） | — | **P2** 字幕字号、弹幕速度等滑块无法通过读屏判断可选范围。 |
+| 滑块提交 | 拖动只更新本地 `SliderState`，`onValueChangeFinished` 提交；保存失败或 revision 变化时按 `syncKey` 回弹（`settings/SettingsComponents.kt:358-393`；`settings/SettingsUiState.kt:17-25`） | 拖动即时预览、松手提交，失败回滚 | — | 符合。 |
+| 横向胶囊滚动 | 横向 `Row.horizontalScroll` 无滚动提示，最右项被裁出屏幕（`settings/SettingsSections.kt:349-357,492-499`） | 隐藏内容有可发现性提示，或换行展示 | — | **P2** 用户不知道还有更多可选项。 |
+| 下拉行操作 | `ExposedDropdownMenuBox` + 只读输入框，菜单项 48dp，选择后立即提交 `SettingsEvent`（`settings/SettingsComponents.kt:272-341`） | 下拉选择即时生效，菜单项触控达标 | — | 符合。 |
+| 双栏选中保持 | 选中分区用 `rememberSaveable` 保存，不随 ViewModel 变化（`settings/SettingsScreen.kt:205-208`） | 配置变化保留当前分区；外部导航不能直接定位分区 | — | 符合；跨路由深层链接未验证。 |
+| 清除缓存确认 | `SearchHistory`、`PlaybackHistory`、`LocalData` 先弹确认框，其余目标直接执行（`settings/SettingsSections.kt:68-72,646-657`） | 破坏性动作有确认，可逆或低风险动作即时执行 | — | 符合。 |
+| 重置默认设置 | 组下方 Destructive「重置为默认设置」→ `AlertDialog` → `ResetToDefaults`（`settings/SettingsSections.kt:661-719`） | 破坏性重置需二次确认 | — | 符合。 |
+| 错误恢复 | 载入失败显示 `BilumeStateMessage(Error, canRetry)` → `SettingsEvent.RetryLoad`（`settings/SettingsScreen.kt:108-116`） | 错误可重试且重试有效 | — | 符合。 |
+| 键盘与焦点 | 设置页未在 lane-profile 中审查键盘/焦点；`SettingsNavigationItem`、`ToggleButton`、滑块等未提及 `bilumeFocusBorder` 接入 | 键盘可达、焦点可见（`DESIGN.md:196-197`） | Orbit 统一焦点描边工具（`lane-refs.md` §2） | 未验证，需在真机键盘模式逐项确认。 |
+
+### 8.3 视觉引导与轻重
+
+单栏设置页把 6 个分区的标题块与内容组顺序排进 720dp 列，区块间距 24dp，首屏可见「外观」「播放」两个完整分区和「弹幕」开头，节奏均匀；`SettingsGroup` 卡片只留 4dp 内边距，行内容靠自身 12dp 水平 padding 撑到 16dp，卡片边界几乎贴着文字，容器层级的视觉重量很轻。双栏模式下左栏 6 个导航项是 264dp 宽的整块 `Surface`，选中项铺 `secondaryContainer`，每个导航项像一张卡，导航区的色块密度高于右栏内容；右栏顶部没有 `SettingsSectionTitle`，第一行直接是设置行，用户的视线落不到分区标题上。设置页控件以 `ToggleButton`、`Switch`、滑块为主，`primary` 只出现在滑块激活轨道与开关上，颜色配重克制；风险点在于 `SettingsSelectableChip` 的 `ToggleButton` 无显式最小高，可点区域与视觉尺寸的对应关系未在真机确认。
+
+### 8.4 改进建议
+
+| 优先级 | 改进项 | 依据（规范/参考出处） | 验收方式 |
+|---|---|---|---|
+| P0 | `SettingsSelectableChip` 显式设 `heightIn(min = 48.dp)`，并允许标签在 200% 字号下换行；真机确认可点区域 ≥48dp | `DESIGN.md:196,199`；`lane-bilby.md` §10 | 语义树胶囊节点高 ≥48dp；fontScale 200% 标签完整不截断。 |
+| P0 | `AboutDialog` 文本槽加 `verticalScroll` 与最大高度约束，标题与按钮保持固定可见 | `lane-md3spec.md` §9.5；`lane-bilby.md` §2 | 最长许可证文本可滚到底部；滚动时「关闭」按钮始终可见且可点。 |
+| P1 | 双栏右栏首项补 `SettingsSectionTitle`，与单栏当前分区标题一致（图标块 + 标题） | `DESIGN.md:174` | 宽屏切换分区时右栏顶部出现对应分区标题与 32dp 图标块。 |
+| P1 | 双栏导航改用 M3 `NavigationRail`（collapsed 80dp / flexible 220–360dp）或对齐 `NarrowNavigationRail` 规格，补选中指示器与导航语义 | `lane-md3spec.md` §2.2、§2.3；`lane-bilby.md` §7 | 键盘 Tab/方向键可移动选中项；TalkBack 读出导航项与选中状态；宽度符合档位。 |
+| P1 | `SettingsGroup` 卡片内边距改为 12 或 16dp，行 padding 随之调整，保持行内容距卡片边缘 12–16dp | `DESIGN.md:59` | 截图与代码检查卡片 contentPadding 为 12/16dp；行首文字与卡片边缘距离一致。 |
+| P1 | 分段、下拉、滑块、条目编辑器四类行改用 `SettingsRow` 或共享行高/padding token，删除重复的 56dp/12/10dp 定义 | `DESIGN.md:174` | 全模块只有一处定义 56dp 行高与 12/10dp padding；新增行型直接复用。 |
+| P1 | 滑块补范围、步进与当前值的读屏语义（`stateDescription` 或进度条语义），TalkBack 可读出最小值、最大值、步长 | `DESIGN.md:197` | TalkBack 聚焦滑块读出标签、当前值、范围与步进；调节时值变化可听。 |
+| P2 | 横向滚动胶囊改 `FlowRow` 换行或加边缘渐隐/滚动提示 | `DESIGN.md:175` | 所有选项在屏幕内可见或明确可滚；无内容被静默裁切。 |
+| P2 | 统一下拉行输入框圆角与所在卡片半径，去掉 28dp 与 20dp 的混搭 | `DESIGN.md:52,55` | 截图与代码检查下拉输入框圆角与同页其他行一致。 |
+| P2 | 设置页键盘/焦点逐项验证，并给导航项、胶囊、滑块接入 `bilumeFocusBorder` 与 `bilumeInitialFocus` 工具 | `DESIGN.md:162,196-196`；`lane-refs.md` §2 | 键盘模式下 Tab 遍历全部设置项，焦点 2dp primary 描边可见；进入设置页首项可聚焦。 |
+
+跨页共性：登录页国家码下拉与设置页 `ExposedDropdownMenuBox` 两套下拉（第 7、8 章）；设置页的 `TextButton`/`ToggleButton`/滑块是否接入 `bilumeFocusBorder` 在 lane-profile 中未覆盖，归入第 5 章所列三 feature 焦点共性问题；骨架 200ms 延迟在设置页未核对，标未验证。

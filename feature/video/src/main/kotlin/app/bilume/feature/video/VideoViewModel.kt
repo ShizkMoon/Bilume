@@ -31,22 +31,30 @@ import app.bilume.core.player.PlayerState
 import app.bilume.core.player.SubtitleController
 import app.bilume.core.player.SubtitleState
 import app.bilume.core.player.TimelineMark
+import app.bilume.core.player.TimelineMarkKind
 import app.bilume.core.ui.UiMessage
 import app.bilume.core.ui.UiNextAction
 import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 private data class SelectionSnapshot(
     val quality: VideoQuality,
@@ -63,6 +71,7 @@ private data class SelectionSnapshot(
 class VideoViewModel(
     private val initialRoute: VideoRoute,
     private val deps: VideoDependencies,
+    private val positionDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val engine: PlayerEngine = deps.playerFactory.create()
@@ -138,7 +147,21 @@ class VideoViewModel(
     private var storedMarks: List<TimelineMark> = emptyList()
     private var autoSkipState = AutoSkipState()
     private var endedHandled = false
-    private var lastPrefetchKey: Triple<Long, Int, Boolean>? = null
+    private val positionLock = Any()
+    private val positionEpochCounter = AtomicLong(0L)
+    @Volatile
+    private var activePositionEpoch: Long = 0L
+    private val positionSamples = MutableSharedFlow<PositionSample>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private var lastPrefetchCid: Long = 0L
+    private var lastPrefetchSegment: Int = -1
+    private var lastPrefetchNear: Boolean = false
+    @Volatile
+    private var markIndex: TimelineMarkIndex = TimelineMarkIndex.Empty
+    @Volatile
+    private var enabledSkipKinds: Set<TimelineMarkKind> = emptySet()
     private val attemptedSubtitleLans = HashSet<String>()
     private val inFlightActions = HashSet<String>()
 
@@ -284,63 +307,142 @@ class VideoViewModel(
 
     private fun observePosition() {
         viewModelScope.launch {
-            controller.positionMs.collect { position -> handlePosition(position) }
+            controller.positionMs.collect { position ->
+                val epoch = activePositionEpoch
+                if (epoch != 0L) {
+                    // 在位置发射的主线程上绑定会话版本，旧会话的位置事件不会拿到新版本号。
+                    positionSamples.tryEmit(PositionSample(epoch, position))
+                }
+            }
+        }
+        viewModelScope.launch {
+            positionSamples
+                .mapNotNull { sample -> reducePosition(sample) }
+                .flowOn(positionDispatcher)
+                .collect { update -> applyPositionUpdate(update) }
         }
     }
 
-    private fun handlePosition(position: Long) {
+    private fun invalidatePositionSession() {
+        activePositionEpoch = 0L
+    }
+
+    private fun activatePositionSession(): Long {
+        val epoch = positionEpochCounter.incrementAndGet()
+        activePositionEpoch = epoch
+        return epoch
+    }
+
+    /** 在位置调度器上执行；只有可见状态变化时才返回事件并切回主线程写入。 */
+    private fun reducePosition(sample: PositionSample): PositionUpdate? {
+        val epoch = sample.epoch
+        if (epoch == 0L || epoch != activePositionEpoch) return null
         val state = _uiState.value
         val cid = state.selectedCid
-        if (cid <= 0L) return
-        val safePosition = position.coerceAtLeast(0L)
+        if (cid <= 0L) return null
+        // 解析/加载新条目期间 currentItem 仍是旧条目，直接丢弃旧位置快照。
+        if (controller.currentItem.value?.cid != cid) return null
+        val safePosition = sample.positionMs.coerceAtLeast(0L)
         val segmentIndex = DanmakuProtocolConfig.segmentIndexAt(safePosition)
-        if (_currentDanmakuSegment.value != segmentIndex) {
-            _currentDanmakuSegment.value = segmentIndex
-            val currentItems = serverSegments[segmentIndex].orEmpty()
-            if (currentItems.isNotEmpty()) {
-                deps.danmakuSend.reconcileSegment(cid, currentItems)
-            }
-        }
-        val speed = effectiveSpeed()
-        val duration = controller.state.value.durationOrZero(engine.durationMs)
-        val segmentEnd = (segmentIndex + 1).toLong() * DanmakuProtocolConfig.SEGMENT_DURATION_MS
-        val remaining = segmentEnd - safePosition
-        val threshold = if (speed >= DanmakuProtocolConfig.FAST_PLAYBACK_SPEED) {
-            DanmakuProtocolConfig.PREFETCH_SECOND_REMAINING_MS
-        } else {
-            DanmakuProtocolConfig.PREFETCH_NEXT_REMAINING_MS
-        }
-        val near = remaining <= threshold
-        val key = Triple(cid, segmentIndex, near)
-        if (key != lastPrefetchKey) {
-            lastPrefetchKey = key
-            viewModelScope.launch {
-                deps.danmaku.prefetch(cid, safePosition, duration, speed)
+        val segmentChanged = _currentDanmakuSegment.value != segmentIndex
+
+        val speed = if (state.temporarySpeed) TEMPORARY_SPEED else state.speed
+        val near = isNearPrefetchBoundary(safePosition, segmentIndex, speed)
+        var prefetch: PrefetchRequest? = null
+        synchronized(positionLock) {
+            if (lastPrefetchCid != cid || lastPrefetchSegment != segmentIndex || lastPrefetchNear != near) {
+                lastPrefetchCid = cid
+                lastPrefetchSegment = segmentIndex
+                lastPrefetchNear = near
+                val duration = controller.state.value.durationOrZero(engine.durationMs)
+                prefetch = PrefetchRequest(cid, safePosition, duration, speed)
             }
         }
 
-        val marks = state.timelineMarks
-        if (state.marksEnabled && marks.isNotEmpty()) {
-            val eligible = marks.firstOrNull {
-                AutoSkipPolicy.isEligible(it) && safePosition >= it.startMs && safePosition < it.endMs
+        val marksActive = state.marksEnabled && state.timelineMarks.isNotEmpty()
+        var skippableChanged = false
+        var skippableMark: TimelineMark? = null
+        var autoSkipPosition = NO_POSITION
+        if (marksActive) {
+            val index = markIndex
+            val currentSkippable = _skippableMark.value
+            val eligible = index.eligibleMarkAt(safePosition)
+            if (currentSkippable != eligible) {
+                skippableChanged = true
+                skippableMark = eligible
             }
-            if (_skippableMark.value != eligible) _skippableMark.value = eligible
-            if (state.autoSkipCategories.isNotEmpty() && controller.state.value is PlayerState.Ready) {
-                val decision = TimelineSkipPolicy.decide(
-                    positionMs = safePosition,
-                    marks = marks,
-                    enabledCategories = state.autoSkipCategories,
+            val kinds = enabledSkipKinds
+            if (kinds.isNotEmpty() && controller.state.value is PlayerState.Ready) {
+                val shouldSkip = synchronized(positionLock) {
+                    autoSkipCandidateAt(
+                        index = index,
+                        positionMs = safePosition,
+                        enabledKinds = kinds,
+                        state = autoSkipState,
+                        nowMs = deps.clockMs(),
+                    ) != null
+                }
+                if (shouldSkip) autoSkipPosition = safePosition
+            }
+        } else if (_skippableMark.value != null) {
+            skippableChanged = true
+            skippableMark = null
+        }
+
+        if (!segmentChanged && prefetch == null && !skippableChanged && autoSkipPosition == NO_POSITION) return null
+        return PositionUpdate(
+            epoch = epoch,
+            cid = cid,
+            segmentIndex = if (segmentChanged) segmentIndex else NO_SEGMENT,
+            prefetch = prefetch,
+            skippableChanged = skippableChanged,
+            skippableMark = skippableMark,
+            autoSkipPosition = autoSkipPosition,
+        )
+    }
+
+    /** 在主线程应用位置处理结果，只写入实际变化的 state。 */
+    private fun applyPositionUpdate(update: PositionUpdate) {
+        if (update.epoch == 0L || update.epoch != activePositionEpoch) return
+        if (_uiState.value.selectedCid != update.cid) return
+        if (controller.currentItem.value?.cid != update.cid) return
+        if (update.segmentIndex != NO_SEGMENT && _currentDanmakuSegment.value != update.segmentIndex) {
+            _currentDanmakuSegment.value = update.segmentIndex
+            val currentItems = serverSegments[update.segmentIndex].orEmpty()
+            if (currentItems.isNotEmpty()) {
+                deps.danmakuSend.reconcileSegment(update.cid, currentItems)
+            }
+        }
+        if (update.skippableChanged) {
+            _skippableMark.value = update.skippableMark
+        }
+        update.prefetch?.let { request ->
+            viewModelScope.launch {
+                if (update.epoch != activePositionEpoch) return@launch
+                if (_uiState.value.selectedCid != request.cid) return@launch
+                deps.danmaku.prefetch(request.cid, request.positionMs, request.durationMs, request.speed)
+            }
+        }
+        if (update.autoSkipPosition != NO_POSITION &&
+            update.epoch == activePositionEpoch &&
+            _uiState.value.marksEnabled &&
+            _uiState.value.timelineMarks.isNotEmpty()
+        ) {
+            val decision = synchronized(positionLock) {
+                val result = decideAutoSkipAt(
+                    index = markIndex,
+                    positionMs = update.autoSkipPosition,
+                    enabledKinds = enabledSkipKinds,
                     state = autoSkipState,
                     nowMs = deps.clockMs(),
                 )
-                if (decision != null) {
-                    autoSkipState = decision.nextState
-                    controller.seekTo(decision.targetPositionMs)
-                    emitMessage("已跳过：${decision.mark.label}")
-                }
+                if (result != null) autoSkipState = result.nextState
+                result
             }
-        } else if (_skippableMark.value != null) {
-            _skippableMark.value = null
+            if (decision != null && update.epoch == activePositionEpoch && _uiState.value.selectedCid == update.cid) {
+                controller.seekTo(decision.targetPositionMs)
+                emitMessage("已跳过：${decision.mark.label}")
+            }
         }
     }
 
@@ -351,6 +453,9 @@ class VideoViewModel(
         if (switchingVideo) {
             engine.pause()
             resetPerItemState()
+        }
+        if (switchingVideo || _uiState.value.detail == null) {
+            markIndex = TimelineMarkIndex.Empty
         }
         _uiState.update { state ->
             if (switchingVideo || state.detail == null) {
@@ -475,13 +580,15 @@ class VideoViewModel(
 
     private fun loadItem(item: PlaybackQueueItem, playWhenReady: Boolean, startPositionMs: Long) {
         endedHandled = false
-        autoSkipState = AutoSkipState()
+        synchronized(positionLock) { autoSkipState = AutoSkipState() }
         val previous = controller.currentItem.value
         if (previous != null && previous.bvid == item.bvid && previous.cid == item.cid) {
             controller.pause()
         } else {
             engine.pause()
         }
+        // 每次加载都建立新的位置会话版本，之前排队的旧位置事件在新版本下直接失效。
+        activatePositionSession()
         // pause() 会同步发出 playWhenReady=false 的引擎状态；先让控制器消费该状态再发起新加载，
         // 避免旧状态覆盖本次的 playWhenReady。
         viewModelScope.launch {
@@ -491,6 +598,7 @@ class VideoViewModel(
     }
 
     private fun reloadCurrentPreservingPosition() {
+        invalidatePositionSession()
         val state = _uiState.value
         val detail = state.detail ?: return
         val page = currentPage(detail, state) ?: return
@@ -519,10 +627,15 @@ class VideoViewModel(
         _danmakuSegments.value = emptyMap()
         _currentDanmakuSegment.value = 0
         _skippableMark.value = null
+        invalidatePositionSession()
         _danmakuSendState.value = DanmakuSendState(cid = _uiState.value.selectedCid)
-        autoSkipState = AutoSkipState()
+        synchronized(positionLock) {
+            autoSkipState = AutoSkipState()
+            lastPrefetchCid = 0L
+            lastPrefetchSegment = -1
+            lastPrefetchNear = false
+        }
         endedHandled = false
-        lastPrefetchKey = null
         attemptedSubtitleLans.clear()
         subtitleController.setTracks(emptyList())
     }
@@ -590,6 +703,8 @@ class VideoViewModel(
     private fun publishMarks() {
         val enabled = preferences.timeline.marksEnabled
         val marks = if (enabled) mergeTimelineMarks(immediateMarks, storedMarks) else emptyList()
+        markIndex = TimelineMarkIndex.of(marks)
+        enabledSkipKinds = TimelineSkipPolicy.enabledKinds(preferences.timeline.autoSkipCategories)
         _uiState.update {
             it.copy(
                 timelineMarks = marks,
@@ -811,6 +926,8 @@ class VideoViewModel(
             val state = _uiState.value
             pendingSelection = SelectionSnapshot(state.selectedQuality, state.selectedCid, state.selectedPage)
         }
+        // selectPage 更新 selectedCid 后、startPlayback 真正执行前仍有窗口，先失效旧会话。
+        invalidatePositionSession()
         _uiState.update { it.copy(selectedCid = page.cid, selectedPage = page.page) }
         viewModelScope.launch { startPlayback(detail, page) }
     }
@@ -1002,10 +1119,13 @@ class VideoViewModel(
     // ---- 时间轴 ----
 
     fun skipMark(mark: TimelineMark) {
-        autoSkipState = AutoSkipState(
-            skipped = autoSkipState.skipped + AutoSkipPolicy.keyOf(mark),
-            lastSkipAtMs = deps.clockMs(),
-        )
+        val nowMs = deps.clockMs()
+        synchronized(positionLock) {
+            autoSkipState = AutoSkipState(
+                skipped = autoSkipState.skipped + AutoSkipPolicy.keyOf(mark),
+                lastSkipAtMs = nowMs,
+            )
+        }
         _skippableMark.value = null
         controller.seekTo(mark.endMs)
     }
@@ -1324,3 +1444,28 @@ class VideoViewModel(
             }
     }
 }
+
+private const val NO_SEGMENT = -1
+private const val NO_POSITION = Long.MIN_VALUE
+
+private data class PrefetchRequest(
+    val cid: Long,
+    val positionMs: Long,
+    val durationMs: Long,
+    val speed: Float,
+)
+
+private data class PositionSample(
+    val epoch: Long,
+    val positionMs: Long,
+)
+
+private data class PositionUpdate(
+    val epoch: Long,
+    val cid: Long,
+    val segmentIndex: Int,
+    val prefetch: PrefetchRequest?,
+    val skippableChanged: Boolean,
+    val skippableMark: TimelineMark?,
+    val autoSkipPosition: Long,
+)

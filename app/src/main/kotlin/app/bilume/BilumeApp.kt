@@ -3,6 +3,7 @@ package app.bilume
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,9 +18,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import app.bilume.core.auth.AuthState
 import app.bilume.core.common.AppResult
-import app.bilume.core.datastore.AppPreferences
+import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.NavigationDestination
@@ -36,7 +41,7 @@ import app.bilume.shell.rememberAppPaneModeState
 import app.bilume.shell.shouldShowNavigationChrome
 import app.bilume.theme.BilumeAppTheme
 import app.bilume.theme.BilumeAppThemeState
-import app.bilume.theme.toBilumeAppThemeState
+import app.bilume.theme.themeStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -49,6 +54,10 @@ import kotlinx.coroutines.launch
  * [deepLinkEventId] increments when [MainActivity.onNewIntent] delivers a new link to an
  * existing activity. Incrementing it applies [deepLink] to the current back stack instead of
  * rebuilding the initial stack.
+ *
+ * Until [AppContainer.ready] flips true, only a minimal launch shell is composed. No heavy
+ * container property is read before the background warm-up finishes, so the first frame never
+ * blocks on DataStore, Room, network, encrypted stores or Coil construction.
  */
 @Composable
 fun BilumeApp(
@@ -58,14 +67,50 @@ fun BilumeApp(
     themeState: BilumeAppThemeState? = null,
     paneModeState: AppPaneModeState = rememberAppPaneModeState(),
 ) {
-    val preferences by container.settingsRepository.preferences.collectAsState(
-        initial = AppPreferences(),
-    )
-    val resolvedThemeState = themeState ?: remember(preferences.appearance) {
-        preferences.appearance.toBilumeAppThemeState()
+    val ready by container.ready.collectAsState()
+    if (ready) {
+        BilumeReadyApp(
+            container = container,
+            deepLink = deepLink,
+            deepLinkEventId = deepLinkEventId,
+            themeState = themeState,
+            paneModeState = paneModeState,
+        )
+    } else {
+        BilumeBootstrapShell(themeState = themeState)
     }
+}
+
+@Composable
+private fun BilumeBootstrapShell(themeState: BilumeAppThemeState?) {
+    val loadingLabel = stringResource(R.string.bootstrap_loading)
+    BilumeAppTheme(state = themeState ?: BilumeAppThemeState()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics { contentDescription = loadingLabel },
+            contentAlignment = Alignment.Center,
+        ) {
+            BilumeLoading(modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun BilumeReadyApp(
+    container: AppContainer,
+    deepLink: DeepLinkEntry,
+    deepLinkEventId: Long,
+    themeState: BilumeAppThemeState?,
+    paneModeState: AppPaneModeState,
+) {
+    val settingsRepository = container.settingsRepository
+    val storedThemeState by remember(settingsRepository) {
+        settingsRepository.themeStateFlow()
+    }.collectAsState(initial = BilumeAppThemeState())
+    val resolvedThemeState = themeState ?: storedThemeState
     BilumeAppTheme(state = resolvedThemeState) {
-        val authState by container.authRepository.authState.collectAsState()
+        val authState by container.authState.collectAsState()
         var unreadMessages by remember { mutableIntStateOf(0) }
         LaunchedEffect(authState) {
             unreadMessages = if (authState is AuthState.LoggedIn) {

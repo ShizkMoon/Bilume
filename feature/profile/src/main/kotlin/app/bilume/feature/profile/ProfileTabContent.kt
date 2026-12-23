@@ -5,7 +5,6 @@ package app.bilume.feature.profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -131,7 +130,7 @@ private fun HistoryTabContent(
             )
         },
     ) { items ->
-        items(items = items, key = { it.bvid }) { item ->
+        items(items = items, key = { it.bvid }, contentType = { "history" }) { item ->
             HistoryRow(
                 item = item,
                 nowSec = nowSec,
@@ -140,7 +139,7 @@ private fun HistoryTabContent(
             )
         }
         if (state.hasMore) {
-            item(key = "history_load_more") {
+            item(key = "history_load_more", contentType = "load_more") {
                 LoadMoreItem(
                     itemCount = items.size,
                     isLoading = state.isLoadingMore,
@@ -179,7 +178,7 @@ private fun FavoritesTabContent(
                 )
             },
         ) { items ->
-            items(items = items, key = { it.mediaId }) { folder ->
+            items(items = items, key = { it.mediaId }, contentType = { "favorite_folder" }) { folder ->
                 FavoriteFolderRow(
                     folder = folder,
                     nowSec = nowSec,
@@ -207,7 +206,7 @@ private fun FavoritesTabContent(
                 )
             },
         ) { items ->
-            items(items = items, key = { "${it.mediaId}:${it.bvid}" }) { item ->
+            items(items = items, key = { "${it.mediaId}:${it.bvid}" }, contentType = { "favorite_item" }) { item ->
                 FavoriteItemRow(
                     item = item,
                     nowSec = nowSec,
@@ -216,7 +215,7 @@ private fun FavoritesTabContent(
                 )
             }
             if (favorites.items.hasMore) {
-                item(key = "favorite_items_load_more") {
+                item(key = "favorite_items_load_more", contentType = "load_more") {
                     LoadMoreItem(
                         itemCount = items.size,
                         isLoading = favorites.items.isLoadingMore,
@@ -254,7 +253,7 @@ private fun WatchLaterTabContent(
             )
         },
     ) { items ->
-        items(items = items, key = { it.bvid }) { item ->
+        items(items = items, key = { it.bvid }, contentType = { "watch_later" }) { item ->
             WatchLaterRow(
                 item = item,
                 nowSec = nowSec,
@@ -477,18 +476,18 @@ private fun ProfileInlineError(
 
 @Composable
 private fun ProfileListSkeleton(horizontalPadding: Dp) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = horizontalPadding,
-            end = horizontalPadding,
-            top = 8.dp,
-            bottom = 16.dp,
-        ),
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                top = 8.dp,
+                bottom = 16.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-        userScrollEnabled = false,
     ) {
-        items(count = 4) {
+        repeat(4) {
             ProfileSkeletonRow()
         }
     }
@@ -839,6 +838,9 @@ private fun WatchLaterRow(
     }
 }
 
+/** 历史/收藏/稍后再看行卡封面固定宽度，请求与布局共用。 */
+private val ProfileCoverTargetWidth: Dp = 112.dp
+
 @Composable
 private fun ProfileCover(
     url: String,
@@ -852,7 +854,9 @@ private fun ProfileCover(
     val context = LocalPlatformContext.current
     var loadFailed by remember(url) { mutableStateOf(false) }
     var retriedOriginal by remember(url) { mutableStateOf(false) }
-    BoxWithConstraints(
+    val widthPx = with(density) { ProfileCoverTargetWidth.roundToPx() }
+    val heightPx = widthPx * 10 / 16
+    Box(
         modifier = modifier
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -863,8 +867,6 @@ private fun ProfileCover(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        val widthPx = with(density) { if (maxWidth.value.isFinite()) maxWidth.roundToPx() else 0 }
-        val heightPx = with(density) { if (maxHeight.value.isFinite()) maxHeight.roundToPx() else 0 }
         val sizedUrl = remember(url, widthPx) { BiliImageUrl.cover(url, widthPx) }
         val fallbackUrl = remember(url) { BiliImageUrl.original(url) }
         val requestUrl = remember(sizedUrl, fallbackUrl, retriedOriginal) {

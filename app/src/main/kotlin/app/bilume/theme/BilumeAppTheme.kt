@@ -17,9 +17,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import app.bilume.core.datastore.AppearancePreferences
 import app.bilume.core.datastore.ContrastLevel
+import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.datastore.ThemeMode
 import app.bilume.core.designsystem.BilumeContrast
 import app.bilume.core.designsystem.BilumeTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Theme overrides supplied by the settings module once it exists.
@@ -49,6 +53,15 @@ internal fun AppearancePreferences.toBilumeAppThemeState(): BilumeAppThemeState 
         ContrastLevel.High -> BilumeContrast.High
     },
 )
+
+/**
+ * Root theme stream that emits only when an appearance field changes.
+ *
+ * Playback, danmaku, home and other preference edits never reach the app root.
+ */
+internal fun SettingsRepository.themeStateFlow(): Flow<BilumeAppThemeState> = preferences
+    .map { appPreferences -> appPreferences.appearance.toBilumeAppThemeState() }
+    .distinctUntilChanged()
 
 /**
  * Applies [BilumeTheme] and keeps the Android window in sync with the resolved color mode.

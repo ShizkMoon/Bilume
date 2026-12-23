@@ -1,0 +1,89 @@
+<section class="page" id="roadmap">
+<h2 class="t-headline-m">改进路线图</h2>
+<p class="sec-lead secondary">五条主线按「收益 ÷ 成本」排序：A、C、D 低成本全站收益先行；B 核心战役工作量最大但单点收益最高；E 表现层个性必须建立在 A–D 之上，否则弹簧和形状只是装饰。</p>
+
+<div class="card">
+<table class="cmp">
+<tr><th style="width:170px">主线</th><th>内容</th><th style="width:90px">量级</th><th style="width:110px">依赖</th><th style="width:150px">收益面</th></tr>
+<tr><td><strong>A · 排版与 token 收口</strong></td><td>BilumeTypography 中文校正+tnum；间距/形状/固定色 token 唯一真源；DESIGN.md 冲突收口</td><td>小 · 1–2 周</td><td>无</td><td>全站每一页</td></tr>
+<tr><td><strong>B · 视频页 v3 迁移</strong></td><td>固定播放器+Secondary Tabs+pager+宽屏舞台+clamp 右栏；chrome 单行化；PaneSheet</td><td>大 · 3–5 周</td><td>A</td><td>核心观看场景</td></tr>
+<tr><td><strong>C · 键盘与焦点</strong></td><td>initialFocus 接线、焦点描边补齐、Space 预拦截解除、预测返回</td><td>中 · 1–2 周</td><td>无</td><td>桌面/平板/键盘、无障碍</td></tr>
+<tr><td><strong>D · 反馈与文案</strong></td><td>Snackbar insets、骨架门控、状态组件合一、门禁页改造、文案规范执行</td><td>小 · 1 周</td><td>无</td><td>全站、新手第一印象</td></tr>
+<tr><td><strong>E · 表现层个性</strong></td><td>shared bounds、shape morph 点睛、35 形状高亮、列表弹簧</td><td>中</td><td>A–D 完成</td><td>质感上限</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">A · 排版与 token 收口</h3>
+<table class="cmp">
+<tr><th style="width:34px">#</th><th>动作</th><th style="width:330px">验收</th></tr>
+<tr><td class="mono">1</td><td>落地 BilumeTypography：中文 emphasized 600/500、字距归零、小字行高 +1–2sp、includeFontPadding=false、统计计数统一 tnum；删掉散落各页的 tnum 补丁</td><td>UserSpace/Library 数字不跳动；首页 meta 与标题拉开层级</td></tr>
+<tr><td class="mono">2</td><td>BilumeSpacing 唯一来源；757 处硬编码按热点分批迁移（视频 187、设置 117、播放器 116、弹幕 102 先行）；lint 拦截新增</td><td>热点模块硬编码清零</td></tr>
+<tr><td class="mono">3</td><td>规范冲突逐条定案：卡片 16 vs 20dp、搜索胶囊 48 vs 56dp、继续观看 4 vs 10dp、网格上限 840 vs 1080dp（建议 16dp / 56dp / 4dp / 840dp）</td><td>DESIGN.md 与实现一致，冲突清零</td></tr>
+<tr><td class="mono">4</td><td>固定色集中 token；对比度修正按表面阶梯角色扫而非背景白</td><td>纯白/纯黑画面 chrome 实测 ≥4.5:1</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">B · 视频页 v3 迁移（四步，逐步可验）</h3>
+<table class="cmp">
+<tr><th style="width:34px">步</th><th>内容</th><th style="width:330px">验收</th></tr>
+<tr><td class="mono">1</td><td><strong>信息架构</strong>（P0）：固定播放器+48dp SecondaryTabRow+pager 三互斥页；左固定舞台+#08080B 容器+shapes.medium 裁切+右 clamp(360,34%,460)</td><td>390×844 滚动播放器停页顶；840/1600dp 右栏宽 360/460dp</td></tr>
+<tr><td class="mono">2</td><td><strong>chrome 控件层</strong>（P0/P1）：容器固定色 ≥#8C000000、scrim 自适应、单行控制条、画质 chip 上移、「自动」改名「画质 自动/编码 自动」</td><td>320dp 不溢出；纯白画面对比度达标</td></tr>
+<tr><td class="mono">3</td><td><strong>输入与自动隐藏</strong>（P0/P1）：请求源机制、键鼠隐藏中央按钮移底栏最左、焦点描边、Space 激活焦点、预测返回</td><td>菜单开 3s+ 不隐藏；全程键盘可操作；边缘滑动有返回预览</td></tr>
+<tr><td class="mono">4</td><td><strong>面板与连续性</strong>（P1/P2）：5 sheet 迁 PaneSheet；全屏复用播放器实例；PiP manifest 与失败反馈；手势轴锁定</td><td>宽屏面板不遮画面；全屏无黑帧；API 26 进 PiP 成功</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">C · 键盘与焦点 / D · 反馈与文案</h3>
+<div class="grid2">
+<div>
+<h4 class="t-title-m" style="margin:2px 0 8px">C · 键盘与焦点</h4>
+<table class="cmp">
+<tr><th>动作</th></tr>
+<tr><td>bilumeInitialFocus 接入各页主内容区与 sheets（当前 0 调用）</td></tr>
+<tr><td>bilumeFocusBorder 补齐所有自定义可点区域（当前 8 处）</td></tr>
+<tr><td>解除播放器 Space 预拦截；方向键按焦点上下文分派</td></tr>
+<tr><td>视频/搜索 BackHandler 改预测返回兼容；首页根页签不拦截</td></tr>
+<tr><td>验收：全程键盘完成「开视频→播放→切清晰度→看评论→返回」，焦点全程可见</td></tr>
+</table>
+</div>
+<div>
+<h4 class="t-title-m" style="margin:2px 0 8px">D · 反馈与文案</h4>
+<table class="cmp">
+<tr><th>动作</th></tr>
+<tr><td>Snackbar 根 host 接 navigationBars/IME insets，偏移跟随导航 chrome</td></tr>
+<tr><td>骨架统一 200ms 门控（短加载不闪骨架）</td></tr>
+<tr><td>BilumeStateMessage 与 StatusPageState 合一；错误态加 liveRegion</td></tr>
+<tr><td>番剧/私信门禁页去工程文案，空态改说明+行动，不再必败重试</td></tr>
+<tr><td>验收：断网/空态/门禁/加载四态结构一致，无工程词汇</td></tr>
+</table>
+</div>
+</div>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">E · 表现层个性（A–D 完成后）与验证基建</h3>
+<div class="grid2">
+<div>
+<h4 class="t-title-m" style="margin:2px 0 8px">E · 表现层个性</h4>
+<table class="cmp">
+<tr><td>导航 shared bounds；视频卡→播放器 container transform</td></tr>
+<tr><td>播放/暂停按压 morph；35 形状 1–2 处高亮（徽标/空态），不铺满</td></tr>
+<tr><td>列表项弹簧；pager 指示条随 offset 连续插值</td></tr>
+<tr><td>验收：对照 M3E catalog motion 走查；Reduce Motion 全退化 150ms 淡入淡出</td></tr>
+</table>
+</div>
+<div>
+<h4 class="t-title-m" style="margin:2px 0 8px">验证基建（贯穿）</h4>
+<table class="cmp">
+<tr><td>截图 golden：四档宽度 × 深浅色 × 200% 字号关键页</td></tr>
+<tr><td>对比度真机实测（纯白/纯黑/视频帧三背景）</td></tr>
+<tr><td>TalkBack 走查与键盘路径清单进 PR 模板</td></tr>
+<tr><td>JankStats 接入，对照 motionScheme 档位抽查帧率</td></tr>
+</table>
+</div>
+</div>
+</div>
+</section>

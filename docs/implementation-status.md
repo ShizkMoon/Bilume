@@ -1,6 +1,6 @@
 # Bilume 实现状态
 
-统计日期：2026-12-22。依据：当前仓库源码、`docs/PRD.md`、`docs/technical-design.md` 与最终验证结果。
+统计日期：2026-12-22；v3 视频页设计同步与性能优化记录：2026-12-23。最新性能改动、构建数字与模拟器测量见 `docs/performance-2026-12-23.md`；以下早于该记录的“验证结果”为历史基线。
 
 ## 口径
 
@@ -8,6 +8,7 @@
 - 待真机/待实网：逻辑或 UI 代码存在，验收依赖设备、系统能力或真实 B 站接口。
 - 门禁占位：T26 契约未冻结或写端点未启用，默认返回类型化失败或显示占位 UI。
 - 未做：仓库中没有对应实现。
+- 设计目标/原型验证：设计文档与 HTML 交互原型已完成，Android 代码未实现或未迁移。
 - 测试口径：测试文件数按 `find` 统计 `src/test` 下 `*Test.kt`，执行用例数按 `build/test-results` 中 `TEST-*.xml` 汇总。
 
 ## 验证结果（2026-12-22）
@@ -22,9 +23,23 @@
 | Baseline/Startup Profile | `./gradlew :app:generateReleaseBaselineProfile --no-build-cache` 在 AVD CampusRun_API36（API 36、x86_64）生成 `app/src/release/generated/baselineProfiles/baseline-prof.txt` 与 `startup-prof.txt`（各 26,521 / 26,520 行，约 2.6 MiB）；随后重新执行 `:app:assembleRelease` 与 `checkReleaseApkSize` 通过；macrobenchmark 未运行，启动收益未测 |
 | 真机与实网 | 未验证：真实账号/扫码/写操作、T26 PGC/私信/弹幕发送、真机硬件键盘焦点/快捷键手感、真机 DASH 硬解、AV1/HEVC/HDR、Surface、PiP、手势、字幕、音量全流程、CDN 优选、时间轴自动跳过、短链解析、macrobenchmark、TalkBack 全量朗读、200% 全页面逐页检查、2026-01-25 后真实接口 |
 
+## v3 视频页交互设计（2026-12-23）
+
+设计已完成并用 HTML 交互原型验证；Android 实现未迁移。
+
+| 项 | 状态 | 说明 |
+| --- | --- | --- |
+| 设计文档 | 已同步 | `DESIGN.md` §3 “视频页内容分区（v3）”、`docs/PRD.md` VID-18 与 TAB-02、`docs/technical-design.md` §5.4、ADR-008 与 T27 |
+| 交互原型 | 已验证（非 Android） | `docs/design-preview.html`（666,055 bytes，自包含 HTML）；截图 `docs/screenshots/phone-comments.webp`、`docs/screenshots/phone-related.webp`、`docs/screenshots/tablet.webp`、`docs/screenshots/desktop.webp` |
+| 原型验证数据 | 通过 | 手机 390×844、平板 1280×800、桌面预留 1680×1000；430px 窄屏不溢出；0 console 错误与 0 pageerror；平板/桌面截图、对话框放大、键盘翻页、Reduce Motion 已检查 |
+| 交互模型 | 设计目标 | 播放器固定；简介/评论/推荐为互斥三页；手机 48dp Secondary Tabs + 横向 pager；宽屏左深色 watch stage + 右面板 `clamp(360dp,34%,460dp)`；Large 96dp rail、XL 240dp 展开 rail |
+| 设计依据 | 已参考 | M3E-Skills 1.10.0（baseline 2026-12-18）；Android Skills（`jetpack-compose-performance`、`adaptive`、`material-design`）；Bilby（左深色舞台 + 右侧 tabs/pager）；BiliPlus（克制、精确倍速、不抢原层级） |
+| Android 实现 | 未迁移 | `feature:video` 仍为旧纵向详情布局：`SinglePaneVideoContent` 用 `LazyColumn` 堆叠 `VideoInfoSection`、`VideoCommentsPreviewSection`（最多 5 条预览）与相关推荐；`TwoPaneVideoContent` 左列播放器+信息、右列评论预览+推荐；无 `SecondaryTabRow`、横向 pager 与页签状态 |
+| 验收影响 | 缺口 | VID-18 与 TAB-02 视频部分未验收；迁移任务 T27（`docs/technical-design.md` §10）完成前不宣称 Android 已实现 v3 |
+
 ## 设计升级（2026-12-22）
 
-依据实际安装的第三方客户端截图、meticha/material-3-expressive-catalog 与 Android-MD3-Knowledge；详细对齐见 `DESIGN.md` §9。
+依据实际安装的第三方客户端截图、meticha/material-3-expressive-catalog 与 Android-MD3-Knowledge；详细对齐见 `DESIGN.md` §9。上表视频详情与播放器行为 2026-12-22 的旧纵向布局升级，不含 v3 内容分页（见上节）。
 
 | 范围 | 已实现并验证 |
 | --- | --- |
@@ -78,7 +93,7 @@
 | M1 骨架 | 约定插件、主题与自适应壳、登录、首页、视频详情 + Media3 DASH、评论只读 | 约定插件、主题与自适应壳、扫码登录、首页、视频详情与 Media3 DASH 代码、评论只读均存在；关键模块带单测且全量单测通过；密码/短信登录被极验占位阻塞；真机流程与性能初值未验收 | 部分 |
 | M2 播放与弹幕 | 弹幕引擎、弹幕设置、手势/字幕/画质/PiP、发送弹幕、CDN 优选、空降与时间轴、播放内开关 | 弹幕引擎与覆盖层、弹幕设置、手势/字幕/画质/PiP、CDN 候选选择、时间轴标记与自动跳过设置均存在并带单测；弹幕发送 gated T26；真机与实网验收未做 | 部分 |
 | M3 完整核心 | 动态、搜索、用户空间、历史/收藏/稍后再看、写操作、评论发送、番剧、私信、设置 | 动态、搜索、用户空间、历史/收藏/稍后再看、设置代码存在；动态、搜索、我的页与设置有单测；评论发送、点赞/投币/收藏/关注、稍后再看远端同步 gated；番剧与私信 gated T26 | 部分 |
-| M4 大屏与设计验收 | list-detail、视频双栏、键盘快捷键、Roborazzi 截图、无障碍、设计审计 | 五档断点、导航外壳、双栏模式、紧凑首页顶栏与其余根页 Flexible AppBar、无边框视频卡、游客我的页服务入口、设置分组图标与 56dp 行、视频操作条、焦点描边与键盘快捷键已实现，既有模块单测通过；Roborazzi 未接入；NavDisplay 页面转场已接入；真机键盘矩阵、宽屏回归与无障碍未验收 | 部分 |
+| M4 大屏与设计验收 | list-detail、视频双栏、键盘快捷键、Roborazzi 截图、无障碍、设计审计 | 五档断点、导航外壳、双栏模式、紧凑首页顶栏与其余根页 Flexible AppBar、无边框视频卡、游客我的页服务入口、设置分组图标与 56dp 行、视频操作条、焦点描边与键盘快捷键已实现，既有模块单测通过；Roborazzi 未接入；NavDisplay 页面转场已接入；视频页 v3 分页（VID-18/T27）设计+HTML 原型已完成、Android 未迁移；真机键盘矩阵、宽屏回归与无障碍未验收 | 部分 |
 | M5 性能与发布 | Baseline/Startup Profile、稳定性配置、图像/内存/APK 门禁、宏基准、许可门禁 | release unsigned APK 3.81 MB（15 MB 预算内），dev APK 24,957,136 bytes，Lint 0 errors / 14 warnings；单测 92 suites / 780 tests 通过；Baseline/Startup Profile 已生成，宏基准未运行；无 CI；SEC-06 许可扫描未实现；真机性能预算未测量 | 部分 |
 | M6 后续 | Linux CMP、下载、高级弹幕、直播 | 未做；仅保留纯 JVM core 接缝 | 未做 |
 
@@ -96,7 +111,7 @@
 | T08 | `feature:home` | 推荐/热门、继续观看、紧凑顶栏搜索胶囊与无边框视频卡、刷新与单测存在；模拟器已查看 | 已完成（代码） |
 | T09 | `feature:login` | 扫码、密码/短信 UI 与状态机、QR 编码、URL 策略与单测存在；GeetestHost 回退未实现；密码/短信被极验阻塞 | 部分 |
 | T10 | `core:player`、`core:player-media3` | 接口、DASH 清单、Media3 引擎、错误映射与单测存在；`PlaybackService` Manifest 已声明但未接入；真机 DASH 播放未验证 | 待真机 |
-| T11 | `feature:video` | 详情、播放器宿主、手势、字幕、画质、PiP、详情操作条与播放器 Reduced Motion、单测存在；模拟器已查看详情/操作条/控件；真机流程未验证 | 待真机 |
+| T11 | `feature:video` | 详情、播放器宿主、手势、字幕、画质、PiP、详情操作条与播放器 Reduced Motion、单测存在；模拟器已查看详情/操作条/控件；真机流程未验证；当前仍为旧纵向详情布局，v3 内容分页迁移另列 T27 | 待真机 |
 | T12 | `core:danmaku` | 解码、过滤、时间轴、轨道、配置与单测存在；真实协议样本待校验 | 部分 |
 | T13 | `core:danmaku-ui`、发送弹幕 | 覆盖层、布局缓存、弹幕设置 sheet 存在；发送 gated T26 | 门禁占位 |
 | T14 | 评论、视频动作 | 评论只读、排序、回复展开存在；评论发送/点赞/点踩与视频动作 gated | 门禁占位 |
@@ -112,6 +127,7 @@
 | T24 | CDN 优选与播放器调优 | `CdnSelection.kt`、`CdnProbeCache`、`DefaultCdnCandidateSelector` 与视频页接入存在；实网与真机未验证 | 待真机 |
 | T25 | 时间轴标记与空降 | 模型、解析器、仓库、时间轴 sheet、自动跳过设置与单测存在；默认节点留空；实网未验证 | 待实网 |
 | T26 | 契约冻结：PGC、私信、弹幕发送 | 仅有 `T26PendingApi` 注解与 `UnfrozenT26PendingApi` 占位；无抓包记录、冻结 DTO 与 fixtures | 未做 |
+| T27 | 视频页 v3 迁移：Secondary Tabs + 横向 pager、手机固定播放器、宽屏左舞台/右面板与传输控制条、手势隔离与语义 | 未开始；仅完成设计文档与 HTML 原型 | 未做 |
 
 ## 未决事项
 
@@ -127,6 +143,7 @@
 | 真机与实网验证 | 模拟器已验证首页（搜索胶囊/无边框列表）、我的游客态（账号卡 + 服务 2×2）、设置（分组图标 + 56dp 行）、视频详情（统计/UP/操作条/控件）、宽屏 800/1100dp、200% 字体首页与 Reduce Motion 首页/我的；真机 DASH 解码、AV1/HEVC/HDR、Surface、PiP、手势、硬件键盘焦点/快捷键、CDN 探测、弹幕协议样本、时间轴节点、短链解析、真实账号/扫码/写操作、T26 PGC/私信/弹幕发送、macrobenchmark、TalkBack 全量朗读、200% 全页面逐页未验证 | 验收缺口 | `docs/PRD.md` §7、`docs/technical-design.md` §12 |
 | Baseline Profile 与宏基准 | Baseline/Startup Profile 已生成并随 release 打包；macrobenchmark 未运行，启动/滚动收益未测；无 CI | 性能门禁未建立 | `app/src/release/generated/baselineProfiles/`、`benchmarks/` |
 | 发布验收 | 构建、单测、Lint、APK 体积门禁已通过；真机矩阵、无障碍、实网验证、SEC-06 许可扫描未完成 | 未达发布验收 | `docs/PRD.md` §7、本文件 |
+| 视频页 v3 迁移 | 设计+HTML 原型完成；Android `feature:video` 未迁移；T27 待做 | VID-18/TAB-02 视频部分未验收 | `docs/technical-design.md` §5.4、ADR-008、T27 |
 
 ## 参考对齐（2026-12-22）
 
@@ -137,6 +154,8 @@
 | Orbit | 焦点描边工具、纯 Kotlin 键盘快捷键策略、控件自动隐藏与菜单联动、清晰度/分 P 失败回滚 | 全局 initialFocus 未接入；焦点 1.035 放大/3dp 描边未采纳（保留 2dp `primary` 描边）；未做 androidTest 帧节奏/滚动基准 |
 | BiliPai | 首页/视频控制/我的/设置布局与信息层级对照；播放器音频能力（LoudnessAwareRenderersFactory、AudioOffload、AudioEffect 等） | 液态玻璃、逐封面取色、双 UI 风格未采纳；本周期未引入音频后处理 |
 | meticha/material-3-expressive-catalog | 核对 M3 1.5.0 组件 API 与用法（`ButtonDefaults.shapes()`、`IconButtonDefaults.shapes()`、`ToggleButton` 胶囊、紧凑顶栏/无边框视频卡） | 不采用其 Hilt 架构与示例产品结构 |
+| M3E-Skills 1.10.0（baseline 2026-12-18） | Secondary Tabs 48dp / 3dp 指示条 / 1dp 分隔线、`MotionScheme.expressive` spatial/effects、Reduce Motion 150ms fade；形状 morph 规格 | 不照抄具体 spring 常量（以运行时 `MotionScheme` 为准）；不引入示例结构 |
+| Android Skills | `jetpack-compose-performance`（重组与状态读取）、`adaptive`（窗口尺寸、状态保持、多窗格）、`material-design`（tab/panel 语义）作设计与评审依据 | 不引入额外库或脚手架；不改变现有五档断点与导航外壳 |
 | myBV / bilimiao2 | myBV 确认未用 MaterialExpressiveTheme/adaptive API（仅 baseline-prof 命中字符串）；bilimiao2 旧 M2 但有 danmaku-engine/benchmark 结构；仅作底栏/首页/视频布局对照 | myBV 6 项底栏、bilimiao emoji 标题未采纳；均未直接移植代码 |
 
 参考截图与仓库证据见 `DESIGN.md` §9；BiliPlus 为浏览器扩展，无 Android APK，仅以源码/原则参考。
@@ -152,4 +171,5 @@
 | NavDisplay 页面转场 | shared axis/shared bounds 与封面/标题共享元素 | 已接入 sharedAxisX/fade/predictive back 与 Reduce Motion 150ms fade；封面/标题 shared bounds 共享元素未接入 |
 | SnackbarHost | `BilumeSnackbarHost` 封装 | 已接入 `BilumeSnackbarHost`（`SnackbarDefaults`） |
 | BilumeChoiceToggleGroup | 形状 morph | material3 1.5.0 无公开无参 shapes API，未改；`BilumeButton`/`BilumeIconButton` 已接入 shapes |
+| 视频详情内容分区 | v3 目标：简介/评论/推荐互斥分页；手机固定播放器 + 48dp Secondary Tabs + 横向 pager；宽屏左舞台/右面板，Large 96dp rail、XL 240dp 展开 rail | 当前 `feature:video` 仍为旧纵向堆叠：单栏 `LazyColumn`（播放器 → `VideoInfoSection` → `VideoCommentsPreviewSection` → 推荐）；双栏左播放器+信息、右评论预览+推荐；无 v3 分页与页签状态 |
 | CI | T01 含 CI 占位 | 无 CI 配置 |

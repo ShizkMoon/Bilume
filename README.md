@@ -6,8 +6,10 @@ Bilibili 第三方 Android 客户端，Kotlin + Jetpack Compose + Material 3 Exp
 
 - 平台：Android 手机、平板与折叠屏，`minSdk 26`、`targetSdk 37`。Linux 桌面 1.0 不交付，只保留纯 JVM core 接缝。
 - 设计：纯 Material 3 Expressive。Android 12+ 动态取色，低版本回退品牌种子色 `#FB7299`，对比度三档。五档宽度断点 `Compact/Medium/Expanded/Large/XL` 驱动布局与导航。使用 `PrimaryTabRow`、`ModalBottomSheet`、`ShortNavigationBar`、`NavigationBar`、`NavigationRail`、`WideNavigationRail`、Material3 1.5.0 Flexible AppBar（动态/消息/番剧/个人页）；首页为紧凑 `HomeTopBar`（tonal 头像入口 + 56dp 搜索胶囊），视频卡为透明无边框 `BilumeCard`，游客“我的”页为账号卡 + “我的服务” 2×2，设置分组带图标与 56dp 行，视频操作条为 5 项等宽卡片，`BilumeButton`/`BilumeIconButton` 按下形状 morph。字体使用系统默认 Roboto 与 Material3 30 个 style，不内嵌字体文件。
+- 设计预览：`docs/design-preview.html`（自包含 HTML 交互原型，非 Android 原生实现）展示 v3 视频页：播放器固定，简介/评论/推荐用 Secondary Tabs + 横向 pager；宽屏左舞台/右面板；截图见 `docs/screenshots/`。Android 1.0 视频详情仍为旧纵向布局，迁移待做。
 - 架构：单 Activity，Navigation 3，手工依赖注入（`AppContainer`）。`feature:*` 不直接依赖 `core:network`、`core:database`、`core:datastore`，feature 之间不相互依赖。纯 JVM core 为 `core:model`、`core:common`、`core:network`、`core:player`、`core:danmaku`。默认不引入 WebView。
 - 依赖规则由根任务 `architectureCheck` 检查。
+- 性能（2026-12-23）：启动壳先出帧，仓库与 ImageLoader 后台预热；列表移出 `BoxWithConstraints`；播放器位置/字幕按叶子流订阅，位置事件带 epoch 防旧快照串页；具备帧耗时 benchmark 与拆分后的 Baseline/Startup Profile 生成器。构建、模拟器测量与未验证项见 `docs/performance-2026-12-23.md`。
 
 ## 功能状态
 
@@ -18,7 +20,7 @@ Bilibili 第三方 Android 客户端，Kotlin + Jetpack Compose + Material 3 Exp
 | 首页推荐/热门、继续观看（横向 16:10 封面卡）、下拉刷新 | 已实现，带单测；紧凑顶栏搜索胶囊与无边框视频卡已模拟器查看 |
 | 搜索（历史、建议、结果 Tab） | 已实现，带单测 |
 | 动态流 | 已实现，带单测；点赞/转发写端点默认 gated |
-| 视频详情、DASH Media3 播放器、手势、画质切换、字幕、PiP | 代码已实现，带单测；详情统计/UP/操作条与播放器控件已模拟器查看，DASH 播放与弹幕已跑通，真机与实网未验证 |
+| 视频详情、DASH Media3 播放器、手势、画质切换、字幕、PiP | 代码已实现，带单测；详情统计/UP/操作条与播放器控件已模拟器查看，DASH 播放与弹幕已跑通，真机与实网未验证；Android 仍为旧纵向详情布局，v3 简介/评论/推荐分页与左舞台/右面板仅完成设计原型，待迁移 |
 | 播放控制（倍速面板 0.5–2.0x、记住倍速、键盘快捷键、控件自动隐藏） | 已实现，带单测；模拟器已查看 SpeedSheet 与跨视频记住倍速，硬件键盘手感未验证 |
 | 自研弹幕引擎与 Compose 覆盖层、弹幕设置 | 已实现，带单测；未实网验证 |
 | 时间轴标记与空降（view_points、本地密度、SponsorBlock 兼容节点，默认节点留空） | 已实现，带单测；未实网验证 |
@@ -95,14 +97,17 @@ Windows 下可在 Git Bash 或 WSL 中使用上述命令；在 PowerShell 或 CM
 - [docs/bilibili-client-research.md](docs/bilibili-client-research.md)：B 站客户端与技术方案调研
 - [docs/research-2026-12-22/](docs/research-2026-12-22/)：BiliPai、登录与 PGC、空降与 CDN 调研
 - [docs/implementation-status.md](docs/implementation-status.md)：模块、里程碑与 DAG 票据的实际落地状态
+- [docs/design-preview.html](docs/design-preview.html)：v3 交互设计预览（自包含 HTML，非 Android 原生实现）
+- 设计预览截图：[手机评论](docs/screenshots/phone-comments.webp)、[手机推荐](docs/screenshots/phone-related.webp)、[平板](docs/screenshots/tablet.webp)、[桌面](docs/screenshots/desktop.webp)
 
-参考对齐：Bilby（16:10 封面、统一 PaneSheet、零红点、播放器深色 chrome）、BiliPlus（倍速面板与记住倍速）、Orbit（焦点描边、键盘快捷键、控件自动隐藏与切换回滚）、BiliPai（首页/视频控制/我的/设置布局对照）、meticha/material-3-expressive-catalog（M3 1.5.0 组件 API 核对）只采用行为、布局与交互原则；不采纳液态玻璃、逐封面取色、双 UI 风格、Orbit 焦点 1.035 放大/3dp 描边、myBV 6 项底栏与 bilimiao emoji 标题；Bilume 保留五档宽度、现有导航外壳、Reduce Motion 与系统字体。
+参考对齐：Bilby（16:10 封面、统一 PaneSheet、零红点、播放器深色 chrome、视频页左深色舞台 + 右侧 tabs/pager）、BiliPlus（倍速面板与记住倍速、增强不抢原层级）、Orbit（焦点描边、键盘快捷键、控件自动隐藏与切换回滚）、BiliPai（首页/视频控制/我的/设置布局对照）、meticha/material-3-expressive-catalog（M3 1.5.0 组件 API 核对）、M3E-Skills 1.10.0（baseline 2026-12-18；Secondary Tabs、动效与 Reduce Motion 规格）、Android Skills（`jetpack-compose-performance`、`adaptive`、`material-design`）只采用行为、布局与交互原则；不采纳液态玻璃、逐封面取色、双 UI 风格、Orbit 焦点 1.035 放大/3dp 描边、myBV 6 项底栏与 bilimiao emoji 标题；Bilume 保留五档宽度、现有导航外壳、Reduce Motion 与系统字体。
 
 ## 未验证与限制
 
 - 模拟器已验证（AVD CampusRun_API36，API 36、1080x2400、420dpi、zh-CN）：安装最新 dev APK；首页（搜索胶囊 + 无边框列表 + 继续观看）、我的游客态（账号卡 + 我的服务 2×2）、设置（分组图标 + 56dp 行）、视频详情（统计/UP/操作条/播放器控件）正常，logcat 无 FATAL；800dp（1600x2560、320dpi）与 1100dp（2200x2560、320dpi）宽屏下首页 2 列/多列无边框网格、Rail、我的游客布局正常；200% 字体缩放首页渲染无崩溃；`animator_duration_scale=0` Reduce Motion 下我的/首页无崩溃（随后恢复默认）。
 - 真机与实网未验证：真机硬件键盘焦点与快捷键手感、真实账号登录与扫码确认/写操作、T26 PGC/私信/弹幕发送、DASH 真机硬解、AV1/HEVC/HDR、Surface、PiP、手势、字幕、音量全流程、CDN 优选、时间轴标记与自动跳过、弹幕绘制、b23.tv 短链解析、macrobenchmark、TalkBack 全量朗读、200% 全页面逐页检查。真实 B 站接口在 2026-01-25 之后可能变化，当前未用真实账号冒烟。
 - 本轮 UI 完整化已接入：`:app` 的 `NavDisplay` sharedAxisX/fade/predictive back 转场（Reduce Motion 150ms fade）、`BilumeSnackbarHost`、响应式 Reduce Motion 监听、骨架脉动、Wavy 进度、官方 BottomSheet 形状与 DragHandle、ToggleButton 替换 FilterChip、Login Tab 动效与统一 Dialog/输入框形状；未接入：封面/标题 shared bounds 共享元素、WideNavigationRail 展开/收起。
+- 视频页 v3 交互设计已用 HTML 原型验证（390×844、1280×800、1680×1000、430px 窄屏，0 console/pageerror；键盘翻页、Reduce Motion、截图放大已检查），但 Android `feature:video` 仍是旧纵向详情布局，二次标签 + 横向 pager、左舞台/右面板与传输控制条未迁移；差距与 T27 迁移任务见 `docs/implementation-status.md` 与 `docs/technical-design.md`。
 - T26 契约未冻结：番剧、私信、弹幕发送，以及评论发送、评论点赞/点踩、视频点赞/投币/收藏/关注、稍后再看远端同步，默认返回类型化失败或显示占位状态。
 - 原生极验门禁未通过：`NativeGeetestSolver` 默认返回 `Unsupported`，密码与短信登录不可用；未实现 WebView 回退。
 - Baseline Profile 与启动宏基准：Baseline/Startup Profile 已生成并随 release 打包；`:benchmarks` 编译通过，但未运行 macrobenchmark，启动、滚动与起播收益未测量。仓库没有 CI 流水线。

@@ -65,8 +65,12 @@ fun BilumeTheme(
         if (useDynamic) BilumeColors.harmonize(rawScheme, contrast) else rawScheme
     }
     val widthClass = rememberBilumeWidthClass()
+    val systemReduceMotion = rememberSystemReduceMotion()
 
-    CompositionLocalProvider(LocalBilumeWidthClass provides widthClass) {
+    CompositionLocalProvider(
+        LocalBilumeWidthClass provides widthClass,
+        LocalSystemReduceMotion provides systemReduceMotion,
+    ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = motionScheme,

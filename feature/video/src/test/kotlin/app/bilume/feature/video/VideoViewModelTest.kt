@@ -22,6 +22,7 @@ import app.bilume.core.datastore.TimelinePreferences
 import app.bilume.core.datastore.VideoQuality
 import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuMode
+import app.bilume.core.danmaku.DanmakuProtocolConfig
 import app.bilume.core.navigation.VideoRoute
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlayerState
@@ -36,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -74,13 +76,50 @@ class VideoViewModelTest {
 
     private val route = VideoRoute("BV1test00001", page = 1)
 
-    private fun createViewModel(h: VideoTestHarness, route: VideoRoute = this.route): VideoViewModel =
-        VideoViewModel(route, h.dependencies)
+    private fun createViewModel(
+        h: VideoTestHarness,
+        route: VideoRoute = this.route,
+        positionDispatcher: TestDispatcher = mainRule.dispatcher,
+    ): VideoViewModel = VideoViewModel(route, h.dependencies, positionDispatcher)
 
     private fun releaseViewModel(vm: VideoViewModel) {
         val method = ViewModel::class.java.getDeclaredMethod("onCleared")
         method.isAccessible = true
         method.invoke(vm)
+    }
+
+    private fun settlePosition(mainDispatcher: TestDispatcher, positionDispatcher: TestDispatcher) {
+        repeat(4) {
+            mainDispatcher.scheduler.advanceUntilIdle()
+            positionDispatcher.scheduler.advanceUntilIdle()
+        }
+        mainDispatcher.scheduler.advanceUntilIdle()
+    }
+
+    private fun sponsorMark(startMs: Long = 270_000L, endMs: Long = 290_000L) = TimelineMark(
+        startMs = startMs,
+        endMs = endMs,
+        kind = TimelineMarkKind.Sponsor,
+        label = "赞助",
+        source = TimelineMarkSource.SponsorBlock,
+    )
+
+    private fun autoSkipHarness(mark: TimelineMark): VideoTestHarness {
+        val harness = VideoTestHarness(
+            settings = FakeSettingsRepository(
+                AppPreferences(timeline = TimelinePreferences(autoSkipCategories = setOf(SkipCategory.Sponsor))),
+            ),
+        )
+        harness.resolver.handler = {
+            AppResult.Success(
+                ResolvedPlayback(
+                    media = PlayableMedia.Progressive("https://example.invalid/v.mp4", audioUrl = null),
+                    durationMs = 600_000L,
+                    timelineMarks = listOf(mark),
+                ),
+            )
+        }
+        return harness
     }
 
     @Test
@@ -766,6 +805,47 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `position updates switch danmaku segment and prefetch only when key changes`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        advanceUntilIdle()
+        val initialPrefetches = h.danmaku.prefetchCalls.size
+
+        h.engine.emitPosition(1_000L)
+        advanceUntilIdle()
+        val afterFirstTick = h.danmaku.prefetchCalls.size
+        assertEquals(initialPrefetches + 1, afterFirstTick)
+        assertEquals(1001L, h.danmaku.prefetchCalls.last().cid)
+        assertEquals(0, vm.currentDanmakuSegment.value)
+
+        h.engine.emitPosition(2_000L)
+        advanceUntilIdle()
+        assertEquals(afterFirstTick, h.danmaku.prefetchCalls.size)
+
+        val nextSegmentItem = Danmaku(
+            id = 2L,
+            progressMs = 370_000,
+            mode = DanmakuMode.Scroll,
+            content = "next",
+        )
+        h.danmaku.emitCache(mapOf(1 to listOf(nextSegmentItem)))
+        advanceUntilIdle()
+
+        h.engine.emitPosition(DanmakuProtocolConfig.SEGMENT_DURATION_MS + 1_000L)
+        advanceUntilIdle()
+
+        assertEquals(1, vm.currentDanmakuSegment.value)
+        assertEquals(afterFirstTick + 1, h.danmaku.prefetchCalls.size)
+        assertTrue(
+            h.danmakuSend.reconcileCalls.any { (cid, items) ->
+                cid == 1001L && items == listOf(nextSegmentItem)
+            },
+        )
+    }
+
+    @Test
     fun `timeline marks expose skip button and auto skip only when opted in`() = runTest(mainRule.dispatcher) {
         val sponsor = TimelineMark(
             startMs = 10_000L,
@@ -868,6 +948,118 @@ class VideoViewModelTest {
 
         assertEquals(1, h.engine.releaseCalls)
         assertTrue(vm.playerState.value is PlayerState.Released)
+    }
+
+    @Test
+    fun `stale position before page switch does not prefetch or auto skip during history wait`() =
+        runTest(mainRule.dispatcher) {
+            val sponsor = sponsorMark()
+            val h = autoSkipHarness(sponsor)
+            val events = mutableListOf<VideoEvent>()
+            val positionDispatcher = StandardTestDispatcher(scheduler = TestCoroutineScheduler())
+            val vm = createViewModel(h, positionDispatcher = positionDispatcher)
+            val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+            advanceUntilIdle()
+            h.engine.emitReady()
+            settlePosition(mainRule.dispatcher, positionDispatcher)
+            h.nowMs = 280_000L
+            val prefetchesBefore = h.danmaku.prefetchCalls.size
+
+            // 旧条目的位置在 positionDispatcher 上排队，尚未交给主线程归约。
+            h.engine.emitPosition(275_000L)
+            runCurrent()
+
+            val gate = CompletableDeferred<Unit>()
+            h.history.loadProgressGate = gate
+            vm.selectPage(testDetail().pages[1])
+            runCurrent()
+            assertEquals(1002L, vm.uiState.value.selectedCid)
+            assertEquals(0, vm.currentDanmakuSegment.value)
+
+            // 新分 P 仍挂起在历史进度读取时，旧位置事件到达主线程必须被丢弃。
+            positionDispatcher.scheduler.advanceUntilIdle()
+            mainRule.dispatcher.scheduler.advanceUntilIdle()
+            assertTrue(h.engine.seekCalls.isEmpty())
+            assertEquals(prefetchesBefore, h.danmaku.prefetchCalls.size)
+            assertFalse(events.contains(VideoEvent.Message("已跳过：赞助")))
+            assertNull(vm.skippableMark.value)
+
+            gate.complete(Unit)
+            settlePosition(mainRule.dispatcher, positionDispatcher)
+            assertEquals(1002L, h.resolver.requests.last().cid)
+            assertEquals(2, h.engine.loaded.size)
+
+            h.engine.emitReady()
+            settlePosition(mainRule.dispatcher, positionDispatcher)
+            h.engine.emitPosition(275_000L)
+            settlePosition(mainRule.dispatcher, positionDispatcher)
+            assertTrue(h.engine.seekCalls.contains(290_000L))
+            assertTrue(h.danmaku.prefetchCalls.any { it.cid == 1002L })
+            assertTrue(events.contains(VideoEvent.Message("已跳过：赞助")))
+            collector.cancel()
+        }
+
+    @Test
+    fun `stale position before quality reload does not prefetch or auto skip`() = runTest(mainRule.dispatcher) {
+        val h = autoSkipHarness(sponsorMark())
+        val positionDispatcher = StandardTestDispatcher(scheduler = TestCoroutineScheduler())
+        val vm = createViewModel(h, positionDispatcher = positionDispatcher)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        settlePosition(mainRule.dispatcher, positionDispatcher)
+        h.nowMs = 280_000L
+        val prefetchesBefore = h.danmaku.prefetchCalls.size
+
+        h.engine.emitPosition(275_000L)
+        runCurrent()
+        vm.selectQuality(VideoQuality.P720)
+        positionDispatcher.scheduler.advanceUntilIdle()
+        mainRule.dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(h.engine.seekCalls.isEmpty())
+        assertEquals(prefetchesBefore, h.danmaku.prefetchCalls.size)
+        assertNull(vm.skippableMark.value)
+        assertEquals(VideoQuality.P720, vm.uiState.value.selectedQuality)
+        assertEquals(VideoQuality.P720.qn, h.resolver.requests.last().qn)
+
+        h.engine.emitReady()
+        settlePosition(mainRule.dispatcher, positionDispatcher)
+        h.engine.emitPosition(276_000L)
+        settlePosition(mainRule.dispatcher, positionDispatcher)
+        assertTrue(h.engine.seekCalls.contains(290_000L))
+        assertTrue(h.danmaku.prefetchCalls.size > prefetchesBefore)
+    }
+
+    @Test
+    fun `stale position before codec reload does not prefetch or auto skip`() = runTest(mainRule.dispatcher) {
+        val h = autoSkipHarness(sponsorMark())
+        val positionDispatcher = StandardTestDispatcher(scheduler = TestCoroutineScheduler())
+        val vm = createViewModel(h, positionDispatcher = positionDispatcher)
+        advanceUntilIdle()
+        h.engine.emitReady()
+        settlePosition(mainRule.dispatcher, positionDispatcher)
+        h.nowMs = 280_000L
+        val prefetchesBefore = h.danmaku.prefetchCalls.size
+
+        h.engine.emitPosition(275_000L)
+        runCurrent()
+        vm.setCodecPreference(CodecPreference.Avc)
+        // 先让设置写入与重载在主线程完成，再让排队的旧位置事件在位置线程归约。
+        mainRule.dispatcher.scheduler.advanceUntilIdle()
+        positionDispatcher.scheduler.advanceUntilIdle()
+        mainRule.dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(h.engine.seekCalls.isEmpty())
+        assertEquals(prefetchesBefore, h.danmaku.prefetchCalls.size)
+        assertNull(vm.skippableMark.value)
+        assertEquals(CodecPreference.Avc, vm.uiState.value.codecPreference)
+        assertEquals(2, h.engine.loaded.size)
+
+        h.engine.emitReady()
+        settlePosition(mainRule.dispatcher, positionDispatcher)
+        h.engine.emitPosition(276_000L)
+        settlePosition(mainRule.dispatcher, positionDispatcher)
+        assertTrue(h.engine.seekCalls.contains(290_000L))
     }
 
     @Test

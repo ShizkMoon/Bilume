@@ -34,6 +34,7 @@ import app.bilume.core.player.ResolvedPlayback
 import app.bilume.core.player.SubtitleCue
 import app.bilume.core.player.TimelineMark
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -280,11 +281,13 @@ data class ProgressReport(
 
 class FakeHistoryStore : PlaybackHistoryStore {
     var storedProgress: Long? = null
+    var loadProgressGate: CompletableDeferred<Unit>? = null
     val loadCalls = mutableListOf<Pair<String, Long>>()
     val reports = mutableListOf<ProgressReport>()
 
     override suspend fun loadProgress(bvid: String, cid: Long): Long? {
         loadCalls += bvid to cid
+        loadProgressGate?.await()
         return storedProgress
     }
 
@@ -358,6 +361,7 @@ class FakeDanmakuPort : DanmakuPort {
 class FakeDanmakuSendPort : DanmakuSendPort {
     private val states = MutableStateFlow<Map<Long, DanmakuSendState>>(emptyMap())
     val draftUpdates = mutableListOf<DanmakuDraft>()
+    val reconcileCalls = mutableListOf<Pair<Long, List<Danmaku>>>()
     var clearDraftCalls: Int = 0
     var submitCalls: Int = 0
     var submitHandler: suspend (Long, String, Int, DanmakuMode) -> AppResult<PendingDanmaku> = { cid, content, progress, mode ->
@@ -401,7 +405,10 @@ class FakeDanmakuSendPort : DanmakuSendPort {
 
     override fun cancel(cid: Long) = Unit
 
-    override fun reconcileSegment(cid: Long, serverItems: List<Danmaku>): List<Danmaku> = serverItems
+    override fun reconcileSegment(cid: Long, serverItems: List<Danmaku>): List<Danmaku> {
+        reconcileCalls += cid to serverItems
+        return serverItems
+    }
 
     override fun setCharLimit(cid: Long, limit: Int?) = Unit
 

@@ -357,7 +357,7 @@ private fun ConversationPane(
                 contentPadding = PaddingValues(vertical = BilumeSpacing.ListItemGap),
                 verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
             ) {
-                items(content.items, key = { it.sessionId }) { item ->
+                items(content.items, key = { it.sessionId }, contentType = { "conversation" }) { item ->
                     ConversationRow(
                         item = item,
                         selected = selectedSessionId != null && item.sessionId == selectedSessionId,

@@ -1,0 +1,155 @@
+## 2. 首页
+
+首页的骨架布局与 DESIGN 对齐，最大差距集中在规范冲突尚未收口、CJK 排版校正未落地，以及同一错误在整页、行内条与 Snackbar 三套反馈间重复出现。
+
+证据边界：以下为 2026-12-23 源码静态读取，未上机截图。动态色实际对比度、TalkBack 朗读顺序、200% 字号下的布局、下拉刷新默认指示器的 200ms 门控、预测返回动画均未验证；文中「推导」数值由源码常量换算。
+
+### 2.1 空间与构成对比
+
+| 部位 | 现状（数值+证据 路径:行号） | 规范目标（DESIGN.md/MD3E 数值+出处） | 优秀参考（Bilby/Orbit 等做法+出处） | 差距 |
+|---|---|---|---|---|
+| 页宽与内容上限 | feed 最大宽 1280dp 居中；水平页边距 Compact 16dp、其余 24dp；纵向 12dp（`feature/home/src/main/kotlin/app/bilume/feature/home/HomeScreen.kt:631-637`；`core/designsystem/src/main/java/app/bilume/core/designsystem/BilumeWidthClass.kt:35-37`） | 页面边距 16/24 两档，feed 1280dp 居中（`DESIGN.md:57,62`）；MD3 边距同为 16/24，内容最大宽无固定 dp（`lane-md3spec.md` §1.2-1.3） | 16dp 屏边距，内容上限按类型分 1040/720/480dp（`lane-bilby.md` §1） | 达标。Bilume 用单一 1280dp feed 上限，Bilby 按内容类型分档。 |
+| 顶栏高度与动作 | `TopAppBar` 最小 64dp；头像 `BilumeIconButton(tonal)` 48dp，contentDescription“我的”；actions 12dp 占位（`HomeScreen.kt:344-383`） | MD3 Small app bar 高 64dp、leading 目标 48dp、图标 24dp（`lane-md3spec.md` §3）；DESIGN 要求 64dp 紧凑顶栏（`DESIGN.md:88`） | — | 达标。 |
+| 顶栏滚动层级 | 普通态与 scrolled 态容器均为 `surface`，滚动无色变（`HomeScreen.kt:353-356`） | 滚动后容器从 `surface` 切到 `surfaceContainer`（`lane-md3spec.md` §3） | — | P2。滚动全程无层级变化，内容与顶栏缺少分界。 |
+| 搜索胶囊高度 | `HomeSearchPillHeight = 56.dp`（`HomeScreen.kt:109`） | DESIGN 首页顶栏条写 48dp（`DESIGN.md:88`）、搜索条写 56dp（`DESIGN.md:177`）；PRD HOME-09 写 48dp（`docs/PRD.md:81`）；MD3 search bar 高 56dp（`lane-md3spec.md` §9.2） | — | P1。文档自身 48/56 冲突；实现取 56dp，与 MD3 一致，与 `DESIGN.md:88`、PRD 冲突。 |
+| 搜索胶囊构成与语义 | `CircleShape`、`surfaceContainerHigh`、`onSurfaceVariant`，水平内边距 24dp，图标 24dp、图文间距 12dp，`bodyLarge`，最大宽 720dp，按压缩放 0.985；容器 `contentDescription="搜索视频、UP 主"` 与可见文本同串；未接 `bilumeFocusBorder`（`HomeScreen.kt:109-113,391-426`） | DESIGN 圆胶囊、`surfaceContainerHigh`、未聚焦 24dp 内边距、最大宽 720dp、0.985（`DESIGN.md:177`）；MD3 容器 56dp、hint `onSurfaceVariant`（`lane-md3spec.md` §9.2）；相邻可见文字时图标语义置空（`lane-md3spec.md` §10） | Bilby 相邻可见文字的图标 `contentDescription = null`（`lane-bilby.md` §10） | P1。容器语义与可见文字重复，TalkBack 读序未验证；键盘焦点无统一描边。宽屏左对齐（`HomeScreen.kt:368-378`）未确认，记 P2。 |
+| 标签行 | `PrimaryTabRow` 2 项，最小高 48dp；选中 `titleSmallEmphasized`+`primary`，未选 `titleSmall`+`onSurfaceVariant`；切换用 `AnimatedContent` 横向 width/4 加 fade（`HomeScreen.kt:431-463,289-308`） | Primary tab 纯文字高 48dp、3dp 指示条、选中 `primary`（`lane-md3spec.md` §4）；M3E 固定 tab 2–5 项、不销毁内容状态（`lane-m3e.md` §2.9）；DESIGN 保留推荐/热门 `PrimaryTabRow`（`DESIGN.md:88`） | — | 达标。`SaveableStateProvider` 保留各 Tab 状态（`HomeScreen.kt:309-310`）。 |
+| Feed 列数阶梯 | Compact 1、Medium 2、Expanded 3、Large 4、XL 5，`GridCells.Fixed`（`HomeScreen.kt:132-139,631-632`） | DESIGN 同阶梯，要求不用 `GridCells.Adaptive`（`DESIGN.md:83`）；MD3 未给网格列数（`lane-md3spec.md` §1.2） | Bilby 按最小格宽 164dp 反算列数（`lane-bilby.md` §1） | 达标于 DESIGN；P2。固定档位不约束单元格最大宽，600dp 两列时单卡约 270dp（推导）。 |
+| Feed 间距 | 横向 16/24dp、纵向 12dp；横纵排列均为 `spacedBy(12dp)`（`HomeScreen.kt:637-639`） | 列表项间距 12dp（`DESIGN.md:57`）；MD3 `space150 = 12dp`（`lane-md3spec.md` §1.2） | Bilby Cozy 12dp（`lane-bilby.md` §1） | 达标。 |
+| 视频卡容器形状 | Grid/List 均用 `shapes.largeIncreased` 20dp；骨架同值（`core/ui/src/main/java/app/bilume/core/ui/VideoCard.kt:108,154`；`core/ui/src/main/java/app/bilume/core/ui/Skeleton.kt:45,67`） | 首页 feed 视频卡要求 `shapes.large` 16dp（`DESIGN.md:83`；`docs/PRD.md:78`）；DESIGN 卡片默认又写 `largeIncreased` 20dp（`DESIGN.md:53`） | Bilby 封面圆角列表 10dp、宽屏网格 14dp（`lane-bilby.md` §1） | P1。规范两处冲突，实现取 20dp，16/20 待定。 |
+| 视频卡组合与文字 | 透明 `BilumeCard`、内边距 0；16:10 封面 `shapes.medium` 12dp；时长角标 `0x99000000`+白字 `labelSmallEmphasized` tnum，内缩 6dp；Grid 标题 `titleSmallEmphasized`，List 封面 136dp、标题 `titleMediumEmphasized`；UP `labelMediumEmphasized`，播放量 `bodySmallEmphasized` tnum（`VideoCard.kt:105-229,157-216,287-291`） | DESIGN：List 标题 `titleMediumEmphasized`，UP `labelMedium`，播放量 `bodySmall` tabular，封面 16:10/12dp，角标内缩 6dp（`DESIGN.md:83`）；Grid 标题未规定 | Bilby 16:10 封面、ListCoverWidth 128dp、元信息分隔用两空格而非“·”（`lane-bilby.md` §1） | P1。UP 与播放量用了 emphasized 变体，超出 DESIGN；Grid 标题 14sp/700 与 List 16sp/700 两种口径。List 封面 136 与 Bilby 128 的差异由 DESIGN 定了 136。 |
+| CJK 排版校正 | `val BilumeTypography: Typography = Typography()`，无字重、字距、`includeFontPadding` 覆盖（`core/designsystem/src/main/java/app/bilume/core/designsystem/BilumeTheme.kt:24`） | DESIGN 要求 display/headline/title/label emphasized 600、body emphasized 500、中文 `letterSpacing=0`、小字号行高 +1–2sp、`includeFontPadding=false`（`DESIGN.md:44-46`）；MD3 emphasized 规则为 400→500、500/700→700（`lane-md3spec.md` §5.2） | Bilby 同值 600/500，`letterSpacing=0`（label 保留），行高 +2sp，`includeFontPadding=false`（`lane-bilby.md` §5） | P1。默认 M3 的 title/label emphasized 落到 700，超过 DESIGN 的 600，全站标题与元信息字重偏重。 |
+| 继续观看卡 | 区块标题 `titleMediumEmphasized`；卡宽 Compact 300dp、非 Compact 340dp，上限为屏宽减水平页边距；`surfaceContainerLow`+`largeIncreased`，内边距 16dp；封面 128dp、16:10；标题 `titleMediumEmphasized`、minLines=2；UP `labelMedium`；进度外层容器 10dp，`LinearWavyProgressIndicator` `primary`/`surfaceContainerHighest`，Reduce Motion 退回 4dp `LinearProgressIndicator`（`HomeScreen.kt:114,698-833`） | DESIGN 要求 4dp 进度条，不显示“已看 XX%”（`DESIGN.md:83`）；M3E wavy 线性 token：轨道与激活厚度 4dp、`WaveHeight` 10dp、振幅 3dp、轨道色 `secondaryContainer`（`lane-m3e.md` §2.7） | — | P1。10dp 容器与 DESIGN 的 4dp 冲突，但与 M3E `WaveHeight` 10dp 对齐；轨道色用 `surfaceContainerHighest`，偏离 M3E 的 `secondaryContainer`。 |
+| 骨架屏 | `SkeletonGrid` 用 `Column`（非 Lazy），Compact 6 行、其余 3 行；卡透明、封面 `medium`；标题条高 0.7×lineHeight，meta 条 0.75×；卡形状 `largeIncreased`；脉动 900ms、alpha 1.0→0.6，Reduce Motion 静态（`HomeScreen.kt:555-569`；`Skeleton.kt:37-143,158-183`；`core/designsystem/src/main/java/app/bilume/core/designsystem/BilumeFeedback.kt:46-73`） | DESIGN 要求 tonal skeleton 900ms 克制脉动、Reduce Motion 静态（`DESIGN.md:164`） | Bilby 加载指示器 200ms 内不闪（`lane-bilby.md` §7） | P2。形状继承 20dp 冲突；加载态不可滚动，无法下拉刷新；200ms 门控未实现。 |
+| 错误呈现与重试 | 无数据整页 `StatusPage`；有数据用行内 `RefreshErrorBanner`（`surfaceContainerLow`+`error` 文本+`TextButton`）；每次 refreshError 同时发长时 Snackbar+“重试”（`HomeScreen.kt:185-198,512-527,653-666,836-870`） | Snackbar 用于瞬时失败或可撤销操作，持续错误用页内 inline banner（`DESIGN.md:181`）；空/错/离线需图标+标题+行动文案+按钮（`DESIGN.md:180`）；错误用 liveRegion（`DESIGN.md:197`） | Bilby 空/错态只陈述事实、不放导流按钮（`lane-bilby.md` §7） | P1。同一错误同时出现 Snackbar 与 banner/整页两种；行内重试用裸 `TextButton`，与搜索页的 `BilumeButton` 分裂。 |
+| 空态 | `Empty(title="还没有内容", description="下拉刷新或稍后再试")`，`onRetry = null`（`HomeScreen.kt:529-536`） | 空/错/离线为 40dp 图标+标题+一句可行动文案+重试/行动按钮，`actionLabel` 可选（`DESIGN.md:180`） | Bilby 空/错态不放“去逛逛”等导流（`lane-bilby.md` §7） | P1。无可点按钮，只能下拉刷新；与 Bilby 的无导流原则不一致，需确认保留文案式空态还是补按钮。 |
+| 列表尾与分页 | 加载更多最小高 56dp，语义“正在加载更多”；失败“加载更多失败”+`TextButton("重试")`；到底“没有更多了”`labelMedium`、48dp（`HomeScreen.kt:872-921`） | 进度条提供可读值（`DESIGN.md:197`） | — | P1。重试按钮未走 `BilumeButton`，无形状 morph 与统一焦点描边；其余达标。 |
+| 刷新与预取 | `PullToRefreshBox` 默认指示器；最后可见索引触发 `onVisibleItemChanged`；PRD 要求的最后 8 项预取距离由 pager 决定，未验证（`HomeScreen.kt:494-498,617-628`；`docs/PRD.md:75-76`） | 下拉刷新用 `PullToRefreshBox`+M3E `LoadingIndicator`，200ms 内不闪现（`DESIGN.md:157`） | Bilby 加载 200ms 内不闪指示器（`lane-bilby.md` §7） | P1/未验证。默认指示器是否满足 200ms 门控无证据；骨架态不可下拉。 |
+| 尺寸 token 化 | HomeScreen.kt 有 27 个 dp 字面量（`lane-shell.md` §11） | 4dp 基线，间距走 token（`DESIGN.md:57`；`BilumeFeedback.kt:102-122`） | Bilby 六档命名尺寸，不写裸 dp（`lane-bilby.md` §1） | P2。尺寸散落，调整基线需逐处改。 |
+
+### 2.2 人机交互逻辑对比
+
+| 交互点 | 现状行为（证据） | 直觉/规范预期 | 优秀参考 | 差距 |
+|---|---|---|---|---|
+| 入口点击 | 头像 → 个人页；搜索胶囊 → `SearchRoute`（`app/src/main/kotlin/app/bilume/navigation/RootScreen.kt:40-45`） | 一级入口单次点击到达，符合 DESIGN 根页顶栏（`DESIGN.md:88`） | Bilby 把搜索列为顶层目的地（`lane-bilby.md` §7） | 达标。Bilume 搜索为二级路由，返回回首页。 |
+| 搜索胶囊焦点 | `Surface(onClick)` 加按压缩放，未接 `bilumeFocusBorder`；`bilumeInitialFocus` 全仓 0 调用（`HomeScreen.kt:391-401`；`core/designsystem/src/main/java/app/bilume/core/designsystem/BilumeFocus.kt:72-88`） | 所有可交互元素有可见焦点；键盘进入页面有确定首焦点（`DESIGN.md:196`；`lane-md3spec.md` §10） | Orbit 仅在键盘模式请求首焦点，焦点用 2dp primary 边框（`lane-refs.md` §2） | P1。默认 indication 是否可见未验证，搜索胶囊无统一描边。 |
+| 键盘首焦点 | 首页无显式 `bilumeInitialFocus`；卡片/按钮有 2dp primary 焦点描边，Tab 依赖 M3 默认（`HomeScreen.kt` 全文无相关调用；`core/designsystem/src/main/java/app/bilume/core/designsystem/BilumeCard.kt:61-65`） | 首焦点落在顶栏 leading 或首个可交互项（`lane-md3spec.md` §3、§10） | Orbit 键盘模式用 `withFrameNanos` 后请求焦点（`lane-refs.md` §2） | P1。键盘用户进入首页的落点未定义。 |
+| 标签切换 | 首次进入懒加载；已加载 Tab 保留列表，`SaveableStateProvider` 保留状态（`HomeScreen.kt:310-320`） | 切换分区不销毁内容状态（`lane-m3e.md` §2.9） | — | 达标。 |
+| 下拉刷新 | 下拉刷新当前 Tab；成功回第一页，失败保留旧列表并显示 inline banner（`HomeScreen.kt:494-498`；`feature/home/src/main/kotlin/app/bilume/feature/home/HomeViewModel.kt:91-96,157-177`） | 刷新不阻塞滚动，失败保留旧内容（`DESIGN.md:157`） | Bilby 200ms 内不闪指示器（`lane-bilby.md` §7） | 达标。错误重复提示见下一行。 |
+| 刷新失败反馈 | 无数据走整页错误，有数据走 banner；每次 refreshError 另发长时 Snackbar+重试（`HomeScreen.kt:185-198,512-527,653-666`） | Snackbar 只用于瞬时失败或可撤销操作，持续错误走页内 banner（`DESIGN.md:181`） | — | P1。同一次失败同时占两处，用户需判断以哪条为准。 |
+| 重试入口 | 整页、banner、Snackbar action、加载更多四处均可重试，按钮组件分别为 `StatusPage` 默认、`TextButton`、Snackbar action、`TextButton`（`HomeScreen.kt:185-198,512-527,836-870,893-906`） | 错误状态统一提供重试按钮（`DESIGN.md:180`） | — | P1。同一动作的按钮形态和焦点样式不统一。 |
+| 空态动作 | 只有“下拉刷新或稍后再试”文案，无按钮（`HomeScreen.kt:529-536`） | 提供可行动文案与重试/行动按钮（`DESIGN.md:180`） | Bilby 空/错态不放导流（`lane-bilby.md` §7） | P1。无可点动作，依赖手势。 |
+| 继续观看进度可读性 | 只画进度条，无“已看 XX%”文本；进度值语义未验证（`HomeScreen.kt:739-803`） | 进度条提供可读值（`DESIGN.md:197`） | — | P1/未验证。TalkBack 是否读出进度值无证据。 |
+| 列表到详情的连续性 | `NavDisplay` 只有 shared axis X，无封面/标题 shared bounds（`lane-shell.md` §6-1；`DESIGN.md:149-150`） | 列表→视频详情做 shared bounds，返回反向（`DESIGN.md:149-150`） | — | P1。点击视频卡时封面与标题没有位置延续。 |
+| 返回行为 | 首页无 `BackHandler`，由 Navigation3 处理；预测返回动画未验证（`HomeScreen.kt` 全文无 BackHandler） | 预测返回可中断，逐级退出（`DESIGN.md:150`） | — | 未验证。 |
+| 视频卡点击语义 | 整卡可点，时长角标无 contentDescription；是否合并语义由卡片决定，TalkBack 结果未验证（`VideoCard.kt:103-110,229-236`） | 整卡合并语义并给出可读时长（`DESIGN.md:197`） | Bilby 相邻可见文字图标语义置空（`lane-bilby.md` §10） | 未验证。 |
+
+### 2.3 视觉引导与轻重
+
+内容态的第一落点是 feed 封面。16:10 大图加右下角时长胶囊构成最强色块与最大面积，符合选视频的任务；加载态由 `surfaceContainerHigh` 骨架条承接，顶栏搜索胶囊 56dp 是首屏唯一的大容器，内容出现后退为第二层级。
+
+字重层级被默认 Typography 压平。标题 `titleSmallEmphasized`、UP `labelMediumEmphasized`、播放量 `bodySmallEmphasized` 全部走 M3 默认 emphasized，title/label 落到 700，而 DESIGN 目标为标题 600、元信息 `labelMedium` 500（`DESIGN.md:44-46`；`VideoCard.kt:132,205,213`）。Grid 标题 14sp/700 与 UP 12sp/700 只差 2sp，字重相同；播放量虽落到默认 500，也比 DESIGN 的 `bodySmall` 基线 400 重一档。
+
+继续观看区块比主 feed 更重。它的卡片带 `surfaceContainerLow` 底、20dp 圆角、16dp 内边距与 128dp 封面，主 feed 视频卡是透明容器（`HomeScreen.kt:741-775`；`DESIGN.md:83`）；区块标题与卡片标题又同为 `titleMediumEmphasized`。辅助区块先于主内容形成矩形色块，视线在首屏先停在继续观看。
+
+错误出现时同时有两处红色信号。行内 banner 用 `error` 文本的浅容器，底部 Snackbar 又重复同一错误与“重试”；两者同屏时，用户需要分辨哪条是持续状态（`HomeScreen.kt:185-198,653-666`）。首页 banner 用 `surfaceContainerLow` 底，搜索页行内错误用 `errorContainer` 底，同一类错误在两页的重量不同。
+
+空态与骨架的视觉语言克制。Empty 用 80dp `Sunny` 图标容器加 40dp 图标，居中排版（`core/designsystem/src/main/java/app/bilume/core/designsystem/BilumeStateMessage.kt:87,175-190`）；骨架用 900ms 1.0→0.6 脉动，未加额外装饰。问题不在装饰，而在空态缺少可点的行动按钮与骨架不可滚动。
+
+### 2.4 改进建议
+
+| 优先级 | 改进项 | 依据（规范/参考出处） | 验收方式 |
+|---|---|---|---|
+| P1 | 在 `BilumeTypography` 落地中文校正：display/headline/title/label emphasized 600、body emphasized 500、`letterSpacing=0`、小字号行高 +1–2sp、`includeFontPadding=false` | `DESIGN.md:44-46`；`lane-md3spec.md` §5.2；Bilby 同值实现（`lane-bilby.md` §5） | 单测断言 emphasized 字重、letterSpacing 与行高；200% 字号截图检查首页卡片标题/元信息及搜索用户行不截断。 |
+| P1 | 收口搜索胶囊高度：在 DESIGN 首页条、搜索条与 PRD HOME-09 中统一为同一值；若取 56dp，改 `DESIGN.md:88` 与 `docs/PRD.md:81` | `DESIGN.md:88,177`；`docs/PRD.md:81`；MD3 search bar 56dp（`lane-md3spec.md` §9.2） | 设计文档、PRD、单测断言、412dp 预览四处值一致；并在预览标出测量线。 |
+| P1 | 收口视频卡形状：统一 DESIGN 卡片默认与 feed 条目的 16/20dp 规则，再决定是否改 `VideoCard` 与 `Skeleton` | `DESIGN.md:53,83`；`docs/PRD.md:78`；实现 `VideoCard.kt:108,154`、`Skeleton.kt:45,67` | 代码、预览与规范只保留一个 token；截图量取卡片外角 16 或 20dp。 |
+| P1 | 对齐继续观看进度条：要么把 DESIGN 的 4dp 改为与 M3E wavy 一致的 10dp 容器/4dp 轨道，要么改回 4dp 直线；轨道色对齐 `secondaryContainer` | `DESIGN.md:83`；`lane-m3e.md` §2.7；实现 `HomeScreen.kt:114,805-833` | 真机截图量取波浪外包高度与轨道厚度；切换 Reduce Motion 后为 4dp 直线；深浅主题各一张。 |
+| P1 | 合并错误通道：有数据时只保留 inline banner，无数据只保留整页错误；去掉重复 Snackbar，或仅保留 Snackbar 并去掉 banner；重试统一用 `BilumeButton(Secondary)` | `DESIGN.md:180-181`；实现 `HomeScreen.kt:185-198,512-527,653-666,836-870` | 注入刷新失败：有数据时同屏只出现一种错误表面；按钮语义节点为 `FilledTonalButton`；键盘聚焦显示 2dp 描边。 |
+| P1 | 首页空态补可行动按钮（如“重新加载”），`onRetry` 接到刷新入口；若确定采用纯文案空态，在 DESIGN 里写明例外 | `DESIGN.md:180`；实现 `HomeScreen.kt:529-536`；Bilby 无导流原则（`lane-bilby.md` §7） | Empty 状态下找到 ≥48dp 可点按钮并触发刷新；截图确认按钮与描述间距清晰。 |
+| P1 | 加载态可下拉刷新，并给刷新指示器加 200ms 门控；Loading 骨架改为可滚动容器或让 `PullToRefreshBox` 覆盖骨架态 | `DESIGN.md:157,164`；实现 `HomeScreen.kt:555-569`；Bilby 200ms（`lane-bilby.md` §7） | Loading 态执行下拉触发刷新；假时钟推进 100ms 不显示指示器、200ms 后显示。 |
+| P1 | 搜索胶囊去掉与可见文字重复的容器 `contentDescription`，让文本承担标签；补 `bilumeFocusBorder`，并验证 `Surface(onClick)` 的焦点态 | `lane-md3spec.md` §9.2、§10；`DESIGN.md:197`；`HomeScreen.kt:391-426`；Bilby 图标语义（`lane-bilby.md` §10） | TalkBack 聚焦胶囊只朗读一次“搜索视频、UP 主”；键盘 Tab 到胶囊出现 2dp `primary` 描边。 |
+| P1 | 元信息降回非 emphasized：视频卡 UP 用 `labelMedium`、播放量用 `bodySmall`，Grid 标题样式与 List 一并确认 | `DESIGN.md:45,83`；实现 `VideoCard.kt:132,205,213` | 单测或截图对比视频卡标题与 UP 的字重；TalkBack 与视觉均能区分标题/元信息。 |
+| P1 | 首页视频卡接入列表→详情 shared bounds（封面与标题），返回反向；壳层提供入口 | `DESIGN.md:149-150`；`lane-shell.md` §6-1；实现 `lane-shell.md` 无 `SharedTransition` | 在 600dp 窗口点击视频卡：封面矩形平滑变到详情封面，返回反向；Reduce Motion 下只保留 150ms fade。 |
+| P2 | 顶栏滚动后容器色改 `surfaceContainer` | `lane-md3spec.md` §3；实现 `HomeScreen.kt:353-356` | 滚动 1px 前后截图采样顶栏底色，颜色角色不同。 |
+| P2 | 继续观看标题改为 maxLines=2、去掉 minLines=2 强制两行；确认是否降低卡容器层级以让主 feed 先被看到 | `DESIGN.md:83`（无 minLines 要求）；实现 `HomeScreen.kt:779-780,741-748` | 短标题卡片高度收至单行；截图对比继续观看与 feed 首卡的视觉重量。 |
+| P2 | 确认宽屏搜索胶囊左对齐还是居中；若居中，在顶栏 title 槽内加 `wrapContentWidth(Center)` | `DESIGN.md:177`；实现 `HomeScreen.kt:368-378`；`lane-home-search.md` §1.8-13 | 1600×900 截图胶囊水平居中，或设计确认保留左对齐并写进规范。 |
+| P2 | 把 HomeScreen 的 27 个 dp 字面量收敛到 `BilumeSpacing`/局部常量 | `DESIGN.md:57`；`lane-shell.md` §11；Bilby 命名尺寸（`lane-bilby.md` §1） | 静态检查 HomeScreen 裸 dp 数量下降；修改 `ListItemGap` 后间距一处生效。 |
+
+## 3. 搜索
+
+搜索页的骨架与 DESIGN 搜索条基本一致，最大差距在状态与语义的粗糙处：建议分组标题写成“历史记录”、列表间距与首页分裂、加载更多没有可读标签，以及返回与 IME 两套行为。
+
+证据边界：以下为 2026-12-23 源码静态读取，未上机截图。动态色对比度、TalkBack 朗读、200% 字号、硬件键盘输入、预测返回手势均未验证。任务简报把结果列表写作 8dp 间距，lane 实测结果网格为 12dp（`SearchScreen.kt:721-727`），8dp 位于搜索历史与建议列表（`SearchScreen.kt:398-399,494-495`）；下文按实测记录。
+
+### 3.1 空间与构成对比
+
+| 部位 | 现状（数值+证据 路径:行号） | 规范目标（DESIGN.md/MD3E 数值+出处） | 优秀参考（Bilby/Orbit 等做法+出处） | 差距 |
+|---|---|---|---|---|
+| 页面框架与宽度 | `Scaffold(contentWindowInsets = safeDrawing)`；`Column` 消费 insets 并 `imePadding()`；搜索栏水平 16/24dp、纵向 8dp；搜索行最大宽 720dp；结果区最大宽 1280/720dp（`feature/search/src/main/java/app/bilume/feature/search/SearchScreen.kt:200-227,96-98`） | DESIGN 页面边距 16/24、feed 1280、阅读 720（`DESIGN.md:57,62`）；MD3 search 宽 360–720dp，布局用 safeDrawing/IME（`lane-md3spec.md` §1.4、§9.2） | Bilby 阅读 1040、媒体 720、视频行 480dp（`lane-bilby.md` §1） | 达标。 |
+| 搜索栏布局 | 返回 `BilumeIconButton` 48dp + 4dp + `Surface` 高 56dp、`CircleShape`、`surfaceContainerHigh`；图标 24dp；未聚焦水平 24dp、聚焦 12dp；清除按钮 48dp（`SearchScreen.kt:275-367`） | DESIGN 搜索框 56dp、Circle、`surfaceContainerHigh`、聚焦 12dp/未聚焦 24dp、最大宽 720dp（`DESIGN.md:177`）；MD3 search bar 56dp、内边距 24/12（`lane-md3spec.md` §9.2） | — | 达标。 |
+| 输入框与占位语义 | `BasicTextField` `bodyLarge` `onSurface`、单行、`ImeAction.Search`；占位“搜索”`bodyLarge` `onSurfaceVariant`；输入框 `contentDescription="搜索"`（`SearchScreen.kt:323-357`） | DESIGN 搜索语义自绘 `BasicTextField`（`DESIGN.md:177`）；MD3 hint 即无障碍标签，输入框角色 Text field（`lane-md3spec.md` §9.2、§10） | — | P1。占位、contentDescription、可编辑文本三处“搜索”，TalkBack 可能重复朗读（未验证）。 |
+| 输入框触达区 | `Surface` 无 `onClick`；仅 `BasicTextField` 自身可获焦，未聚焦 24dp 内边距与搜索图标不响应点击（`SearchScreen.kt:301-322`） | MD3 search bar 整个容器是交互面，点图标或内边距应聚焦（`lane-md3spec.md` §9.2） | — | P1。触屏点搜索框空白处无反应，需点进文字区域。 |
+| 自动聚焦与输入模式 | 首次组合 `requestFocus()`+`keyboard.show()`，只做一次，不区分触屏/键鼠（`SearchScreen.kt:131-137`） | PRD SRCH-01 触屏进入弹 IME；`bilumeInitialFocus` 仅在 `InputMode.Keyboard` 请求焦点（`core/designsystem/src/main/java/app/bilume/core/designsystem/BilumeFocus.kt:72-88`） | Orbit 键盘模式才请求焦点（`lane-refs.md` §2） | P1。硬件键盘场景是否弹 IME 无判断，与全局焦点策略不一致。 |
+| 历史空态 | `StatusPage(Empty("暂无搜索历史", "搜索视频或用户后，记录会显示在这里", icon=History))`，无按钮（`SearchScreen.kt:377-388`） | 空态为 40dp 图标+标题+可行动文案+行动按钮（`DESIGN.md:180`） | Bilby 空/错态不放导流（`lane-bilby.md` §7） | P2。页面已自动聚焦输入框，补按钮的必要性低于首页空态。 |
+| 历史标题行 | 最小高 48dp；“搜索历史”`titleMediumEmphasized` `onSurfaceVariant`、weight(1f)；右侧“清空”`BilumeButton(Secondary)`；标题未设 maxLines（`SearchScreen.kt:403-417`） | DESIGN 历史行用 `BilumeCard`+`titleMediumEmphasized`，未规定标题行（`DESIGN.md:177`）；200% 字号需重排（`lane-md3spec.md` §10） | — | P2。大字号/窄屏下标题可能被 48dp 的“清空”按钮挤压，需真机验证；破坏性动作与标题同排，视觉偏重。 |
+| 历史列表 | 每项 `BilumeCard`、`largeIncreased`、`surfaceContainerLow`、内边距 start16/end4/top4/bottom4、最小高 48dp；History 图标 24dp；文本 `titleMediumEmphasized`；尾部删除 48dp，语义“删除历史记录：$query”；`LazyColumn` 垂直 padding 8dp、项间距 8dp（`SearchScreen.kt:390-474`） | 列表项间距 12dp（`DESIGN.md:57`）；MD3 间距基线 8dp、`space150=12dp`（`lane-md3spec.md` §1.2） | Bilby Cozy 12dp（`lane-bilby.md` §1） | P1。8dp 间距与 DESIGN 12dp 冲突，且比首页 feed 的 12dp 更密。 |
+| 搜索建议 | 直达卡 `secondaryContainer`、`largeIncreased`、内边距 16/12dp、最小高 48dp、`titleMediumEmphasized`；分组标题文案“历史记录”`onSurfaceVariant`；建议行复用 History 图标与 `HighlightedText` `titleMediumEmphasized`；间距 8dp；仅本地历史过滤、最多 8 条、300ms 去抖（`SearchScreen.kt:479-576`；`feature/search/src/main/java/app/bilume/feature/search/SearchViewModel.kt:69-89`） | DESIGN 历史/建议行用 `BilumeCard`+`titleMediumEmphasized`（`DESIGN.md:177`）；MD3 输入即搜去抖 250–400ms（`lane-md3spec.md` §9.2） | — | P1。分组标题“历史记录”与建议内容不符，又复用 History 图标，建议与历史视觉同形；去抖值达标。 |
+| 结果 Tab | `PrimaryTabRow` 综合/视频/用户 3 项，最小高 48dp；选中 `titleSmallEmphasized`、未选 `titleSmall`；选中/未选颜色写在 `Text` 上（`primary`/`onSurfaceVariant`）；Tab 行最大宽 1280/720dp（`SearchScreen.kt:597-638`） | DESIGN 结果 Tab 用 emphasized 样式（`DESIGN.md:177`）；MD3 Primary tab 高 48dp、选中 `primary`、未选 `onSurfaceVariant`（`lane-md3spec.md` §4）；M3E 固定 tab 不换行（`lane-m3e.md` §2.9） | — | P2。绕开 Tab API 在 Text 上写色，当前视觉与默认一致。 |
+| 结果网格列数与间距 | Compact 1、Medium 2、Expanded/Large/XL 3；User Tab 强制 1 列；All/Video 最大宽 1280dp、User 720dp；水平 16/24dp、纵向 12dp、横纵间距 12dp（`SearchScreen.kt:590-596,721-727`） | DESIGN 未规定搜索结果列数；首页对应 1/2/3/4/5（`DESIGN.md:83`）；MD3 未给列数（`lane-md3spec.md` §1.2） | Bilby 以 164dp 最小格宽反算列数（`lane-bilby.md` §1） | P1。1280dp 下 3 列时单卡约 403dp（推导），大屏稀疏，与首页 4/5 列不一致。结果网格间距实测 12dp，达标。 |
+| 用户行 | `BilumeCard` 最小高 72dp、`largeIncreased`、`surfaceContainerLow`、内边距 16/12dp；头像 48dp；昵称 `titleMediumEmphasized`；签名 `labelMediumEmphasized` 2 行；meta `labelMediumEmphasized` tnum，格式“{粉丝}粉丝 · {投稿}投稿”（`SearchScreen.kt:790-856`） | DESIGN 用户行用 `BilumeCard`+`titleMediumEmphasized`（`DESIGN.md:177`）；元信息 `labelMedium`（`DESIGN.md:45`） | Bilby 元信息分隔采用两空格，禁用“·”（`lane-bilby.md` §1） | P1。签名与 meta 用了 emphasized；meta 的“·”夹杂在数字之间。 |
+| 状态页与错误条 | 初始加载 `StatusPage(Loading)`；初始错误 `StatusPage(error, onRetry)`；空结果 `StatusPage(Empty)` 无按钮；行内错误 `BilumeCard(errorContainer)` 内边距 16/12dp + `BilumeButton(Secondary)`（`SearchScreen.kt:648-665,912-943`） | 空/错状态含行动按钮（`DESIGN.md:180`）；持续错误用 inline banner（`DESIGN.md:181`）；错误用 liveRegion（`DESIGN.md:197`） | Bilby 空/错态不放导流（`lane-bilby.md` §7） | P1。空结果无行动按钮；错误条用 `errorContainer`，首页同类错误条用 `surfaceContainerLow`+`error` 文本，两页不同。 |
+| 清空历史对话框 | `AlertDialog`、`extraLarge` 28dp、`surfaceContainerHigh`；标题“清空搜索历史”`headlineSmallEmphasized`；正文 `bodyMedium`；确认 `BilumeButton(Destructive)` 文案“清空”；取消 `TextButton`（`SearchScreen.kt:978-1040`） | DESIGN 对话框用 `extraLarge`（`DESIGN.md:53`）；MD3 弹层初始焦点进弹层，关闭回触发元素（`lane-md3spec.md` §10） | — | 达标（焦点回收未验证）。 |
+| 结果列表尾 | 加载更多 `BilumeLoading()`、最小高 56dp，**无 contentDescription**；失败“加载更多失败”+`BilumeButton(Secondary)`；到底“没有更多了”`labelMedium` 48dp（`SearchScreen.kt:860-907`） | 进度条提供可读值（`DESIGN.md:197`）；进度提示需要标签（`lane-md3spec.md` §10） | 首页同类加载有“正在加载更多”（`HomeScreen.kt:885-887`） | P0。读屏用户听不到正在加载更多；首页已有同类标签，搜索漏接。 |
+| 尺寸 token 化 | SearchScreen.kt 有 37 个 dp 字面量，feature/search 共 45 个，进入全仓文件 Top 5（`lane-shell.md` §11） | 4dp 基线，间距走 token（`DESIGN.md:57`；`BilumeFeedback.kt:102-122`） | Bilby 命名尺寸，不写裸 dp（`lane-bilby.md` §1） | P2。尺寸散落，页面间距与首页同步困难。 |
+
+### 3.2 人机交互逻辑对比
+
+| 交互点 | 现状行为（证据） | 直觉/规范预期 | 优秀参考 | 差距 |
+|---|---|---|---|---|
+| 进入页面 | 自动 `requestFocus` 并弹 IME，不判断输入模式（`SearchScreen.kt:131-137`） | 触屏进入即弹 IME（PRD SRCH-01）；硬件键盘/大屏不强制弹（`BilumeFocus.kt:72-88`） | Orbit 键盘模式才请求首焦点（`lane-refs.md` §2） | P1。硬件键盘场景无证据。 |
+| 系统返回与箭头 | 系统返回：IME 可见先 `clearFocus`+`hide`，再按才 `onBack`；顶栏箭头始终直接 `onBack`（`SearchScreen.kt:140-155,295-299`） | 两种返回路径对“先收键盘还是离开”给一致反馈；预测返回可中断（`DESIGN.md:150`） | Orbit 返回键优先收控件，再退出页面（`lane-refs.md` §2） | P1。键盘可见时点箭头直接离开；自定义 `BackHandler` 是否阻断 Navigation3 预测返回动画未验证。 |
+| 点搜索框空白/图标 | 不聚焦；只有文字输入区可点（`SearchScreen.kt:301-322`） | 整条 search bar 可点聚焦（`lane-md3spec.md` §9.2） | — | P1。未聚焦时要点到文字行才弹键盘。 |
+| 输入即搜 | 取消旧去抖，清空建议；query 为空且有提交结果时清结果；非空 300ms 后本地历史过滤，最多 8 条（`SearchScreen.kt:324-325`；`SearchViewModel.kt:69-89`） | 输入即搜去抖 250–400ms（`lane-md3spec.md` §9.2） | — | 达标。建议仅来自本地历史，未发网络请求。 |
+| IME 搜索 | `ImeAction.Search` → 提交、清焦点、隐藏键盘；结果回到顶部（`SearchScreen.kt:153-158,341-342`） | 执行搜索后结果替换建议并保持输入可见（`lane-md3spec.md` §9.2） | — | 达标。 |
+| 清除输入 | 点清除 → 清 query、重新聚焦、显示键盘；清 submitted/results/pager（`SearchScreen.kt:160-164,358-365`） | 一键回到输入态（`lane-md3spec.md` §9.2） | — | 达标。 |
+| 点历史/建议 | 设置 query 并立即提交；写入历史、重置到综合 Tab、刷新结果（`SearchViewModel.kt:108-115,171-206`） | 点建议即执行，点历史即重搜（`lane-md3spec.md` §9.2） | — | 达标。建议行复用 History 图标，视觉上像历史。 |
+| 删除单条/清空历史 | 单条删除直接删，无确认；清空先生成 `AlertDialog`，确认才删（`SearchViewModel.kt:117-134`；`SearchScreen.kt:978-1039`） | 破坏性批量操作二次确认（`DESIGN.md:181` 可撤销语义） | — | 达标。 |
+| 切换结果 Tab | 重置 results 与分页，rebind pager 并刷新，滚动到 0；选中态跟随（`SearchViewModel.kt:136-154`；`SearchScreen.kt:621-623,701-703`） | 切换 Tab 展示对应结果列表并回到顶部，重新绑定该 Tab pager | — | 达标。 |
+| 初始错误与重试 | 整页 `StatusPage` 有重试；行内错误与加载更多失败均有重试（`SearchScreen.kt:653-658,886-891,933-938`） | 错误可重试（`DESIGN.md:180`） | — | 达标。 |
+| 空结果 | “没有找到相关结果”加按 Tab 变化的描述，无按钮（`SearchScreen.kt:660-665`） | 提供行动按钮（`DESIGN.md:180`） | Bilby 空态无 CTA（`lane-bilby.md` §7） | P1。只能手动改词。 |
+| 返回保留 | 返回由 Navigation3 路由栈保留 `SearchViewModel`，输入与结果保留（`app/src/main/kotlin/app/bilume/navigation/SecondaryScreen.kt:60-69`；`docs/PRD.md:146`） | 返回不丢输入与结果（`DESIGN.md:177`；PRD SRCH） | — | 达标（进程重建场景未验证）。 |
+| 分页触发 | 最后可见索引扣除 header 后回调 `onListScrolled`；预取距离由 pager 决定，未验证（`SearchScreen.kt:704-716`） | 接近底部预取，PRD 要求见 HOME-03 | — | 未验证。 |
+| 键盘与焦点 | 全仓 `bilumeInitialFocus` 0 调用；卡片/按钮有 2dp primary 焦点描边；Tab 用 M3 默认（`BilumeFocus.kt:72-88`；`SearchScreen.kt` 无调用） | 初始焦点、可见焦点、键盘可达（`DESIGN.md:196`；`lane-md3spec.md` §10） | Orbit 键盘模式请求首焦点与 2dp 边框（`lane-refs.md` §2） | P1。键盘进入搜索页首焦点仅由文本输入抢得，结果区与清空按钮无顺序验证。 |
+| 语义 | 搜索框 contentDescription 与占位重复；加载更多无描述；建议标题写“历史记录”（`SearchScreen.kt:331,346-348,532-534,870-878`） | 不用重复语义；进度有标签；标题与内容一致（`lane-md3spec.md` §10；`DESIGN.md:197`） | Bilby 相邻可见文字图标语义置空（`lane-bilby.md` §10） | P0/P1。加载更多缺标签为 P0；其余两项为 P1。 |
+
+### 3.3 视觉引导与轻重
+
+首屏第一落点是顶部搜索框与光标。56dp `surfaceContainerHigh` 容器加自动聚焦，搜索任务明确；清空按钮只在有输入时出现，未抢初始注意力（`SearchScreen.kt:301-365`）。
+
+历史态里标题行与列表的重量倒挂。“搜索历史”是 `onSurfaceVariant`，右侧“清空”是带容器的 `BilumeButton(Secondary)`，同处 48dp 高行（`SearchScreen.kt:403-417`）；破坏性动作成为该区域最重的色块。历史项又每行一张 20dp 圆角卡、间距 8dp，卡片串形成密集阵列，与首页透明视频卡的语言不同。
+
+建议态的核心动作是正确的视觉重点。直达搜索卡用 `secondaryContainer`、占满宽度，是屏幕上唯一的高强调容器（`SearchScreen.kt:502-528`）。问题在它下面的分组标题写“历史记录”，建议行又复用 History 图标（`SearchScreen.kt:529-576`）；建议与历史在颜色、图标、卡片形态上无法区分，用户看不清点的是历史还是猜测词。
+
+结果区在大屏被封面压住。1280dp 最大宽下 3 列，单卡约 403dp 宽、16:10 封面约 252dp 高，标题只用 14sp `titleSmallEmphasized`（推导；`SearchScreen.kt:590-596,721-727`；`VideoCard.kt:132`）；首页同宽是 5 列、单卡约 237dp。封面高 252dp，标题一行 14sp，标题占比很低，结果列表的标题层次偏弱。
+
+用户行内文字层级靠字号硬撑。昵称、签名、粉丝/投稿计数分别为 `titleMediumEmphasized`、`labelMediumEmphasized`、`labelMediumEmphasized`（`SearchScreen.kt:802-856`），在默认 Typography 下后两者字重同为 700；签名与计数并不比昵称轻多少，计数里的“·”又打断数字串。
+
+### 3.4 改进建议
+
+| 优先级 | 改进项 | 依据（规范/参考出处） | 验收方式 |
+|---|---|---|---|
+| P0 | 给结果列表加载更多补语义标签（如“正在加载更多”），或加可见“加载中”文本与 liveRegion | `DESIGN.md:197`；`lane-md3spec.md` §10；实现 `SearchScreen.kt:870-878`；对照 `HomeScreen.kt:885-887` | TalkBack 聚焦/切换时朗读“正在加载更多”；Compose 测试在 footer 找到带描述节点。 |
+| P1 | 建议分组标题改为“搜索建议”或直接删除；不要再用“历史记录” | 实现 `SearchScreen.kt:532-534`；`lane-home-search.md` §2.8-1 | 360dp 与 700dp 截图该标题为“搜索建议”；字符串测试无“历史记录”误用。 |
+| P1 | 搜索历史与建议列表间距 8dp 改为 12dp，与首页及 DESIGN 一致；若保留 8dp 需在规范里声明例外 | `DESIGN.md:57`；实现 `SearchScreen.kt:398-399,494-495`；对照 `HomeScreen.kt:638-639`；MD3 8dp 基线（`lane-md3spec.md` §1.2） | 截图量取卡片间距 12dp；`verticalArrangement` 单测或预览断言。 |
+| P1 | 结果网格在大屏扩到 4/5 列，或按 164dp 最小格宽反算；同步调整标题字号与列宽关系 | 首页阶梯 `DESIGN.md:83`；Bilby 164dp 最小格宽（`lane-bilby.md` §1）；实现 `SearchScreen.kt:590-596` | 1200dp 与 1600dp 截图数出 4/5 列；单卡宽与首页同档差不超过 20%。 |
+| P1 | 让整个 56dp 搜索栏可点聚焦（Surface 包一层 clickable，或把内边距/图标纳入点击区），同时保留输入框文本点击 | MD3 整条 search bar 交互（`lane-md3spec.md` §9.2）；实现 `SearchScreen.kt:301-322` | 点搜索图标、左侧 24dp 空白均聚焦并弹 IME；点击清除按钮仍只清内容。 |
+| P1 | 统一返回：键盘可见时箭头与系统返回都先收 IME；评估移除 `BackHandler` 改由 Navigation3 预测返回处理 | `DESIGN.md:150`；实现 `SearchScreen.kt:140-155,295-299`；Orbit 返回优先收控件（`lane-refs.md` §2）；MD3 predictive back（`lane-md3spec.md` §9.2） | 键盘可见时点箭头只收键盘，第二次或再点才退出；预测返回手势过程中搜索面跟随手势，取消则复原。 |
+| P1 | 自动聚焦按输入模式分流：触屏弹 IME；硬件键盘只给焦点不强制 `keyboard.show()` | PRD SRCH-01；`BilumeFocus.kt:72-88`；实现 `SearchScreen.kt:131-137`；Orbit 键盘模式（`lane-refs.md` §2） | 接硬件键盘进入：输入框有焦点、IME 不出现；纯触屏进入：IME 出现。 |
+| P1 | 空结果补行动按钮（如“修改关键词”重新聚焦输入框），或把空态文案改为可执行的下一步；若保留无按钮，在 DESIGN 写明例外 | `DESIGN.md:180`；实现 `SearchScreen.kt:660-665`；Bilby 无导流（`lane-bilby.md` §7） | 空结果页有 ≥48dp 可点按钮，点击后聚焦输入框并弹 IME。 |
+| P1 | 错误条与首页统一容器角色与按钮形态（建议 `errorContainer` + `BilumeButton(Secondary)`，同时改首页） | `DESIGN.md:181,197`；对照 `SearchScreen.kt:912-943`、`HomeScreen.kt:836-870` | 两页注入同类错误后截图同形；按钮语义均为 `FilledTonalButton`。 |
+| P1 | 用户行签名与计数改用 `labelMedium`，去掉“·”，用 8dp 间距分隔 | `DESIGN.md:45`；Bilby 分隔符规范（`lane-bilby.md` §1）；实现 `SearchScreen.kt:831,840` | 截图/字重断言元信息为非 emphasized；数字串无“·”。 |
+| P1 | 移除输入框重复的 `contentDescription="搜索"`，让占位/提示文字承担无障碍标签 | `lane-md3spec.md` §9.2、§10；实现 `SearchScreen.kt:331,346-348`；Bilby 图标语义（`lane-bilby.md` §10） | TalkBack 进入输入框只读一次提示；空输入时朗读“搜索，编辑框”。 |
+| P2 | 历史标题行给标题设 `maxLines=1` 与 `weight(1f)` 一起使用，验证 200% 字号不挤；考虑把“清空”降为文字按钮 | 200% 字号重排（`lane-md3spec.md` §10）；实现 `SearchScreen.kt:403-417` | 200% 字号 320dp 截图标题不被按钮挤压，按钮仍 ≥48dp。 |
+| P2 | 建议行改用搜索/趋势图标，不与历史行同图标 | 实现 `SearchScreen.kt:539-576`；MD3 语义（`lane-md3spec.md` §10） | 建议态截图与历史态可凭图标区分。 |
+| P2 | 结果 Tab 颜色走 `PrimaryTabRow` 的 `selectedContentColor`/`unselectedContentColor`，不直接给 Text 写色 | `lane-md3spec.md` §4；实现 `SearchScreen.kt:621-628` | 代码审查无 Text 硬写色；选中/未选截图与现在一致。 |
+| P2 | 把 SearchScreen 的 37 个 dp 字面量收敛到 `BilumeSpacing`/局部常量 | `DESIGN.md:57`；`lane-shell.md` §11；Bilby 命名尺寸（`lane-bilby.md` §1） | 静态检查 SearchScreen 裸 dp 数量下降；改 `ListItemGap` 后历史/建议/结果间距一处生效。 |

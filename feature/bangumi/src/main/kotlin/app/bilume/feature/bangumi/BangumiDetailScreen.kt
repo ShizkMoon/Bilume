@@ -188,11 +188,11 @@ private fun BangumiDetailBody(
             contentPadding = PaddingValues(vertical = BilumeSpacing.CardPadding),
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
-            item(key = "season-header") {
+            item(key = "season-header", contentType = "season_header") {
                 SeasonHeader(detail = detail, widthClass = widthClass)
             }
             if (detail.groups.isEmpty()) {
-                item(key = "no-episodes") {
+                item(key = "no-episodes", contentType = "empty") {
                     BilumeStateMessage(
                         state = BilumeState.Empty(
                             title = "暂无可播放剧集",
@@ -204,7 +204,7 @@ private fun BangumiDetailBody(
                 }
             } else {
                 detail.groups.forEach { group ->
-                    item(key = "group-${group.key}") {
+                    item(key = "group-${group.key}", contentType = "group_header") {
                         Text(
                             text = group.title,
                             style = MaterialTheme.typography.titleMediumEmphasized,
@@ -215,6 +215,7 @@ private fun BangumiDetailBody(
                     items(
                         items = group.episodes,
                         key = { episode -> "ep-${group.key}-${episode.epId}" },
+                        contentType = { "episode" },
                     ) { episode ->
                         EpisodeRow(
                             episode = episode,

@@ -110,7 +110,7 @@ private fun UserSpaceContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -150,7 +150,7 @@ private fun UserSpaceContent(
             }
         }
         if (space.videos.isEmpty()) {
-            item(key = "empty") {
+            item(key = "empty", contentType = "empty") {
                 StatusPage(
                     state = StatusPageState.Empty(
                         title = "暂无投稿",
@@ -161,7 +161,7 @@ private fun UserSpaceContent(
                 )
             }
         } else {
-            items(space.videos) { video ->
+            items(space.videos, key = { it.bvid }, contentType = { "video" }) { video ->
                 VideoCard(
                     data = video.toVideoCardData(),
                     onClick = {

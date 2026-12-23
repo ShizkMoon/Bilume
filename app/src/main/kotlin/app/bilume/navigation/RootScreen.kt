@@ -80,7 +80,7 @@ fun RootScreen(
 
         NavigationDestination.MESSAGES -> MessagesScreen(
             repository = container.repositories.message,
-            authState = container.authRepository.authState,
+            authState = container.authState,
             onLogin = onOpenLogin,
             onConversationClick = { sessionId ->
                 val route = messageThreadRoute(sessionId)

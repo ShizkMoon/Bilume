@@ -1,0 +1,77 @@
+<section class="page" id="profile-login">
+<h2 class="t-headline-m">我的与登录</h2>
+<p class="sec-lead secondary">我的与登录最大的差距是登录页缺少注册与忘记密码入口，游客页主按钮却写「登录 / 注册」，同时三个登录方式 Tab 在 fontScale 200% 下截断；游客 2×2 服务卡不等高、二维码切换高度跳变、国家码控件自造、<code>Color.White</code> 绕过 <code>FixedColors</code>、<code>SubmitButton</code> 未复用 <code>BilumeButton</code> 叠加在同一流程。</p>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">真机截图</h3>
+<div class="shot-row">
+<figure class="shot" style="margin:0; max-width:260px"><img src="../shots/profile-guest.png" alt="我的游客态截图" style="width:260px"><figcaption>游客页主按钮写「登录 / 注册」，登录页没有注册与忘记密码入口；2×2 服务卡中等宽排布，「设置」与顶栏齿轮入口重复。 <span class="sev p0">P0</span></figcaption></figure>
+</div>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">空间与构成对比</h3>
+<table class="cmp">
+<tr><th>部位</th><th>现状（数值+证据）</th><th>规范目标</th><th>优秀参考</th><th>差距</th></tr>
+<tr><td>设置图标</td><td><code>IconButton</code> 24dp 图标；无障碍树节点 40×40dp <span class="mono" style="font-size:11px">ProfileScreen.kt:246-250</span>；<span class="mono" style="font-size:11px">ui-profile.xml 节点 2</span></td><td>§7 触控目标 ≥48dp <span class="mono" style="font-size:11px">DESIGN.md:196</span></td><td>Bilby 最小触控 48×48dp，图标可小但热区补足 <span class="mono" style="font-size:11px">lane-bilby.md §10</span></td><td><span class="sev p0">P0</span> 无障碍树节点仅 40×40dp；M3 热区扩展未在真机复核。</td></tr>
+<tr><td>登录方式</td><td><code>BilumeChoiceToggleGroup</code>：<code>Row</code> 间距 8dp、每项 <code>weight(1f)</code>、<code>ToggleButton</code>、<code>labelLargeEmphasized</code>、<code>maxLines = 1</code> + ellipsis <span class="mono" style="font-size:11px">LoginScreen.kt:370-373</span>；<span class="mono" style="font-size:11px">BilumeToggle.kt:44-61</span></td><td>§7 字体缩放 200% 不截断关键信息 <span class="mono" style="font-size:11px">DESIGN.md:199</span>；按钮标签不截断不换行 <span class="mono" style="font-size:11px">lane-md3spec.md §9.4</span></td><td>—</td><td><span class="sev p0">P0</span> 200% 字号下「扫码登录 / 密码登录 / 短信登录」会截断。</td></tr>
+<tr><td>服务卡等高</td><td>两行独立 <code>Row</code>，每行两张 <code>weight(1f)</code>，行内与行间 12dp；无等高约束 <span class="mono" style="font-size:11px">ProfileScreen.kt:391-431</span></td><td>§7 字体缩放 200% 不截断、不重叠 <span class="mono" style="font-size:11px">DESIGN.md:199</span></td><td>—</td><td><span class="sev p1">P1</span> fontScale≥1.3 标签换行后同行两卡高度不等。</td></tr>
+<tr><td>已登录双栏</td><td><code>widthClass != Compact &amp;&amp; != Medium</code> 起双栏；容器最大宽 1320dp，左栏 300dp，右栏最大 960dp <span class="mono" style="font-size:11px">ProfileScreen.kt:473-503,557-571,612-616</span></td><td>MD3 Expanded 起 2 窗格，固定窗格 360/412dp，导航 rail collapsed 80dp <span class="mono" style="font-size:11px">lane-md3spec.md §1.2、§2.2</span></td><td>myBV 平板设置左列 380dp、右栏圆角 28 分栏 <span class="mono" style="font-size:11px">lane-refs.md §4</span></td><td><span class="sev p1">P1</span> 300dp 自造侧栏与设置页 264dp 并存，均不对应 M3 rail。</td></tr>
+<tr><td>二维码容器</td><td><code>widthIn(max = 240dp)</code>、<code>aspectRatio(1f)</code>、<code>shapes.extraLarge</code>、硬编码 <code>Color.White</code> <span class="mono" style="font-size:11px">LoginScreen.kt:449-455</span></td><td>§2 固定色集中为 <code>FixedColors</code>，二维码白底黑码加 4 模块静区 <span class="mono" style="font-size:11px">DESIGN.md:39</span></td><td>Bilby 把 QR 底、媒体遮罩等固定色隔离在固定色表 <span class="mono" style="font-size:11px">lane-bilby.md §11 第 5 条</span></td><td><span class="sev p1">P1</span> 颜色正确但绕开集中表，主题或固定色表变更时遗漏。</td></tr>
+<tr><td>二维码切换</td><td><code>QrLoading</code> 固定 <code>heightIn(min = 260dp)</code>；<code>QrReady</code> 含 240dp 图、状态文案、链接、复制/打开按钮；状态切换不在 <code>AnimatedContent</code> 内，只有 Tab 用了 <code>AnimatedContent</code> <span class="mono" style="font-size:11px">LoginScreen.kt:379-397,437-561</span></td><td>§4 用 skeleton/稳定占位，状态切换不跳动 <span class="mono" style="font-size:11px">DESIGN.md:167</span></td><td>—</td><td><span class="sev p1">P1</span> 加载、就绪、过期三种状态高度不同，切换瞬间卡片高度跳变。</td></tr>
+<tr><td>国家码选择</td><td><code>OutlinedButton</code> min 56dp、<code>shapes.extraLarge</code>、<code>surfaceContainerHigh</code> + <code>DropdownMenu</code> min 宽 240dp、项 48dp；无 <code>menuAnchor</code> 语义 <span class="mono" style="font-size:11px">LoginScreen.kt:781-835</span></td><td>MD3 下拉用 <code>ExposedDropdownMenuBox</code>；同仓设置页已用该组件 <span class="mono" style="font-size:11px">SettingsComponents.kt:282-341</span></td><td>—</td><td><span class="sev p1">P1</span> 自造下拉与设置页下拉两套外观与语义，TalkBack 无菜单锚点。</td></tr>
+<tr><td>提交按钮</td><td>手写 <code>Button</code>，min 高 56dp、<code>ButtonDefaults.shapes()</code>、contentPadding 24/12dp，提交中内嵌 18dp <code>LoadingIndicator</code> + <code>labelLargeEmphasized</code> <span class="mono" style="font-size:11px">LoginScreen.kt:885-915</span></td><td>§5 主操作 <code>FilledButton</code>；<code>BilumeButton</code> 统一形状与焦点能力 <span class="mono" style="font-size:11px">DESIGN.md:170</span></td><td>—</td><td><span class="sev p1">P1</span> 未复用 <code>BilumeButton</code>，焦点描边与后续按钮能力无法统一获得。</td></tr>
+<tr><td>账号卡内边距</td><td><code>BilumeCard</code> padding 20dp，<code>shapes.largeIncreased</code>，<code>surfaceContainerLow</code> <span class="mono" style="font-size:11px">ProfileScreen.kt:325-329</span></td><td>§2 卡片内边距 12–16dp <span class="mono" style="font-size:11px">DESIGN.md:59</span></td><td>—</td><td><span class="sev p2">P2</span> 20dp 超出规范上限，与下方 16dp 服务卡不等边。</td></tr>
+<tr><td>服务卡图标</td><td>图标块 40dp、图标 22dp <span class="mono" style="font-size:11px">ProfileScreen.kt:446-461</span></td><td>§5 设置分区图标块 32dp、图标 18dp <span class="mono" style="font-size:11px">DESIGN.md:174</span></td><td>—</td><td><span class="sev p2">P2</span> 服务入口与设置分区两套图标尺度，无共享 token。</td></tr>
+<tr><td>侧栏导航</td><td>三段 <code>SegmentedListItem</code>，min 48dp，<code>segmentedShapes(index,count)</code>，列间距 <code>ListItemDefaults.SegmentedGap</code> <span class="mono" style="font-size:11px">ProfileScreen.kt:654-688</span></td><td>MD3 rail 选中指示器 56×32dp、项高 56dp、选中至少两重提示 <span class="mono" style="font-size:11px">lane-md3spec.md §2.2、§2.3</span></td><td>Bilby ≥600dp 改用 80dp 精简 <code>NavigationRail</code> <span class="mono" style="font-size:11px">lane-bilby.md §7</span></td><td><span class="sev p2">P2</span> 选中只体现在 <code>selected</code> 参数，视觉无 M3 rail 指示器规格。</td></tr>
+<tr><td>登录页布局</td><td>水平边距 16/24dp；Compact 单栏最大 420dp；宽屏 <code>Row</code> 最大 1120dp、品牌区 + 卡宽 46% 夹 320–420dp、间距 32/48dp <span class="mono" style="font-size:11px">LoginScreen.kt:274-320</span></td><td>MD3 split-pane 两窗格默认 50%，避免自定义宽度 <span class="mono" style="font-size:11px">lane-md3spec.md §1.2</span></td><td>Bilby 右栏宽 320–440dp 可拖拽持久化 <span class="mono" style="font-size:11px">lane-bilby.md §3</span></td><td><span class="sev p2">P2</span> 420/1120/46% 均为硬编码，宽屏卡宽随窗口比例漂移。</td></tr>
+<tr><td>账号卡内容</td><td>64dp 圆形头像 <code>primaryContainer</code>、36dp 图标；标题 <code>titleLargeEmphasized</code>；副标题 <code>bodyMedium</code>；主按钮 <code>BilumeButton Primary</code> min 48dp、实测 339×48dp <span class="mono" style="font-size:11px">ProfileScreen.kt:336-376</span></td><td>§5 主操作 <code>FilledButton</code>，触控 ≥48dp <span class="mono" style="font-size:11px">DESIGN.md:170,60</span></td><td>—</td><td><span class="sev ok">达标</span></td></tr>
+<tr><td>确认对话框</td><td>退出/清空 <code>AlertDialog</code>，<code>extraLarge</code>、<code>surfaceContainerHigh</code>；标题 <code>headlineSmallEmphasized</code>、正文 <code>bodyMedium</code>；确认 Destructive，取消 <code>TextButton</code> min 48dp <span class="mono" style="font-size:11px">ProfileScreen.kt:814-858,864-905</span></td><td>MD3 容器 <code>surfaceContainerHigh</code>，最多 2 个操作，确认可禁用、dismiss 不禁用 <span class="mono" style="font-size:11px">lane-md3spec.md §9.5</span></td><td>—</td><td><span class="sev ok">达标</span></td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l">人机交互逻辑对比</h3>
+<table class="cmp">
+<tr><th>交互点</th><th>现状行为</th><th>直觉/规范预期</th><th>优秀参考</th><th>差距</th></tr>
+<tr><td>注册入口</td><td>游客主按钮写「登录 / 注册」<span class="mono" style="font-size:11px">ProfileScreen.kt:371</span>；登录页全文无注册、忘记密码入口 <span class="mono" style="font-size:11px">lane-profile.md §4</span></td><td>按钮承诺的动作在流程中存在 <span class="mono" style="font-size:11px">DESIGN.md:188</span></td><td>—</td><td><span class="sev p0">P0</span> 点「登录 / 注册」只到登录表单，无注册与找回密码路径。</td></tr>
+<tr><td>登录方式 Tab</td><td>三项等宽、<code>maxLines = 1</code>、ellipsis <span class="mono" style="font-size:11px">BilumeToggle.kt:50-58</span></td><td>200% 字号不截断关键信息 <span class="mono" style="font-size:11px">DESIGN.md:199</span></td><td>—</td><td><span class="sev p0">P0</span> 200% 字号下三项标签截断，关键选择不可读。</td></tr>
+<tr><td>设置触控</td><td>顶栏设置按钮语义节点 40×40dp <span class="mono" style="font-size:11px">ui-profile.xml 节点 2</span></td><td>触控目标 ≥48dp <span class="mono" style="font-size:11px">DESIGN.md:196</span></td><td>Bilby 视觉可小、热区补足 48dp <span class="mono" style="font-size:11px">lane-bilby.md §10</span></td><td><span class="sev p0">P0</span> 语义节点尺寸低于 48dp，真机热区需复核。</td></tr>
+<tr><td>服务卡高度</td><td>两行 <code>Row</code> 无 <code>IntrinsicSize</code>、无等高约束 <span class="mono" style="font-size:11px">ProfileScreen.kt:391-431</span></td><td>同行卡片高度一致，字号放大不破版 <span class="mono" style="font-size:11px">DESIGN.md:199</span></td><td>—</td><td><span class="sev p1">P1</span> fontScale≥1.3 时同行服务卡高低不齐。</td></tr>
+<tr><td>二维码切换</td><td>加载态固定 260dp，就绪态由 240dp 图与外部元素撑开，切换无过渡容器 <span class="mono" style="font-size:11px">LoginScreen.kt:543-611</span></td><td>用稳定占位与 Crossfade 保持布局稳定 <span class="mono" style="font-size:11px">DESIGN.md:167</span></td><td>—</td><td><span class="sev p1">P1</span> 扫码成功、过期、刷新时卡片高度跳变。</td></tr>
+<tr><td>国家码下拉</td><td><code>OutlinedButton</code> + <code>DropdownMenu</code>，无 <code>menuAnchor</code> 语义 <span class="mono" style="font-size:11px">LoginScreen.kt:781-835</span></td><td>使用 M3 <code>ExposedDropdownMenuBox</code>，与设置页同一类控件一致 <span class="mono" style="font-size:11px">SettingsComponents.kt:282-341</span></td><td>—</td><td><span class="sev p1">P1</span> 登录页与设置页两套下拉，TalkBack 语义与外观不一致。</td></tr>
+<tr><td>收藏夹返回</td><td>收藏夹进入后同一 tab 内切换，仅返回头 <code>BilumeIconButton</code> 调 <code>onFolderBack</code>；页面无 <code>BackHandler</code> <span class="mono" style="font-size:11px">ProfileTabContent.kt:402-406</span>；<span class="mono" style="font-size:11px">lane-profile.md §3</span></td><td>系统返回回到子层上一级，而非退出整页</td><td>—</td><td><span class="sev p1">P1</span> 在收藏夹内按系统返回会退出到外层导航，无法回到收藏夹列表。</td></tr>
+<tr><td>密码错误</td><td><code>isError = form.error != null</code> 同时作用于账号与密码输入框 <span class="mono" style="font-size:11px">LoginScreen.kt:634,641</span></td><td>错误只标对应字段，文案说明下一步 <span class="mono" style="font-size:11px">DESIGN.md:38,190</span></td><td>—</td><td><span class="sev p2">P2</span> 两个输入框同时标红，用户不知道改哪项。</td></tr>
+<tr><td>验证码顺序</td><td>全宽「获取验证码」放在验证码输入框下方 <span class="mono" style="font-size:11px">LoginScreen.kt:726-735</span></td><td>验证码输入与获取按钮相邻，先获取后填写</td><td>—</td><td><span class="sev p2">P2</span> 按钮视觉顺序与填写顺序相反。</td></tr>
+<tr><td>标题层级</td><td>Compact 顶栏标题「登录」与品牌头「登录哔哩哔哩」重复 <span class="mono" style="font-size:11px">LoginScreen.kt:235,330-333</span></td><td>页面同一信息不重复表达 <span class="mono" style="font-size:11px">lane-md3spec.md §3</span></td><td>—</td><td><span class="sev p2">P2</span> 首屏顶部出现两遍登录标题。</td></tr>
+<tr><td>外链安全</td><td>仅 https 且主机为 <code>passport.bilibili.com</code>、<code>account.bilibili.com</code> 时显示「在浏览器打开」；支持复制链接与刷新/重试 <span class="mono" style="font-size:11px">LoginUrlPolicy.kt:14-30</span>；<span class="mono" style="font-size:11px">LoginScreen.kt:485-517,563-611</span></td><td>外链只打开受信域名，过期可刷新</td><td>—</td><td><span class="sev ok">达标</span></td></tr>
+<tr><td>表单键盘</td><td>账号/手机号 <code>ImeAction.Next</code>，密码/验证码 <code>ImeAction.Done</code> 提交并清焦点；提交中禁用输入与按钮 <span class="mono" style="font-size:11px">LoginScreen.kt:629-660,736-744</span></td><td>IME 动作推进并提交，提交中防重复</td><td>—</td><td><span class="sev ok">达标</span></td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l">视觉引导与轻重</h3>
+<p>游客页第一眼落在 64dp 头像、<code>titleLargeEmphasized</code>「登录 Bilume」和 339×48dp 全宽主按钮上，层级正确；下方四张同权重服务卡与「我的服务」标题同处一屏，「设置」与「观看历史」的视觉权重相同，设置入口在卡片区重复了顶栏图标一次。</p>
+<p>登录页 Compact 顶栏「登录」压在品牌头「登录哔哩哔哩」上方，两行大标题占掉卡片上方空间；卡片内三 Tab 每项等宽，选中态只有容器色，二维码区 <code>Color.White</code> 在深色主题下成为卡片里唯一的纯白块，视线先于标题被吸走。</p>
+<p>二维码状态文本在非等待态使用 <code>primary</code>，同一张卡里与唯一主按钮争主色。服务卡 40dp 图标块与设置页 32dp 分区图标两种尺度并存，进入不同页面时同类入口的视觉分量不同。</p>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l">改进建议</h3>
+<table class="cmp">
+<tr><th>优先级</th><th>改进项</th><th>依据</th><th>验收方式</th></tr>
+<tr><td><span class="sev p0">P0</span></td><td>登录页补「注册」「忘记密码」入口，或把游客页主按钮文案改成与现有流程一致的「登录」</td><td><span class="mono" style="font-size:11px">ProfileScreen.kt:371</span>；<span class="mono" style="font-size:11px">DESIGN.md:188</span></td><td>游客页按钮文案对应的每个动作都能在登录页找到入口；两条路径各有可点控件</td></tr>
+<tr><td><span class="sev p0">P0</span></td><td>登录方式三 Tab 允许换行或不强制等宽，超长标签不截断</td><td><span class="mono" style="font-size:11px">DESIGN.md:199</span>；<span class="mono" style="font-size:11px">lane-md3spec.md §9.4</span></td><td>fontScale 200% 下三项标签完整显示、不重叠；320dp 窄屏可用</td></tr>
+<tr><td><span class="sev p0">P0</span></td><td>顶栏设置图标触控热区补到 48×48dp（用 <code>BilumeIconButton</code> 或最小交互尺寸），并在真机核对</td><td><span class="mono" style="font-size:11px">DESIGN.md:196</span>；<span class="mono" style="font-size:11px">lane-bilby.md §10</span></td><td>无障碍树节点 ≥48×48dp；真机点击边缘区域可命中</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>游客 2×2 服务卡改等高布局（同行 <code>IntrinsicSize.Min</code> 或统一网格），标签允许 2 行</td><td><span class="mono" style="font-size:11px">DESIGN.md:199</span></td><td>fontScale 1.3 与 2.0 下同行卡片上下边缘对齐</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>二维码加载、就绪、过期三态放同一 <code>AnimatedContent</code>，容器保留稳定最小高度，切换不改变卡片高度</td><td><span class="mono" style="font-size:11px">DESIGN.md:167</span></td><td>状态切换录屏逐帧高度不变；长状态文案不撑破容器</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td><code>Color.White</code> 收进 <code>FixedColors</code>，二维码容器引用固定色 token</td><td><span class="mono" style="font-size:11px">DESIGN.md:39</span>；<span class="mono" style="font-size:11px">lane-bilby.md §11 第 5 条</span></td><td>grep feature 无 <code>Color.White</code>；固定色表含二维码白底</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td><code>SubmitButton</code> 改用 <code>BilumeButton</code>，保留 18dp 内嵌进度与禁用逻辑</td><td><span class="mono" style="font-size:11px">DESIGN.md:170</span></td><td>登录页无手写 <code>Button</code>；键盘焦点出现 2dp primary 描边；按下形状 morph 与全站一致</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>国家码选择改用 <code>ExposedDropdownMenuBox</code>，与设置页下拉同一组件与语义</td><td><span class="mono" style="font-size:11px">SettingsComponents.kt:282-341</span></td><td>两页下拉外观一致；TalkBack 读出菜单锚点与当前国家码</td></tr>
+<tr><td><span class="sev p1">P1</span></td><td>收藏夹子层加 <code>BackHandler</code>，系统返回回到收藏夹列表，再返回才退出页面</td><td><span class="mono" style="font-size:11px">lane-profile.md §3</span></td><td>收藏夹内按系统返回先回列表；返回头按钮与系统返回结果一致</td></tr>
+<tr><td><span class="sev p2">P2</span></td><td>UID、时长、验证码倒计时等数字统一加 <code>tnum</code>；密码错误只标对应字段；登录方式切换保留或提示验证已重置</td><td><span class="mono" style="font-size:11px">DESIGN.md:47,38,190</span></td><td>样式检索所有数字文本均带 tabular figures；仅错误字段标红并读屏；切换 Tab 时验证进度有明确状态</td></tr>
+<tr><td><span class="sev p2">P2</span></td><td>登录页 Compact 去掉重复的顶栏或品牌标题；验证码按钮与输入框同行或上下顺序符合先获取后填写</td><td><span class="mono" style="font-size:11px">lane-md3spec.md §3</span></td><td>首屏只有一个登录标题；验证码输入与获取按钮的视觉顺序与操作顺序一致</td></tr>
+</table>
+<p class="secondary" style="font-size:12.5px;margin:12px 0 0">跨页共性：本章的问题集中在登录表单、游客服务卡与 profile 子层；零键盘实现、按钮/图标焦点描边与 TextButton 触控问题同第 5 章（<span class="mono" style="font-size:11px">lane-dynamic.md §6</span>）。登录页国家码下拉与设置页下拉的两套实现跨第 7、8 两章。</p>
+</div>
+</section>

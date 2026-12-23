@@ -10,7 +10,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -80,7 +79,9 @@ import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** Reading width cap for the single-column dynamics feed (DESIGN.md §3). */
-private val DynamicReadingWidth = 720.dp
+internal const val DynamicReadingWidthDp: Int = 720
+
+private val DynamicReadingWidth = DynamicReadingWidthDp.dp
 
 /**
  * Public entry point of the dynamics feature.
@@ -539,18 +540,14 @@ private fun DynamicImageViewer(
                     )
             },
         ) {
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.scrim)
                     .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
-                val viewerWidth = maxWidth
-                val viewerHeight = maxHeight
                 DynamicRemoteImage(
                     url = url,
-                    width = viewerWidth,
-                    height = viewerHeight,
                     modifier = Modifier.fillMaxSize(),
                     contentDescription = "动态大图",
                     shape = RectangleShape,

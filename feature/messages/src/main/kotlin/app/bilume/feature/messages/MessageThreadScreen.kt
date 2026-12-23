@@ -428,7 +428,11 @@ private fun MessageBubbleList(
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(bubbles, key = { it.key }) { bubble ->
+        items(
+            items = bubbles,
+            key = { it.key },
+            contentType = { bubble -> if (bubble.isOwn) "own" else "peer" },
+        ) { bubble ->
             MessageBubbleRow(
                 bubble = bubble,
                 onRetry = onRetry,

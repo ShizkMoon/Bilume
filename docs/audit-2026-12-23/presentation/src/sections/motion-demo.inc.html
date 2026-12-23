@@ -1,0 +1,49 @@
+<div class="card" id="motion-demo-card">
+<h3 class="blk t-title-l" style="margin-top:0">弹簧手感对比（可交互）</h3>
+<p class="secondary" style="font-size:13px;margin:-4px 0 12px">点按按钮，滑块从左端弹到右端。同一目标、不同 damping/stiffness——感受 0.8 的回弹、0.9 的克制、1.0 的无弹跳。动画只动 transform。</p>
+<div class="spring-row" data-damping="0.8" data-stiffness="380">
+  <m3e-button variant="tonal" size="small" class="spring-go">expressive spatial default · 0.8/380</m3e-button>
+  <span class="spring-track"><span class="spring-dot"></span></span>
+</div>
+<div class="spring-row" data-damping="0.9" data-stiffness="700">
+  <m3e-button variant="tonal" size="small" class="spring-go">standard spatial default · 0.9/700</m3e-button>
+  <span class="spring-track"><span class="spring-dot"></span></span>
+</div>
+<div class="spring-row" data-damping="1.0" data-stiffness="800">
+  <m3e-button variant="tonal" size="small" class="spring-go">effects default · 1.0/800（透明度颜色专用）</m3e-button>
+  <span class="spring-track"><span class="spring-dot"></span></span>
+</div>
+<div class="spring-row" data-damping="0.6" data-stiffness="800">
+  <m3e-button variant="tonal" size="small" class="spring-go">expressive spatial fast · 0.6/800（按压/morph）</m3e-button>
+  <span class="spring-track"><span class="spring-dot"></span></span>
+</div>
+<p class="secondary" style="font-size:12px;margin:12px 0 0">规则对照：转场与大位移禁止 0.6 档（弹过头的廉价感）；透明度与颜色只能用 1.0 档——透明度弹跳没有物理意义。</p>
+</div>
+<script>
+(() => {
+  for (const row of document.querySelectorAll(".spring-row")) {
+    const dot = row.querySelector(".spring-dot");
+    const btn = row.querySelector(".spring-go");
+    const zeta = parseFloat(row.dataset.damping), k = parseFloat(row.dataset.stiffness);
+    const c = 2 * zeta * Math.sqrt(k);
+    let raf = null;
+    btn.addEventListener("click", () => {
+      if (raf) cancelAnimationFrame(raf);
+      const track = row.querySelector(".spring-track");
+      const dist = Math.max(60, track.clientWidth - 28);
+      let x = 0, v = 0, last = performance.now();
+      const step = (now) => {
+        let dt = (now - last) / 1000; last = now;
+        if (dt > 0.032) dt = 0.032;
+        const acc = k * (dist - x) - c * v;
+        v += acc * dt;
+        x += v * dt;
+        dot.style.transform = "translateX(" + x.toFixed(2) + "px)";
+        if (Math.abs(dist - x) > 0.25 || Math.abs(v) > 1) raf = requestAnimationFrame(step);
+        else { dot.style.transform = "translateX(" + dist + "px)"; raf = null; }
+      };
+      raf = requestAnimationFrame(step);
+    });
+  }
+})();
+</script>

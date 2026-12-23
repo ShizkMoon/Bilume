@@ -3,13 +3,13 @@ package app.bilume.feature.dynamic
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -219,7 +219,7 @@ private fun DynamicItemBody(
                 ExpandableRichText(text = item.content, collapsedMaxLines = if (depth > 0) 3 else 6)
                 Spacer(Modifier.height(8.dp))
             }
-            DynamicVideoBlock(video = item.video, onVideoClick = onVideoClick)
+            DynamicVideoBlock(video = item.video, depth = depth, onVideoClick = onVideoClick)
         }
 
         is DynamicItem.ImageText -> Column {
@@ -239,7 +239,11 @@ private fun DynamicItemBody(
             if (item.images.isNotEmpty()) {
                 if (item.content.isNotBlank()) Spacer(Modifier.height(8.dp))
                 val images = if (depth > 0) displayedImages(item.images).take(3) else item.images
-                DynamicImageGrid(images = images, onImageClick = onImageClick)
+                DynamicImageGrid(
+                    images = images,
+                    onImageClick = onImageClick,
+                    contentInset = if (depth > 0) DynamicContentNestedInset else 0.dp,
+                )
             }
         }
 
@@ -263,7 +267,7 @@ private fun DynamicItemBody(
             )
         }
 
-        is DynamicItem.Article -> ArticleBlock(item = item)
+        is DynamicItem.Article -> ArticleBlock(item = item, depth = depth)
 
         is DynamicItem.Unknown -> UnknownBlock()
     }
@@ -272,8 +276,14 @@ private fun DynamicItemBody(
 @Composable
 private fun DynamicVideoBlock(
     video: VideoSummary,
+    depth: Int,
     onVideoClick: (String) -> Unit,
 ) {
+    val targetInset = if (depth > 0) {
+        DynamicContentNestedInset + DynamicContentNestedInset
+    } else {
+        DynamicContentNestedInset
+    }
     val enabled = video.bvid.isNotBlank()
     BilumeCard(
         onClick = { if (enabled) onVideoClick(video.bvid) },
@@ -283,51 +293,48 @@ private fun DynamicVideoBlock(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentPadding = PaddingValues(12.dp),
     ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth(),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f),
         ) {
-            val coverWidth = maxWidth
-            val coverHeight = coverWidth * 10 / 16
-            Box {
-                DynamicRemoteImage(
-                    url = video.coverUrl,
-                    width = coverWidth,
-                    height = coverHeight,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    coverBucket = true,
+            DynamicRemoteImage(
+                url = video.coverUrl,
+                targetWidth = dynamicContentWidth(extraInset = targetInset),
+                modifier = Modifier.matchParentSize(),
+                shape = MaterialTheme.shapes.medium,
+                coverBucket = true,
+            )
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Text(
+                    text = "视频",
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
                 )
+            }
+            if (video.durationSec > 0L) {
                 Surface(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(Alignment.BottomEnd)
                         .padding(6.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                 ) {
                     Text(
-                        text = "视频",
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
+                        text = formatDuration(video.durationSec),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
                     )
-                }
-                if (video.durationSec > 0L) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp),
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    ) {
-                        Text(
-                            text = formatDuration(video.durationSec),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFeatureSettings = "tnum",
-                            ),
-                        )
-                    }
                 }
             }
         }
@@ -430,7 +437,12 @@ private fun ForwardQuote(
 }
 
 @Composable
-private fun ArticleBlock(item: DynamicItem.Article) {
+private fun ArticleBlock(item: DynamicItem.Article, depth: Int) {
+    val targetInset = if (depth > 0) {
+        DynamicContentNestedInset + DynamicContentNestedInset
+    } else {
+        DynamicContentNestedInset
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -439,13 +451,15 @@ private fun ArticleBlock(item: DynamicItem.Article) {
         Column(modifier = Modifier.padding(12.dp)) {
             val coverUrl = item.coverUrl
             if (!coverUrl.isNullOrBlank()) {
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val coverWidth = maxWidth
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 10f),
+                ) {
                     DynamicRemoteImage(
                         url = coverUrl,
-                        width = coverWidth,
-                        height = coverWidth * 10 / 16,
-                        modifier = Modifier.fillMaxWidth(),
+                        targetWidth = dynamicContentWidth(extraInset = targetInset),
+                        modifier = Modifier.matchParentSize(),
                         shape = MaterialTheme.shapes.medium,
                         coverBucket = true,
                     )

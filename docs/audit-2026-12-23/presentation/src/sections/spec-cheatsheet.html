@@ -1,0 +1,146 @@
+<section class="page" id="spec-cheatsheet">
+<h2 class="t-headline-m">规范速查</h2>
+<p class="sec-lead secondary">审计引用的关键规范数值，供逐页对照。来源：<code>C:/Repos/Android-MD3-Knowledge</code>（官网核验）与 <code>C:/Repos/M3E-Skills</code>，提取全文见 lanes/lane-md3spec.md 与 lanes/lane-m3e.md。</p>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">断点与页面布局</h3>
+<table class="cmp">
+<tr><th>项</th><th>数值</th><th>说明</th></tr>
+<tr><td>断点五档</td><td class="mono">Compact &lt;600 · Medium 600–839 · Expanded 840–1199 · Large 1200–1599 · XL ≥1600 dp</td><td>按窗口宽度，不按设备类型</td></tr>
+<tr><td>页面水平边距</td><td class="mono">Compact 16dp · 其余 24dp</td><td>可随层级增，不可小于</td></tr>
+<tr><td>窗格间隔</td><td class="mono">24dp</td><td>多窗格布局的分区间隔</td></tr>
+<tr><td>固定窗格常用宽</td><td class="mono">360dp（默认）/ 412dp（列表）</td><td>列表-详情布局</td></tr>
+<tr><td>触控目标</td><td class="mono">≥48×48dp，目标间距 ≥8dp</td><td>WCAG 2.2 / M3 硬底线</td></tr>
+<tr><td>间距基线</td><td class="mono">8dp 基线 · 4dp 半档 · 18 档 space0–space900</td><td>空间刻度表（M3 2026）</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">导航组件选型</h3>
+<table class="cmp">
+<tr><th>组件</th><th>适用宽度</th><th>关键规格</th></tr>
+<tr><td>Navigation bar（底栏）</td><td>Compact / Medium</td><td>3–5 个目的地；高 80dp（flexible 64dp）；Compact 禁止用 rail 替代</td></tr>
+<tr><td>Navigation rail（收起）</td><td>Medium+</td><td>宽 80dp；3–7 项；项高 56dp，指示 pill 56×32dp</td></tr>
+<tr><td>Navigation rail（展开）</td><td>Expanded+</td><td>宽 220–360dp；项高 baseline 56dp / expressive 40dp</td></tr>
+<tr><td>禁忌</td><td colspan="2">bar 与 rail 不同时出现；宽屏禁止全宽底栏（用 rail 或 pane）</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">动效（motion physics，当前推荐）</h3>
+<table class="cmp">
+<tr><th>Scheme</th><th>档位</th><th>damping / stiffness</th><th>用途</th></tr>
+<tr><td>expressive spatial</td><td>fast</td><td class="mono">0.6 / 800</td><td>组件内小位移（按压、shape morph）</td></tr>
+<tr><td>expressive spatial</td><td>default</td><td class="mono">0.8 / 380</td><td>面板展开、共享元素</td></tr>
+<tr><td>expressive spatial</td><td>slow</td><td class="mono">0.8 / 200</td><td>大位移（慎用，转场禁弹跳）</td></tr>
+<tr><td>standard spatial</td><td>fast / default / slow</td><td class="mono">0.9 / 1400 · 0.9 / 700 · 0.9 / 300</td><td>播放器、工具类等克制场景</td></tr>
+<tr><td>effects（两 scheme 同）</td><td>fast / default / slow</td><td class="mono">1.0 / 1600 · 1.0 / 800 · 1.0 / 400</td><td>透明度、颜色、旋转——永远 damping 1.0（无弹跳）</td></tr>
+<tr><td>Reduce Motion</td><td colspan="3">关闭空间位移与 shape morph，只留 ~150ms 淡入淡出；<code>snap()</code> 到位</td></tr>
+</table>
+<p class="secondary" style="font-size:13px;margin:10px 0 0">规则：透明度/颜色禁止用 spatial 弹簧；大转场禁止 bouncy 档；页面级转场用渐隐（fade/fadeThrough），同层横向用 sharedAxisX，有持久元素用 container transform。</p>
+</div>
+
+<div class="card" id="motion-demo-card">
+<h3 class="blk t-title-l" style="margin-top:0">弹簧手感对比（可交互）</h3>
+<p class="secondary" style="font-size:13px;margin:-4px 0 12px">点按按钮，滑块从左端弹到右端。同一目标、不同 damping/stiffness——感受 0.8 的回弹、0.9 的克制、1.0 的无弹跳。动画只动 transform。</p>
+<div class="spring-row" data-damping="0.8" data-stiffness="380">
+  <m3e-button variant="tonal" size="small" class="spring-go">expressive spatial default · 0.8/380</m3e-button>
+  <span class="spring-track"><span class="spring-dot"></span></span>
+</div>
+<div class="spring-row" data-damping="0.9" data-stiffness="700">
+  <m3e-button variant="tonal" size="small" class="spring-go">standard spatial default · 0.9/700</m3e-button>
+  <span class="spring-track"><span class="spring-dot"></span></span>
+</div>
+<div class="spring-row" data-damping="1.0" data-stiffness="800">
+  <m3e-button variant="tonal" size="small" class="spring-go">effects default · 1.0/800（透明度颜色专用）</m3e-button>
+  <span class="spring-track"><span class="spring-dot"></span></span>
+</div>
+<div class="spring-row" data-damping="0.6" data-stiffness="800">
+  <m3e-button variant="tonal" size="small" class="spring-go">expressive spatial fast · 0.6/800（按压/morph）</m3e-button>
+  <span class="spring-track"><span class="spring-dot"></span></span>
+</div>
+<p class="secondary" style="font-size:12px;margin:12px 0 0">规则对照：转场与大位移禁止 0.6 档（弹过头的廉价感）；透明度与颜色只能用 1.0 档——透明度弹跳没有物理意义。</p>
+</div>
+<script>
+(() => {
+  for (const row of document.querySelectorAll(".spring-row")) {
+    const dot = row.querySelector(".spring-dot");
+    const btn = row.querySelector(".spring-go");
+    const zeta = parseFloat(row.dataset.damping), k = parseFloat(row.dataset.stiffness);
+    const c = 2 * zeta * Math.sqrt(k);
+    let raf = null;
+    btn.addEventListener("click", () => {
+      if (raf) cancelAnimationFrame(raf);
+      const track = row.querySelector(".spring-track");
+      const dist = Math.max(60, track.clientWidth - 28);
+      let x = 0, v = 0, last = performance.now();
+      const step = (now) => {
+        let dt = (now - last) / 1000; last = now;
+        if (dt > 0.032) dt = 0.032;
+        const acc = k * (dist - x) - c * v;
+        v += acc * dt;
+        x += v * dt;
+        dot.style.transform = "translateX(" + x.toFixed(2) + "px)";
+        if (Math.abs(dist - x) > 0.25 || Math.abs(v) > 1) raf = requestAnimationFrame(step);
+        else { dot.style.transform = "translateX(" + dist + "px)"; raf = null; }
+      };
+      raf = requestAnimationFrame(step);
+    });
+  }
+})();
+</script>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">Tabs 分工</h3>
+<table class="cmp">
+<tr><th></th><th>PrimaryTabRow</th><th>SecondaryTabRow</th></tr>
+<tr><td>用途</td><td>页面顶层目的地</td><td>页内内容分区（简介/评论/推荐）</td></tr>
+<tr><td>高度</td><td class="mono">48dp（M3E，Compose 实测以 1.5.0 为准）</td><td class="mono">48dp</td></tr>
+<tr><td>指示条</td><td class="mono">3dp 圆头 pill</td><td class="mono">3dp 直角条 + 1dp outlineVariant 底分隔线</td></tr>
+<tr><td>文字</td><td class="mono">titleSmall，选中 onSurface / 未选 onSurfaceVariant</td><td class="mono">同左</td></tr>
+<tr><td>联动</td><td colspan="2">与横向 pager 绑定，指示条按 currentPage + offsetFraction 连续插值</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">排版与形状</h3>
+<table class="cmp">
+<tr><th>项</th><th>规则</th></tr>
+<tr><td>字阶</td><td>30 档 = 15 baseline + 15 emphasized；emphasized 只变字重（+Medium/Black），用于标题与动作；正文优先 baseline</td></tr>
+<tr><td>App bar 标题</td><td>small 64dp 用 titleLarge；medium flexible 112dp 用 headlineMedium；large flexible 用 displaySmall</td></tr>
+<tr><td>中文排版</td><td>去除倾斜与过宽字距；数字/计数用 tabular figures 防跳动；大字重标题注意中文字体回落</td></tr>
+<tr><td>形状八档</td><td class="mono">4 / 8 / 12 / 16 / 20 / 28 / 32 / 48dp</td></tr>
+<tr><td>同心圆角</td><td>嵌套容器内层圆角小于外层（外 20 → 内 12/16），禁止同径或反径</td></tr>
+<tr><td>35 表现形状</td><td>MaterialShapes 许可用于徽标、加载、装饰时刻；1–2 个高亮场景，不铺满</td></tr>
+<tr><td>Shape morph</td><td>按钮/图标按钮按压时圆角↔方圆 morph，由 ButtonDefaults.shapes() 驱动</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">颜色使用纪律</h3>
+<table class="cmp">
+<tr><th>项</th><th>规则</th></tr>
+<tr><td>表面阶梯</td><td>surfaceContainerLowest → Highest 承担分层，不再用 tonal elevation 叠加；同层容器之间跳一档</td></tr>
+<tr><td>primary 的预算</td><td>每屏 1–2 个高亮动作；其余动作用 tonal/outlined/text</td></tr>
+<tr><td>outline 分工</td><td>outline 用于需要 3:1 的功能边界；outlineVariant 用于装饰分隔</td></tr>
+<tr><td>媒体固定色</td><td>播放器 chrome、弹幕等覆盖在视频上的元素用固定深浅色，不随主题反色（Bilby 实践）</td></tr>
+<tr><td>对比度</td><td>正文 ≥4.5:1；大字/UI 组件 ≥3:1；播放器白色控件在黑底上实测需达标</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">与审计相关的组件细则</h3>
+<table class="cmp">
+<tr><th>组件</th><th>关键规格</th></tr>
+<tr><td>Bottom sheet</td><td>顶部圆角 28dp（extraLarge）；drag handle 32×4dp；模态带 scrim；右上不再放关闭 X（拖拽/手势关闭）；skipPartiallyExpanded 按内容选择</td></tr>
+<tr><td>Search bar</td><td>高 56dp、全圆角；容器宽上限 312dp（桌面/宽屏紧凑位）；输入态展开为 search view</td></tr>
+<tr><td>Wavy progress</td><td>M3E 波浪进度用于媒体进度等表现场景；工具性场景用直线；振幅/波长随尺寸档</td></tr>
+<tr><td>LoadingIndicator</td><td>M3E 形状变换指示器（1.5.0 仍实验 API）；骨架脉动属于 loading 体系</td></tr>
+<tr><td>Badge</td><td>未读用 Badge 真实计数；导航层除「消息」外零红点（Bilby 政策）</td></tr>
+<tr><td>Snackbar</td><td>单行 48dp / 双行 68dp；底部避开导航 chrome 与手势区；可带一次 undo</td></tr>
+<tr><td>List item</td><td>单行 56dp / 双行 72dp / 三行 88dp；leading 元素距左 16dp</td></tr>
+</table>
+</div>
+
+<p class="secondary" style="font-size:12.5px">可访问性最低线：对比度上文表；焦点可见（2dp primary 描边为本项目约定）；键盘全路径可达；TalkBack 语义完整（装饰元素标记、状态描述、计数可读）；字缩放 200% 不截断关键操作。</p>
+</section>

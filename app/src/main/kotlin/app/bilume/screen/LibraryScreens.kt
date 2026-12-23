@@ -103,7 +103,7 @@ fun HistoryScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(historyItems) { item ->
+                items(historyItems, key = { it.bvid }, contentType = { "history" }) { item ->
                     HistoryRow(item = item, onClick = { onOpenVideo(item.bvid, item.cid.takeIf { it > 0L }) })
                 }
             }
@@ -193,7 +193,7 @@ fun FavoritesScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(folders) { folder ->
+                items(folders, key = { it.mediaId }, contentType = { "favorite_folder" }) { folder ->
                     LibraryRow(
                         title = folder.title.ifBlank { "未命名收藏夹" },
                         subtitle = "${folder.count} 个视频",
@@ -215,7 +215,7 @@ fun FavoritesScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(favoriteItems) { item ->
+                items(favoriteItems, key = { "${it.mediaId}:${it.bvid}" }, contentType = { "favorite_item" }) { item ->
                     LibraryRow(
                         title = item.title.ifBlank { item.bvid },
                         subtitle = item.upName,
@@ -287,7 +287,7 @@ fun WatchLaterScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(watchLaterItems) { item ->
+                items(watchLaterItems, key = { it.bvid }, contentType = { "watch_later" }) { item ->
                     LibraryRow(
                         title = item.title.ifBlank { item.bvid },
                         subtitle = item.upName,

@@ -727,6 +727,7 @@ private fun SearchResultGrid(
         if (bannerError != null) {
             item(
                 key = "error-banner",
+                contentType = "error_banner",
                 span = { GridItemSpan(maxLineSpan) },
             ) {
                 ErrorBanner(

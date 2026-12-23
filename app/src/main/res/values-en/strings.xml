@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Bilume</string>
+    <string name="bootstrap_loading">Starting Bilume</string>
 
     <!-- Root navigation destinations -->
     <string name="nav_home">Home</string>

@@ -41,16 +41,31 @@ import androidx.compose.ui.platform.LocalContext
 val LocalReduceMotion = compositionLocalOf<Boolean?> { null }
 
 /**
+ * System Reduce Motion value provided once by [BilumeTheme], which registers the single
+ * [ContentObserver] for [Settings.Global.ANIMATOR_DURATION_SCALE].
+ *
+ * Outside [BilumeTheme] the default is `false`, so previews and isolated components stay usable.
+ */
+internal val LocalSystemReduceMotion = compositionLocalOf { false }
+
+/**
  * Returns whether motion should be reduced.
  *
- * Prefers [LocalReduceMotion] when set; otherwise observes the system animator duration scale and
- * treats scale 0 ("Remove animations") as reduced motion. Changes to the system setting update
- * the returned value without recomposing the host.
+ * Prefers [LocalReduceMotion] when set; otherwise reads the system value provided by
+ * [BilumeTheme]. Changes to the system setting update the value without registering a new
+ * observer per caller.
  */
 @Composable
-fun rememberReduceMotion(): Boolean {
-    val override = LocalReduceMotion.current
-    if (override != null) return override
+fun rememberReduceMotion(): Boolean =
+    LocalReduceMotion.current ?: LocalSystemReduceMotion.current
+
+/**
+ * Observes the system animator duration scale through one [ContentObserver] per [BilumeTheme].
+ *
+ * Treats scale 0 ("Remove animations") as reduced motion.
+ */
+@Composable
+internal fun rememberSystemReduceMotion(): Boolean {
     val resolver = LocalContext.current.contentResolver
     val reduced = remember(resolver) { mutableStateOf(isSystemReduceMotion(resolver)) }
     DisposableEffect(resolver) {

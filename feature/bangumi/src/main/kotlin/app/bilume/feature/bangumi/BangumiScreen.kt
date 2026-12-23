@@ -278,10 +278,10 @@ private fun BangumiCompactList(
         contentPadding = PaddingValues(vertical = BilumeSpacing.ListItemGap),
         verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
-        item(key = "bangumi-header") {
+        item(key = "bangumi-header", contentType = "header") {
             BangumiListHeader(modifier = Modifier.fillMaxWidth())
         }
-        items(items, key = { it.seasonId }) { item ->
+        items(items, key = { it.seasonId }, contentType = { "bangumi" }) { item ->
             BangumiCompactRow(
                 item = item,
                 onClick = { onBangumiClick(item.seasonId) },
@@ -306,11 +306,12 @@ private fun BangumiGrid(
     ) {
         item(
             key = "bangumi-header",
+            contentType = "header",
             span = { GridItemSpan(maxLineSpan) },
         ) {
             BangumiListHeader(modifier = Modifier.fillMaxWidth())
         }
-        items(items, key = { it.seasonId }) { item ->
+        items(items, key = { it.seasonId }, contentType = { "bangumi" }) { item ->
             BangumiGridCard(
                 item = item,
                 onClick = { onBangumiClick(item.seasonId) },

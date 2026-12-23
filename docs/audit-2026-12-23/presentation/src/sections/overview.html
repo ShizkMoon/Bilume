@@ -1,0 +1,77 @@
+<section class="page" id="overview">
+<h2 class="t-headline-m">总览</h2>
+
+<div class="card" style="border-left: 4px solid var(--md-sys-color-primary); padding: 22px 24px">
+<p class="sec-lead" style="margin:0; font-size:16.5px; line-height:1.75; color: var(--md-sys-color-on-surface)">实现的工程底子干净——动态取色、对比度三档、五档宽度外壳、Reduce Motion 管线都已接线；但「高级原生」的感知品质还没有形成：<strong>排版主题是空壳、强调色几乎缺席、形状与动效个性没有落地、键盘焦点体系基本缺失</strong>，而最重要的视频页仍停留在旧纵向堆叠布局，v3 设计（固定播放器 + 二级标签 + 宽屏舞台）尚未迁移。当前状态是「及格的 M3 实现」，距离「优秀的 M3E 实现」差一轮以排版、动效、视频页为主线的系统性收口。</p>
+</div>
+
+<div class="kv-row">
+<div class="kv"><span class="n">757</span><span class="l">处硬编码 dp/颜色<br>绕过间距 token</span></div>
+<div class="kv"><span class="n">4</span><span class="l">条 DESIGN.md 反模式<br>在代码中命中</span></div>
+<div class="kv"><span class="n">0</span><span class="l">处 bilumeInitialFocus<br>实际接线</span></div>
+<div class="kv"><span class="n">10</span><span class="l">条调研泳道<br>20 张真机截图</span></div>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">维度评分</h3>
+<p class="secondary" style="font-size:13px;margin:-6px 0 14px">5 = 可达到的 MD3E 上限（以 Bilby 与官方 catalog 为参照）· 3 = 规范正确但无个性 · 1 = 缺失或违反规范；行悬停查看依据</p>
+<div class="score-row" title="动态取色+三档对比度是亮点；对比度扫描漏主要承载面，固定色无集中管理"><span class="score-name">主题与颜色接线</span><span class="score-track"><span class="score-fill" style="width:70%;background:var(--md-sys-color-primary)"></span></span><span class="score-num mono">3.5</span></div>
+<div class="score-row" title="Typography() 空壳：无中文校正、无 tnum、emphasized 被压平——全站性影响"><span class="score-name">排版</span><span class="score-track"><span class="score-fill" style="width:30%;background:var(--md-sys-color-error)"></span></span><span class="score-num mono">1.5</span></div>
+<div class="score-row" title="4dp 网格大体遵守；757 处硬编码绕过 token；规范自身 16/20dp 冲突未收口"><span class="score-name">形状与间距</span><span class="score-track"><span class="score-fill" style="width:50%;background:#b5713c"></span></span><span class="score-num mono">2.5</span></div>
+<div class="score-row" title="五档切换正确；槽位不稳丢态风险、无共享元素、语言分裂"><span class="score-name">导航外壳</span><span class="score-track"><span class="score-fill" style="width:60%;background:var(--md-sys-color-primary)"></span></span><span class="score-num mono">3.0</span></div>
+<div class="score-row" title="转场方向正确；无 shared bounds、无 morph 使用、列表无弹簧、降级分裂"><span class="score-name">动效</span><span class="score-track"><span class="score-fill" style="width:50%;background:#b5713c"></span></span><span class="score-num mono">2.5</span></div>
+<div class="score-row" title="48dp 基本达标，播放器手势完整；个别 40dp 行高、点空白不聚焦"><span class="score-name">触控与手势</span><span class="score-track"><span class="score-fill" style="width:70%;background:var(--md-sys-color-primary)"></span></span><span class="score-num mono">3.5</span></div>
+<div class="score-row" title="initialFocus 零接入；焦点描边碎片化；Space 预拦截；预测返回被挡"><span class="score-name">键盘与焦点</span><span class="score-track"><span class="score-fill" style="width:20%;background:var(--md-sys-color-error)"></span></span><span class="score-num mono">1.0</span></div>
+<div class="score-row" title="三件套存在但两套并存；骨架无 200ms 门控；工程文案外泄"><span class="score-name">反馈系统</span><span class="score-track"><span class="score-fill" style="width:50%;background:#b5713c"></span></span><span class="score-num mono">2.5</span></div>
+<div class="score-row" title="语义碎片化：装饰图未置空、计数无描述；200% 字号未验证"><span class="score-name">可访问性</span><span class="score-track"><span class="score-fill" style="width:40%;background:#b5713c"></span></span><span class="score-num mono">2.0</span></div>
+<div class="score-row" title="命中 v3 禁止的反模式：堆叠、播放器滚走、无 clamp、无舞台"><span class="score-name">视频页架构</span><span class="score-track"><span class="score-fill" style="width:20%;background:var(--md-sys-color-error)"></span></span><span class="score-num mono">1.0</span></div>
+<div class="score-row" title="各页「干净但平」：强调色缺席、辅助区块压过主内容、宽屏死白"><span class="score-name">视觉引导与轻重</span><span class="score-track"><span class="score-fill" style="width:40%;background:#b5713c"></span></span><span class="score-num mono">2.0</span></div>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">Top 10 优先问题</h3>
+<table class="cmp">
+<tr><th style="width:32px">#</th><th style="width:52px">级别</th><th>问题</th><th style="width:190px">证据</th></tr>
+<tr><td class="mono">1</td><td><span class="sev p0">P0</span></td><td>视频页信息架构未迁移 v3：播放器随滚动消失、评论推荐同屏堆叠、双栏 3:2 无 clamp、无深色舞台</td><td class="mono" style="font-size:11.5px">视频章 §4.1</td></tr>
+<tr><td class="mono">2</td><td><span class="sev p0">P0</span></td><td>BilumeTypography 空壳：中文校正、tnum、emphasized 600/500 全部缺席，全站层级扁平</td><td class="mono" style="font-size:11.5px">全局章 §1.1</td></tr>
+<tr><td class="mono">3</td><td><span class="sev p0">P0</span></td><td>键盘/焦点体系缺失：initialFocus 零接入、焦点描边仅 8 处、Space 预拦截、BackHandler 挡预测返回</td><td class="mono" style="font-size:11.5px">全局章 §1.2</td></tr>
+<tr><td class="mono">4</td><td><span class="sev p0">P0</span></td><td>番剧/私信门禁映射成必败错误页，「接口待校验」「T26 契约冻结」等工程文案直接面向用户</td><td class="mono" style="font-size:11.5px">番剧私信章</td></tr>
+<tr><td class="mono">5</td><td><span class="sev p0">P0</span></td><td>Reduce Motion 降级三套分裂，环形进度与 LoadingIndicator 未覆盖</td><td class="mono" style="font-size:11.5px">全局章 §1.1</td></tr>
+<tr><td class="mono">6</td><td><span class="sev p0">P0</span></td><td>Snackbar 根 host 无 insets/IME 处理，底栏场景贴栏、IME 遮挡</td><td class="mono" style="font-size:11.5px">全局章 §1.1</td></tr>
+<tr><td class="mono">7</td><td><span class="sev p0">P0</span></td><td>动态卡片三层嵌套容器命中反模式（Low 20dp→High 16dp→Highest 12dp），圆角不同心</td><td class="mono" style="font-size:11.5px">动态章 §5.1</td></tr>
+<tr><td class="mono">8</td><td><span class="sev p0">P0</span></td><td>播放器 chrome 两个「自动」按钮不可区分；弹层打开时不暂停 3s 自动隐藏</td><td class="mono" style="font-size:11.5px">视频章 §4.2</td></tr>
+<tr><td class="mono">9</td><td><span class="sev p0">P0</span></td><td>搜索「加载更多」无语义标签读屏静默；建议分组标题误写「历史记录」</td><td class="mono" style="font-size:11.5px">搜索章 §3.1</td></tr>
+<tr><td class="mono">10</td><td><span class="sev p0">P0</span></td><td>内容槽位随断点换槽且无 movableContent 保护，返回栈/滚动位置存在丢态风险</td><td class="mono" style="font-size:11.5px">全局章 §1.1</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3 class="blk t-title-l" style="margin-top:0">与志向参照（TwilightEcho Nova）的四个差距</h3>
+<div class="grid2">
+<div>
+<h4 class="t-title-m" style="margin:4px 0 6px">1 · 层级靠排版，不靠色块</h4>
+<p class="secondary" style="font-size:13.5px;line-height:1.7;margin:0">Nova 用超大数字与字重落差建立层级。Bilume 的 emphasized 被默认 700 字重压平，标题与元信息轻重倒挂，且没有 tnum 数字基线。</p>
+<h4 class="t-title-m" style="margin:16px 0 6px">2 · 强调色有预算</h4>
+<p class="secondary" style="font-size:13.5px;line-height:1.7;margin:0">Nova 全屏一个强调色，只给关键动作与关键数据。Bilume 的 primary 几乎只出现在链接与按钮上，页面没有视觉锚点；反过来错误、清空等破坏性动作常常成为最重的色块。</p>
+</div>
+<div>
+<h4 class="t-title-m" style="margin:4px 0 6px">3 · 媒体是第一公民</h4>
+<p class="secondary" style="font-size:13.5px;line-height:1.7;margin:0">Nova 的封面与播放区占最大视觉权重。Bilume 视频页播放器随滚动消失，宽屏无舞台，封面标题层级弱。</p>
+<h4 class="t-title-m" style="margin:16px 0 6px">4 · 每屏有呼吸</h4>
+<p class="secondary" style="font-size:13.5px;line-height:1.7;margin:0">Nova 边距慷慨、密度受控。Bilume 宽屏死白与紧凑页拥挤并存：视频宽屏下半屏空白，登录/设置控件挤压，间距 token 化覆盖只有 216/973。</p>
+</div>
+</div>
+</div>
+
+<details class="card" style="padding:14px 18px">
+<summary class="t-title-m" style="cursor:pointer">证据基础与边界</summary>
+<table class="cmp" style="margin-top:12px">
+<tr><th>证据层</th><th>内容</th><th>位置</th></tr>
+<tr><td>实现盘点 ×5</td><td>外壳/主题、首页/搜索、视频页/播放器、我的/登录/设置、动态/番剧/私信，数值全部带 路径:行号</td><td class="mono" style="font-size:11.5px">lanes/lane-shell.md 等</td></tr>
+<tr><td>规范提取 ×2</td><td>Android-MD3-Knowledge 官网核验 11 主题；M3E-Skills 基线 2026-12-18</td><td class="mono" style="font-size:11.5px">lanes/lane-md3spec.md · lane-m3e.md</td></tr>
+<tr><td>参考实现 ×2</td><td>Bilby 解剖；biliplus/Orbit/BiliPai/myBV/bilimiao2/M3E-catalog 横评</td><td class="mono" style="font-size:11.5px">lanes/lane-bilby.md · lane-refs.md</td></tr>
+<tr><td>真机渲染</td><td>20 张模拟器截图（Compact/800/900dp × 深浅色），真实数据</td><td class="mono" style="font-size:11.5px">shots/*.png</td></tr>
+</table>
+<p class="secondary" style="font-size:12.5px;margin:10px 0 0">未验证项在各章标注：动态色实机对比度、TalkBack 朗读、200% 字号、帧率与弹簧曲线实机表现、PiP 行为。</p>
+</details>
+</section>
