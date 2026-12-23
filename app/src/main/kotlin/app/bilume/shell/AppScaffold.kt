@@ -247,24 +247,25 @@ private fun ShortBar(
     unreadMessages: Int,
     modifier: Modifier = Modifier,
 ) {
-    // ShortNavigationBar measures its direct children with EqualWeightContentMeasurePolicy. Each
-    // item must stay a direct child: a wrapping Row would be the single weighted child and break
-    // the equal five-item distribution.
+    // ShortNavigationBar 的 EqualWeightContentMeasurePolicy 只按直接子项等分；5 个 item 需经
+    // 一个 Row 包裹并各占 weight(1f)，直接发射 5 个子项在真机上只量出第一项（laneV 回归复测）。
     BilumeSharedTransitionLayout(modifier = modifier.fillMaxWidth()) {
         ShortNavigationBar(modifier = Modifier.fillMaxWidth()) {
-            NavigationDestination.entries.forEach { destination ->
-                val selected = destination == selectedDestination
-                val label = stringResource(destination.labelRes())
-                ShortNavigationBarItem(
-                    selected = selected,
-                    onClick = { onSelectDestination(destination) },
-                    icon = { NavigationItemIconWithIndicator(destination, unreadMessages, selected) },
-                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                    modifier = Modifier.navigationItemFocusBorder(),
-                    colors = ShortNavigationBarItemDefaults.colors(
-                        selectedIndicatorColor = Color.Transparent,
-                    ),
-                )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                NavigationDestination.entries.forEach { destination ->
+                    val selected = destination == selectedDestination
+                    val label = stringResource(destination.labelRes())
+                    ShortNavigationBarItem(
+                        selected = selected,
+                        onClick = { onSelectDestination(destination) },
+                        icon = { NavigationItemIconWithIndicator(destination, unreadMessages, selected) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        modifier = Modifier.weight(1f).navigationItemFocusBorder(),
+                        colors = ShortNavigationBarItemDefaults.colors(
+                            selectedIndicatorColor = Color.Transparent,
+                        ),
+                    )
+                }
             }
         }
     }
