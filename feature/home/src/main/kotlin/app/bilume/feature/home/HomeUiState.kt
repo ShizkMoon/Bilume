@@ -58,10 +58,3 @@ data class HomeUiState(
     /** 读取指定 Tab 的列表状态；尚未开始加载的 Tab 返回首屏骨架状态。 */
     fun feed(tab: FeedTab): HomeFeedState = feeds[tab] ?: HomeFeedState(tab = tab)
 }
-
-/** 一次性提示：刷新失败时以 snackbar 展示，并携带重试目标 Tab。 */
-@Immutable
-data class HomeMessage(
-    val error: AppError,
-    val retryTab: FeedTab,
-)

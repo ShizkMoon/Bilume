@@ -8,7 +8,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.search.SearchRepository
 import app.bilume.core.model.SearchItem
-import app.bilume.core.model.SearchType
 import app.bilume.core.ui.toVideoCardData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

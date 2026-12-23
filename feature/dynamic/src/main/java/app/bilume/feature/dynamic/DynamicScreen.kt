@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,10 +47,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,21 +60,24 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bilume.core.common.AppError
 import app.bilume.core.designsystem.BilumeCard
-import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSnackbarHost
+import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.BilumeState
+import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.designsystem.rememberReduceMotion
+import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.model.DynamicItem
-import app.bilume.core.ui.StatusPage
-import app.bilume.core.ui.StatusPageState
 import app.bilume.core.ui.UiNextAction
+import app.bilume.core.ui.toBilumeState
 import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -82,6 +85,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 internal const val DynamicReadingWidthDp: Int = 720
 
 private val DynamicReadingWidth = DynamicReadingWidthDp.dp
+
+/** Converts a lazy-list position to a dynamic-item index after discounting full-width headers. */
+internal fun dynamicItemIndexForVisiblePosition(
+    visibleIndex: Int,
+    itemCount: Int,
+    headerCount: Int,
+): Int {
+    if (itemCount <= 0 || visibleIndex < headerCount) return -1
+    return (visibleIndex - headerCount).coerceAtMost(itemCount - 1)
+}
 
 /**
  * Public entry point of the dynamics feature.
@@ -102,6 +115,7 @@ fun DynamicScreen(
     onCommentClick: (String) -> Unit,
     onLoginClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onSearchClick: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -129,6 +143,7 @@ fun DynamicScreen(
         onFollowClick = viewModel::onFollowClick,
         onLoginClick = onLoginClick,
         modifier = modifier,
+        onSearchClick = onSearchClick,
     )
 }
 
@@ -148,11 +163,13 @@ internal fun DynamicScreenContent(
     onFollowClick: (DynamicItem) -> Unit,
     onLoginClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onSearchClick: (() -> Unit)? = null,
 ) {
     val widthClass = currentBilumeWidthClass
     val horizontalPadding = widthClass.horizontalPadding
     val nowSec = remember { System.currentTimeMillis() / 1000L }
     var viewerImage by rememberSaveable { mutableStateOf<String?>(null) }
+    val initialFocusRequester = remember { FocusRequester() }
     BilumeSurface(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -180,15 +197,14 @@ internal fun DynamicScreenContent(
                             .fillMaxHeight(),
                     ) {
                         when {
-                            state.loginRequired -> StatusPage(
-                                state = StatusPageState.Empty(
+                            state.loginRequired -> BilumeStateMessage(
+                                state = BilumeState.Empty(
                                     title = "登录后查看关注动态",
                                     description = "登录后会自动刷新关注动态",
                                     icon = BilumeIcons.AccountCircle,
                                     actionLabel = "去登录",
                                 ),
                                 onRetry = onLoginClick,
-                                retryLabel = "去登录",
                                 modifier = Modifier.fillMaxSize(),
                             )
 
@@ -202,12 +218,14 @@ internal fun DynamicScreenContent(
                                 modifier = Modifier.fillMaxSize(),
                             )
 
-                            state.items.isEmpty() -> StatusPage(
-                                state = StatusPageState.Empty(
+                            state.items.isEmpty() -> BilumeStateMessage(
+                                state = BilumeState.Empty(
                                     title = "还没有关注动态",
                                     description = "关注喜欢的 UP 主后，这里会显示他们的更新",
                                     icon = BilumeIcons.Inbox,
+                                    actionLabel = if (onSearchClick != null) "去搜索" else null,
                                 ),
+                                onRetry = onSearchClick,
                                 modifier = Modifier.fillMaxSize(),
                             )
 
@@ -224,6 +242,7 @@ internal fun DynamicScreenContent(
                                 onForwardClick = onForwardClick,
                                 onFollowClick = onFollowClick,
                                 onImageClick = { url -> viewerImage = url },
+                                initialFocusRequester = initialFocusRequester,
                             )
                         }
                     }
@@ -233,7 +252,7 @@ internal fun DynamicScreenContent(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = horizontalPadding, vertical = 8.dp),
+                    .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.CompactGap),
             )
         }
     }
@@ -261,10 +280,22 @@ private fun DynamicFeedList(
     onForwardClick: (DynamicItem) -> Unit,
     onFollowClick: (DynamicItem) -> Unit,
     onImageClick: (String) -> Unit,
+    initialFocusRequester: FocusRequester,
 ) {
     val listState = rememberLazyListState()
+    val refreshError = state.refreshError
+    val headerCount = if (refreshError != null && state.items.isNotEmpty()) 1 else 0
+    val latestHeaderCount by rememberUpdatedState(headerCount)
+    val latestItemCount by rememberUpdatedState(state.items.size)
     LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+        snapshotFlow {
+            val visible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            dynamicItemIndexForVisiblePosition(
+                visibleIndex = visible,
+                itemCount = latestItemCount,
+                headerCount = latestHeaderCount,
+            )
+        }
             .distinctUntilChanged()
             .collect { index ->
                 if (index >= 0) onVisibleIndexChanged(index)
@@ -278,22 +309,27 @@ private fun DynamicFeedList(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(
+                top = BilumeSpacing.CompactGap,
+                bottom = BilumeSpacing.SectionGap,
+            ),
+            verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
-            val refreshError = state.refreshError
             if (refreshError != null && state.items.isNotEmpty()) {
                 item(key = "refresh-error", contentType = "banner") {
-                    InlineErrorBanner(error = refreshError, onRetry = onRefresh)
+                    BilumeInlineStateMessage(
+                        state = refreshError.toBilumeState(),
+                        onRetry = onRefresh,
+                    )
                 }
             }
-            items(
+            itemsIndexed(
                 items = state.items,
-                key = { card ->
+                key = { _, card ->
                     card.item.id.ifBlank { "dynamic-${card.item.hashCode()}" }
                 },
-                contentType = { card -> card.item::class.simpleName ?: "dynamic" },
-            ) { card ->
+                contentType = { _, card -> card.item::class.simpleName ?: "dynamic" },
+            ) { index, card ->
                 DynamicCard(
                     card = card,
                     nowSec = nowSec,
@@ -304,12 +340,13 @@ private fun DynamicFeedList(
                     onForwardClick = onForwardClick,
                     onFollowClick = onFollowClick,
                     onImageClick = onImageClick,
+                    initialFocusRequester = initialFocusRequester.takeIf { index == 0 },
                 )
             }
             when {
                 state.loadMoreError != null -> item(key = "load-more-error", contentType = "footer") {
-                    LoadMoreErrorFooter(
-                        error = state.loadMoreError,
+                    BilumeInlineStateMessage(
+                        state = state.loadMoreError.toBilumeState(),
                         onRetry = onRetryLoadMore,
                     )
                 }
@@ -318,10 +355,12 @@ private fun DynamicFeedList(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(BilumeSpacing.CardPadding),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BilumeLoading()
+                        BilumeLoading(
+                            modifier = Modifier.semantics { contentDescription = "正在加载更多" },
+                        )
                     }
                 }
 
@@ -330,7 +369,7 @@ private fun DynamicFeedList(
                         text = "没有更多动态了",
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(BilumeSpacing.CardPadding),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -350,24 +389,14 @@ private fun FeedErrorContent(
 ) {
     val message = remember(error) { error.toUiMessage() }
     val loginNeeded = message.nextAction == UiNextAction.Login
-    val status = when {
-        error == AppError.NetworkUnavailable -> StatusPageState.Offline()
-        loginNeeded -> StatusPageState.Error(
-            title = message.title,
-            description = message.description,
-            icon = BilumeIcons.AccountCircle,
-            canRetry = true,
-        )
-
-        else -> StatusPageState.Error(
-            title = message.title,
-            description = message.description,
-            icon = BilumeIcons.Warning,
-            canRetry = message.canRetry,
-        )
+    val mappedState = remember(error) { error.toBilumeState() }
+    val state = if (loginNeeded && mappedState is BilumeState.Error) {
+        mappedState.copy(icon = BilumeIcons.AccountCircle, canRetry = true)
+    } else {
+        mappedState
     }
-    StatusPage(
-        state = status,
+    BilumeStateMessage(
+        state = state,
         modifier = modifier,
         onRetry = if (loginNeeded) onLoginClick else onRetry,
         retryLabel = if (loginNeeded) "去登录" else "重试",
@@ -375,70 +404,19 @@ private fun FeedErrorContent(
 }
 
 @Composable
-private fun InlineErrorBanner(
-    error: AppError,
-    onRetry: () -> Unit,
-) {
-    val message = remember(error) { error.toUiMessage() }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BilumeIcon(
-                icon = BilumeIcons.Warning,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "${message.title}，${message.description}",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            TextButton(onClick = onRetry) {
-                Text(text = "重试", style = MaterialTheme.typography.labelLargeEmphasized)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LoadMoreErrorFooter(
-    error: AppError,
-    onRetry: () -> Unit,
-) {
-    val message = remember(error) { error.toUiMessage() }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = "${message.title}，${message.description}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        TextButton(onClick = onRetry) {
-            Text(text = "重试", style = MaterialTheme.typography.labelLargeEmphasized)
-        }
-    }
-}
-
-@Composable
 private fun DynamicFeedSkeleton(modifier: Modifier = Modifier) {
+    val visible = rememberSkeletonVisible(loading = true)
+    val semanticsModifier = if (visible) {
+        Modifier.semantics { contentDescription = "正在加载动态" }
+    } else {
+        Modifier
+    }
     Column(
-        modifier = modifier.padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .padding(top = BilumeSpacing.CompactGap)
+            .then(semanticsModifier)
+            .graphicsLayer { alpha = if (visible) 1f else 0f },
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
         repeat(3) {
             DynamicCardSkeleton()
@@ -450,7 +428,7 @@ private fun DynamicFeedSkeleton(modifier: Modifier = Modifier) {
 private fun DynamicCardSkeleton() {
     BilumeCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.largeIncreased,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -458,7 +436,7 @@ private fun DynamicCardSkeleton() {
                 modifier = Modifier.size(40.dp),
                 shape = CircleShape,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
             Column(modifier = Modifier.weight(1f)) {
                 BilumeSkeleton(
                     modifier = Modifier
@@ -470,26 +448,26 @@ private fun DynamicCardSkeleton() {
                 BilumeSkeleton(
                     modifier = Modifier
                         .width(64.dp)
-                        .height(12.dp),
+                        .height(10.dp),
                     shape = MaterialTheme.shapes.small,
                 )
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(BilumeSpacing.ListItemGap))
         BilumeSkeleton(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(14.dp),
             shape = MaterialTheme.shapes.small,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(BilumeSpacing.CompactGap))
         BilumeSkeleton(
             modifier = Modifier
                 .fillMaxWidth(0.7f)
                 .height(14.dp),
             shape = MaterialTheme.shapes.small,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(BilumeSpacing.ListItemGap))
         BilumeSkeleton(
             modifier = Modifier
                 .fillMaxWidth()
@@ -558,7 +536,7 @@ private fun DynamicImageViewer(
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp),
+                        .padding(BilumeSpacing.CompactGap),
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.inverseSurface,
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface,

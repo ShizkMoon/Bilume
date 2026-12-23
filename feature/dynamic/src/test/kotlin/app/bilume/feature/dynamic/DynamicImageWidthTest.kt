@@ -1,6 +1,7 @@
 package app.bilume.feature.dynamic
 
 import androidx.compose.ui.unit.dp
+import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeWidthClass
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -20,7 +21,7 @@ class DynamicImageWidthTest {
     @Test
     fun `wide screen nine grid cell stays near at most 227dp`() {
         val contentWidth = dynamicContentWidthDp(1280, BilumeWidthClass.Large)
-        val cell = (contentWidth - 4.dp * 2) / 3
+        val cell = (contentWidth - BilumeSpacing.FineGap * 2) / 3
         assertEquals(688.dp, contentWidth)
         assertTrue(cell.value in 226f..227f, "cell=$cell")
     }

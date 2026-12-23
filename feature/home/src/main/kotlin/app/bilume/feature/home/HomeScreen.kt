@@ -37,17 +37,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -61,10 +56,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -80,22 +74,25 @@ import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeState
+import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeMotion
-import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.designsystem.rememberReduceMotion
+import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.ui.DurationBadge
 import app.bilume.core.ui.SkeletonGrid
-import app.bilume.core.ui.StatusPage
-import app.bilume.core.ui.StatusPageState
 import app.bilume.core.ui.VideoCard
 import app.bilume.core.ui.VideoCardLayout
 import app.bilume.core.ui.VideoCover
-import app.bilume.core.ui.toUiMessage
+import app.bilume.core.ui.toBilumeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val FeedMaxWidth: Dp = 1280.dp
@@ -104,14 +101,9 @@ private val ContinueWatchingCardRegularWidth: Dp = 340.dp
 private val ContinueWatchingThumbnailWidth: Dp = 128.dp
 private val ContinueWatchingBadgeInset: Dp = 6.dp
 private const val ContinueWatchingCoverAspectRatio: Float = 16f / 10f
-private val RefreshBannerMinHeight: Dp = 48.dp
 private val HomeTopBarHeight: Dp = 64.dp
 private val HomeSearchPillHeight: Dp = 56.dp
 private val HomeSearchPillMaxWidth: Dp = 720.dp
-private val HomeSearchPillHorizontalPadding: Dp = 24.dp
-private val HomeSearchPillIconGap: Dp = 12.dp
-private val HomeTopBarEndInset: Dp = 12.dp
-private val ContinueWatchingProgressHeight: Dp = 10.dp
 private const val SearchPillLabel: String = "搜索视频、UP 主"
 private const val ProfileEntryLabel: String = "我的"
 
@@ -166,7 +158,7 @@ internal fun FeedTab.label(): String = when (this) {
 /**
  * 首页公开入口（注入 [HomeViewModel]）。
  *
- * 收集 [HomeViewModel.uiState]，把 [HomeViewModel.messages] 作为可重试的 snackbar 展示。
+ * 收集 [HomeViewModel.uiState]；错误只由整页状态或行内状态渲染，不再经 snackbar 重复。
  *
  * @param onVideoClick 点击视频卡片，参数为 bvid。
  * @param onSearch 点击顶部搜索入口。
@@ -181,23 +173,8 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(viewModel, snackbarHostState) {
-        viewModel.messages.collect { message ->
-            val ui = message.error.toUiMessage()
-            val result = snackbarHostState.showSnackbar(
-                message = "${ui.title}，${ui.description}",
-                actionLabel = if (ui.canRetry) "重试" else null,
-                duration = SnackbarDuration.Long,
-            )
-            if (result == SnackbarResult.ActionPerformed && ui.canRetry) {
-                viewModel.onRetryRefresh(message.retryTab)
-            }
-        }
-    }
     HomeScreenContent(
         state = state,
-        snackbarHostState = snackbarHostState,
         onVideoClick = onVideoClick,
         onSearch = onSearch,
         onProfile = onProfile,
@@ -245,7 +222,6 @@ fun HomeScreen(
 @Composable
 internal fun HomeScreenContent(
     state: HomeUiState,
-    snackbarHostState: SnackbarHostState,
     onVideoClick: (String) -> Unit,
     onSearch: () -> Unit,
     onProfile: () -> Unit,
@@ -256,8 +232,6 @@ internal fun HomeScreenContent(
     onVisibleItemChanged: (FeedTab, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val widthClass = currentBilumeWidthClass
-    val horizontalPadding = widthClass.horizontalPadding
     val selectedTab = state.selectedTab
     val saveableStateHolder = rememberSaveableStateHolder()
     val reduceMotion = rememberReduceMotion()
@@ -324,12 +298,6 @@ internal fun HomeScreenContent(
                     }
                 }
             }
-            BilumeSnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = horizontalPadding, vertical = 12.dp),
-            )
         }
     }
 }
@@ -370,14 +338,14 @@ internal fun HomeTopBar(
                 HomeSearchPill(
                     onClick = onSearch,
                     modifier = Modifier
-                        .padding(start = 4.dp)
+                        .padding(start = BilumeSpacing.FineGap)
                         .widthIn(max = HomeSearchPillMaxWidth)
                         .fillMaxWidth(),
                 )
             }
         },
         actions = {
-            Spacer(Modifier.width(HomeTopBarEndInset))
+            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
         },
     )
 }
@@ -389,15 +357,14 @@ internal fun HomeSearchPill(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressScale = BilumeMotion.pressScaleLayer(interactionSource = interactionSource)
+    val focusRequester = remember { FocusRequester() }
     Surface(
         onClick = onClick,
         modifier = modifier
             .height(HomeSearchPillHeight)
+            .bilumeInitialFocus(focusRequester)
             .then(pressScale)
-            .semantics {
-                role = Role.Button
-                contentDescription = SearchPillLabel
-            },
+            .bilumeFocusBorder(CircleShape),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -406,9 +373,9 @@ internal fun HomeSearchPill(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = HomeSearchPillHorizontalPadding),
+                .padding(horizontal = BilumeSpacing.RegularHorizontal),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(HomeSearchPillIconGap),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             BilumeIcon(
                 icon = BilumeIcons.Search,
@@ -513,7 +480,7 @@ private fun TabFeed(
                     val fullError = feed.fullError
                     if (fullError != null) {
                         ScrollableStatus(
-                            state = fullError.toStatusPageState(),
+                            state = fullError.toBilumeState(),
                             onRetry = onRetryRefresh,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -527,11 +494,12 @@ private fun TabFeed(
                 }
 
                 FeedContentState.Empty -> ScrollableStatus(
-                    state = StatusPageState.Empty(
+                    state = BilumeState.Empty(
                         title = "还没有内容",
-                        description = "下拉刷新或稍后再试",
+                        description = "重新加载看看，或稍后再试",
+                        actionLabel = "重新加载",
                     ),
-                    onRetry = null,
+                    onRetry = onRetryRefresh,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -557,14 +525,23 @@ private fun FeedSkeleton(
     horizontalPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier, contentAlignment = Alignment.TopCenter) {
+    val visible = rememberSkeletonVisible(loading = true)
+    val semanticsModifier = if (visible) {
+        Modifier.semantics { contentDescription = "正在加载首页内容" }
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier.then(semanticsModifier),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         SkeletonGrid(
             columns = columns,
             rows = if (columns == 1) 6 else 3,
             modifier = Modifier
                 .widthIn(max = FeedMaxWidth)
                 .fillMaxWidth()
-                .padding(horizontal = horizontalPadding, vertical = 12.dp),
+                .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.ListItemGap),
         )
     }
 }
@@ -574,14 +551,14 @@ private fun FeedSkeleton(
  */
 @Composable
 private fun ScrollableStatus(
-    state: StatusPageState,
+    state: BilumeState,
     onRetry: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier = modifier.fillMaxSize()) {
         item(key = KeyStatus, contentType = ContentTypeStatus) {
             Box(modifier = Modifier.fillParentMaxSize()) {
-                StatusPage(
+                BilumeStateMessage(
                     state = state,
                     onRetry = onRetry,
                     modifier = Modifier.fillMaxSize(),
@@ -634,7 +611,7 @@ private fun FeedGrid(
             modifier = Modifier
                 .widthIn(max = FeedMaxWidth)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = BilumeSpacing.ListItemGap),
             horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
@@ -657,8 +634,8 @@ private fun FeedGrid(
                     span = { GridItemSpan(maxLineSpan) },
                     contentType = ContentTypeSection,
                 ) {
-                    RefreshErrorBanner(
-                        error = inlineError,
+                    BilumeInlineStateMessage(
+                        state = inlineError.toBilumeState(),
                         onRetry = onRetryRefresh,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -702,7 +679,7 @@ private fun ContinueWatchingSection(
     val widthClass = currentBilumeWidthClass
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val cardWidth = continueWatchingCardWidth(widthClass, screenWidthDp)
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
         HomeSectionTitle(title = "继续观看")
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
@@ -744,6 +721,7 @@ private fun ContinueWatchingCard(
     BilumeCard(
         onClick = { onClick(item.bvid) },
         modifier = modifier,
+        shape = MaterialTheme.shapes.large,
         contentPadding = PaddingValues(BilumeSpacing.CardPadding),
     ) {
         Row(
@@ -770,7 +748,7 @@ private fun ContinueWatchingCard(
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
             ) {
                 Text(
                     text = item.title,
@@ -797,75 +775,22 @@ private fun ContinueWatchingCard(
 }
 
 /**
- * 继续观看进度：Expressive 波浪进度，Reduce Motion 时退回静态线性进度。
- *
- * 两种形态共用 10dp 高度容器，切换时卡片不跳位。
+ * 继续观看进度使用 4dp 直线进度条；波浪进度只保留在媒体表现场景。
  */
 @Composable
 private fun ContinueWatchingProgress(
     progress: Float,
     modifier: Modifier = Modifier,
 ) {
-    val reduceMotion = rememberReduceMotion()
-    val clamped = continueWatchingProgress(progress)
-    Box(
-        modifier = modifier.height(ContinueWatchingProgressHeight),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        if (reduceMotion) {
-            LinearProgressIndicator(
-                progress = { clamped },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(MaterialTheme.shapes.extraSmall),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            )
-        } else {
-            LinearWavyProgressIndicator(
-                progress = { clamped },
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RefreshErrorBanner(
-    error: AppError,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val message = error.toUiMessage()
-    BilumeCard(
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = BilumeSpacing.CardPadding, vertical = 4.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = RefreshBannerMinHeight),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "${message.title}，${message.description}",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (message.canRetry) {
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = onRetry) {
-                    Text(text = "重试", style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
-    }
+    LinearProgressIndicator(
+        progress = { continueWatchingProgress(progress) },
+        modifier = modifier
+            .fillMaxWidth()
+            .height(BilumeSpacing.FineGap)
+            .clip(MaterialTheme.shapes.extraSmall),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.secondaryContainer,
+    )
 }
 
 @Composable
@@ -887,23 +812,13 @@ private fun FeedFooter(
             )
         }
 
-        loadMoreError != null -> Row(
+        loadMoreError != null -> BilumeInlineStateMessage(
+            state = loadMoreError.toBilumeState(),
+            onRetry = onRetryLoadMore,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "加载更多失败",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = onRetryLoadMore) {
-                Text(text = "重试", style = MaterialTheme.typography.labelLarge)
-            }
-        }
+                .padding(vertical = BilumeSpacing.FineGap),
+        )
 
         end -> Box(
             modifier = Modifier
@@ -917,22 +832,5 @@ private fun FeedFooter(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-}
-
-private fun AppError.toStatusPageState(): StatusPageState {
-    val message = toUiMessage()
-    return if (this == AppError.NetworkUnavailable) {
-        StatusPageState.Offline(
-            title = message.title,
-            description = message.description,
-            canRetry = message.canRetry,
-        )
-    } else {
-        StatusPageState.Error(
-            title = message.title,
-            description = message.description,
-            canRetry = message.canRetry,
-        )
     }
 }

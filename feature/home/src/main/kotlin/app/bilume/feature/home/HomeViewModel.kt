@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import app.bilume.core.common.AppError
 import app.bilume.core.common.CursorPager
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.feed.FeedRepository
@@ -21,15 +20,12 @@ import app.bilume.core.ui.toVideoCardData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,7 +34,7 @@ import kotlinx.coroutines.withContext
  * 首页状态机：推荐 / 热门两个 Feed Tab，各自持有独立分页器。
  *
  * - 每个 Tab 首次选中时先读 Room 快照并立即展示，再调用分页器刷新（stale-while-revalidate）；
- * - 刷新失败保留旧数据，以 snackbar 通知一次；同一错误未清除前不重复通知；
+ * - 刷新失败保留旧数据，错误只进入状态并在整页或行内区域持续展示，不再经 snackbar 重复通知；
  * - 分页、预取距离、bvid 去重与到达末尾由 core:common 的 [CursorPager] 完成，本类只转发
  *   可见位置与重试动作；
  * - Tab 顺序来自 [SettingsRepository] 的首页设置；观看历史只用于“继续观看”区块。
@@ -54,9 +50,6 @@ class HomeViewModel internal constructor(
         HomeUiState(selectedTab = DEFAULT_TABS.first(), tabs = DEFAULT_TABS),
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
-
-    private val _messages = Channel<HomeMessage>(Channel.BUFFERED)
-    val messages: Flow<HomeMessage> = _messages.receiveAsFlow()
 
     private val runtimes: Map<FeedTab, TabRuntime> = FeedTab.entries.associateWith { tab ->
         TabRuntime(tab = tab, pager = feedSource.createPager(viewModelScope, tab))
@@ -94,7 +87,7 @@ class HomeViewModel internal constructor(
         runtime.pager.refresh()
     }
 
-    /** 整页错误、行内错误条与 snackbar 的重试入口。 */
+    /** 整页错误与行内错误条的重试入口。 */
     fun onRetryRefresh(tab: FeedTab) {
         val runtime = runtimes[tab] ?: return
         runtime.started = true
@@ -140,13 +133,6 @@ class HomeViewModel internal constructor(
     private fun onPagerState(runtime: TabRuntime, paging: PagingState<VideoCard>) {
         runtime.paging = paging
         publish(runtime)
-        val error = paging.refreshError
-        if (error == null) {
-            runtime.lastNotifiedRefreshError = null
-        } else if (error != runtime.lastNotifiedRefreshError) {
-            runtime.lastNotifiedRefreshError = error
-            _messages.trySend(HomeMessage(error = error, retryTab = runtime.tab))
-        }
     }
 
     private fun publish(runtime: TabRuntime) {
@@ -252,7 +238,6 @@ class HomeViewModel internal constructor(
         var started: Boolean = false
         var paging: PagingState<VideoCard> = pager.state.value
         var snapshotItems: List<VideoCardData> = emptyList()
-        var lastNotifiedRefreshError: AppError? = null
 
         private var mappedSource: List<VideoCard>? = null
         private var mappedItems: List<VideoCardData> = emptyList()

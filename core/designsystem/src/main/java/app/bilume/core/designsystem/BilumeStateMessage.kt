@@ -1,10 +1,14 @@
 package app.bilume.core.designsystem
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -225,6 +229,142 @@ fun BilumeStateMessage(
         }
     }
 }
+
+/**
+ * Compact inline variant of [BilumeStateMessage] for errors embedded inside loaded content.
+ *
+ * The row keeps the surrounding list visible while still announcing failures through an assertive
+ * live region. Use it for refresh and pagination failures that already have in-memory content; use
+ * the full-area [BilumeStateMessage] when the page itself cannot render meaningful content.
+ *
+ * @param state inline state to render. Error and offline states use error-container colors;
+ * empty states use surface-container colors; loading renders a compact progress row.
+ * @param modifier layout modifier; the row fills the available width and keeps a 48dp minimum
+ * touch height.
+ * @param onRetry optional retry or action handler.
+ * @param retryLabel retry label for error and offline states; empty states use their own
+ * `actionLabel`.
+ */
+@Composable
+fun BilumeInlineStateMessage(
+    state: BilumeState,
+    modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
+    retryLabel: String = "重试",
+) {
+    val content = when (state) {
+        BilumeState.Loading -> InlineStateContent(
+            icon = null,
+            title = "正在加载",
+            body = null,
+            actionLabel = null,
+            isError = false,
+        )
+        is BilumeState.Empty -> InlineStateContent(
+            icon = state.icon,
+            title = state.title,
+            body = state.description,
+            actionLabel = state.actionLabel.takeIf { onRetry != null },
+            isError = false,
+        )
+        is BilumeState.Error -> InlineStateContent(
+            icon = state.icon,
+            title = state.title,
+            body = state.description,
+            actionLabel = retryLabel.takeIf { state.canRetry && onRetry != null },
+            isError = true,
+        )
+        is BilumeState.Offline -> InlineStateContent(
+            icon = BilumeIcons.WifiOff,
+            title = state.title,
+            body = state.description,
+            actionLabel = retryLabel.takeIf { state.canRetry && onRetry != null },
+            isError = true,
+        )
+    }
+    val containerColor = if (content.isError) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = if (content.isError) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val liveRegionModifier = if (content.isError) {
+        Modifier.semantics { liveRegion = LiveRegionMode.Assertive }
+    } else {
+        Modifier
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(liveRegionModifier),
+        shape = MaterialTheme.shapes.large,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = BilumeSpacing.TouchTarget)
+                .padding(
+                    start = BilumeSpacing.CardPadding,
+                    end = BilumeSpacing.CompactGap,
+                    top = BilumeSpacing.FineGap,
+                    bottom = BilumeSpacing.FineGap,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (state == BilumeState.Loading) {
+                BilumeLoading()
+            } else if (content.icon != null) {
+                BilumeIcon(
+                    icon = content.icon,
+                    contentDescription = null,
+                    size = 20.dp,
+                    tint = contentColor,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = content.title,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = contentColor,
+                )
+                content.body?.let { body ->
+                    Text(
+                        text = body,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (content.isError) {
+                            contentColor
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+            if (content.actionLabel != null && onRetry != null) {
+                BilumeButton(
+                    text = content.actionLabel,
+                    onClick = onRetry,
+                    style = BilumeButtonStyle.Secondary,
+                )
+            }
+        }
+    }
+}
+
+private data class InlineStateContent(
+    val icon: ImageVector?,
+    val title: String,
+    val body: String?,
+    val actionLabel: String?,
+    val isError: Boolean,
+)
 
 @Composable
 private fun StateIcon(

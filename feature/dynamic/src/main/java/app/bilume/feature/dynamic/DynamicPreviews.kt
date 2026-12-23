@@ -10,8 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import app.bilume.core.common.AppError
+import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.model.DynamicItem
 import app.bilume.core.model.DynamicStats
@@ -115,7 +115,7 @@ private fun PreviewCard(item: DynamicItem) {
                 onForwardClick = {},
                 onFollowClick = {},
                 onImageClick = {},
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(BilumeSpacing.CardPadding),
             )
         }
     }
@@ -151,8 +151,8 @@ private fun DynamicArticleAndUnknownPreview() {
     BilumeTheme(dynamicColor = false) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(BilumeSpacing.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
             ) {
                 DynamicCard(
                     card = DynamicCardUi(item = previewArticleItem, stats = previewArticleItem.stats),
@@ -181,6 +181,29 @@ private fun DynamicArticleAndUnknownPreview() {
     }
 }
 
+@Composable
+private fun DynamicScreenPreviewHost(
+    state: DynamicUiState,
+    onSearchClick: (() -> Unit)? = null,
+) {
+    DynamicScreenContent(
+        state = state,
+        snackbarHostState = remember { SnackbarHostState() },
+        onRefresh = {},
+        onRetry = {},
+        onRetryLoadMore = {},
+        onVisibleIndexChanged = {},
+        onUserClick = {},
+        onVideoClick = {},
+        onCommentClick = {},
+        onLikeClick = {},
+        onForwardClick = {},
+        onFollowClick = {},
+        onLoginClick = {},
+        onSearchClick = onSearchClick,
+    )
+}
+
 @Preview(showBackground = true, widthDp = 360, heightDp = 720)
 @Composable
 private fun DynamicScreenContentPreview() {
@@ -192,21 +215,7 @@ private fun DynamicScreenContentPreview() {
         )
     }
     BilumeTheme(dynamicColor = false) {
-        DynamicScreenContent(
-            state = DynamicUiState(items = items, initialized = true),
-            snackbarHostState = remember { SnackbarHostState() },
-            onRefresh = {},
-            onRetry = {},
-            onRetryLoadMore = {},
-            onVisibleIndexChanged = {},
-            onUserClick = {},
-            onVideoClick = {},
-            onCommentClick = {},
-            onLikeClick = {},
-            onForwardClick = {},
-            onFollowClick = {},
-            onLoginClick = {},
-        )
+        DynamicScreenPreviewHost(state = DynamicUiState(items = items, initialized = true))
     }
 }
 
@@ -220,41 +229,26 @@ private fun DynamicScreenSkeletonPreview() {
 
 @Composable
 private fun DynamicFeedSkeletonPreviewHost() {
-    DynamicScreenContent(
-        state = DynamicUiState(initialized = false),
-        snackbarHostState = remember { SnackbarHostState() },
-        onRefresh = {},
-        onRetry = {},
-        onRetryLoadMore = {},
-        onVisibleIndexChanged = {},
-        onUserClick = {},
-        onVideoClick = {},
-        onCommentClick = {},
-        onLikeClick = {},
-        onForwardClick = {},
-        onFollowClick = {},
-        onLoginClick = {},
-    )
+    DynamicScreenPreviewHost(state = DynamicUiState(initialized = false))
 }
 
 @Preview(showBackground = true, widthDp = 360, heightDp = 520)
 @Composable
 private fun DynamicScreenErrorPreview() {
     BilumeTheme(dynamicColor = false) {
-        DynamicScreenContent(
+        DynamicScreenPreviewHost(
             state = DynamicUiState(initialized = true, refreshError = AppError.NetworkUnavailable),
-            snackbarHostState = remember { SnackbarHostState() },
-            onRefresh = {},
-            onRetry = {},
-            onRetryLoadMore = {},
-            onVisibleIndexChanged = {},
-            onUserClick = {},
-            onVideoClick = {},
-            onCommentClick = {},
-            onLikeClick = {},
-            onForwardClick = {},
-            onFollowClick = {},
-            onLoginClick = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 520)
+@Composable
+private fun DynamicScreenEmptyPreview() {
+    BilumeTheme(dynamicColor = false) {
+        DynamicScreenPreviewHost(
+            state = DynamicUiState(items = emptyList(), initialized = true),
+            onSearchClick = {},
         )
     }
 }
@@ -263,20 +257,6 @@ private fun DynamicScreenErrorPreview() {
 @Composable
 private fun DynamicScreenLoginRequiredPreview() {
     BilumeTheme(dynamicColor = false) {
-        DynamicScreenContent(
-            state = DynamicUiState(loginRequired = true),
-            snackbarHostState = remember { SnackbarHostState() },
-            onRefresh = {},
-            onRetry = {},
-            onRetryLoadMore = {},
-            onVisibleIndexChanged = {},
-            onUserClick = {},
-            onVideoClick = {},
-            onCommentClick = {},
-            onLikeClick = {},
-            onForwardClick = {},
-            onFollowClick = {},
-            onLoginClick = {},
-        )
+        DynamicScreenPreviewHost(state = DynamicUiState(loginRequired = true))
     }
 }

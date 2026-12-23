@@ -93,10 +93,9 @@ fun StatusPage(
             icon = state.icon,
             canRetry = state.canRetry,
         )
-        is StatusPageState.Offline -> BilumeState.Error(
+        is StatusPageState.Offline -> BilumeState.Offline(
             title = state.title,
             description = state.description,
-            icon = BilumeIcons.WifiOff,
             canRetry = state.canRetry,
         )
     }
