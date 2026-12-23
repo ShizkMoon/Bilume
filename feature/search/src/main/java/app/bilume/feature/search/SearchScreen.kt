@@ -103,6 +103,7 @@ import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.UserAvatar
 import app.bilume.core.ui.VideoCard
 import app.bilume.core.ui.VideoCardLayout
+import app.bilume.core.ui.videoCardBoundsKey
 import app.bilume.core.ui.toBilumeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -837,6 +838,7 @@ private fun SearchResultGrid(
                     data = item.card,
                     onClick = onVideoClick,
                     layout = if (columns == 1) VideoCardLayout.List else VideoCardLayout.Grid,
+                    sharedBoundsKey = videoCardBoundsKey(item.card.id),
                 )
 
                 is SearchResultItem.User -> Box(

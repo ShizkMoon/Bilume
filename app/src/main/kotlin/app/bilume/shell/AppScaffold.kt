@@ -1,6 +1,11 @@
 package app.bilume.shell
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,18 +19,23 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.WideNavigationRailItemDefaults
 import androidx.compose.material3.WideNavigationRail
 import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.material3.WideNavigationRailValue
@@ -39,16 +49,23 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.bilume.R
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.BilumeSharedTransitionLayout
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.bilumeSharedBounds
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.navigation.NavigationDestination
 
@@ -233,16 +250,22 @@ private fun ShortBar(
     // ShortNavigationBar measures its direct children with EqualWeightContentMeasurePolicy. Each
     // item must stay a direct child: a wrapping Row would be the single weighted child and break
     // the equal five-item distribution.
-    ShortNavigationBar(modifier = modifier.fillMaxWidth()) {
-        NavigationDestination.entries.forEach { destination ->
-            val label = stringResource(destination.labelRes())
-            ShortNavigationBarItem(
-                selected = destination == selectedDestination,
-                onClick = { onSelectDestination(destination) },
-                icon = { NavigationItemIcon(destination, unreadMessages) },
-                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                modifier = Modifier.navigationItemFocusBorder(),
-            )
+    BilumeSharedTransitionLayout(modifier = modifier.fillMaxWidth()) {
+        ShortNavigationBar(modifier = Modifier.fillMaxWidth()) {
+            NavigationDestination.entries.forEach { destination ->
+                val selected = destination == selectedDestination
+                val label = stringResource(destination.labelRes())
+                ShortNavigationBarItem(
+                    selected = selected,
+                    onClick = { onSelectDestination(destination) },
+                    icon = { NavigationItemIconWithIndicator(destination, unreadMessages, selected) },
+                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                    modifier = Modifier.navigationItemFocusBorder(),
+                    colors = ShortNavigationBarItemDefaults.colors(
+                        selectedIndicatorColor = Color.Transparent,
+                    ),
+                )
+            }
         }
     }
 }
@@ -254,16 +277,20 @@ private fun CollapsedRail(
     unreadMessages: Int,
     modifier: Modifier = Modifier,
 ) {
-    NavigationRail(modifier = modifier.fillMaxHeight()) {
-        NavigationDestination.entries.forEach { destination ->
-            val label = stringResource(destination.labelRes())
-            NavigationRailItem(
-                selected = destination == selectedDestination,
-                onClick = { onSelectDestination(destination) },
-                icon = { NavigationItemIcon(destination, unreadMessages) },
-                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                modifier = Modifier.navigationItemFocusBorder(),
-            )
+    BilumeSharedTransitionLayout(modifier = modifier.fillMaxHeight()) {
+        NavigationRail(modifier = Modifier.fillMaxHeight()) {
+            NavigationDestination.entries.forEach { destination ->
+                val selected = destination == selectedDestination
+                val label = stringResource(destination.labelRes())
+                NavigationRailItem(
+                    selected = selected,
+                    onClick = { onSelectDestination(destination) },
+                    icon = { NavigationItemIconWithIndicator(destination, unreadMessages, selected) },
+                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                    modifier = Modifier.navigationItemFocusBorder(),
+                    colors = NavigationRailItemDefaults.colors(indicatorColor = Color.Transparent),
+                )
+            }
         }
     }
 }
@@ -275,20 +302,26 @@ private fun ExpandedRail(
     unreadMessages: Int,
     modifier: Modifier = Modifier,
 ) {
-    WideNavigationRail(
-        state = rememberWideNavigationRailState(initialValue = WideNavigationRailValue.Expanded),
-        modifier = modifier.fillMaxHeight(),
-    ) {
-        NavigationDestination.entries.forEach { destination ->
-            val label = stringResource(destination.labelRes())
-            WideNavigationRailItem(
-                selected = destination == selectedDestination,
-                onClick = { onSelectDestination(destination) },
-                icon = { NavigationItemIcon(destination, unreadMessages) },
-                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                railExpanded = true,
-                modifier = Modifier.navigationItemFocusBorder(),
-            )
+    BilumeSharedTransitionLayout(modifier = modifier.fillMaxHeight()) {
+        WideNavigationRail(
+            state = rememberWideNavigationRailState(initialValue = WideNavigationRailValue.Expanded),
+            modifier = Modifier.fillMaxHeight(),
+        ) {
+            NavigationDestination.entries.forEach { destination ->
+                val selected = destination == selectedDestination
+                val label = stringResource(destination.labelRes())
+                WideNavigationRailItem(
+                    selected = selected,
+                    onClick = { onSelectDestination(destination) },
+                    icon = { NavigationItemIconWithIndicator(destination, unreadMessages, selected) },
+                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                    railExpanded = true,
+                    modifier = Modifier.navigationItemFocusBorder(),
+                    colors = WideNavigationRailItemDefaults.colors(
+                        selectedIndicatorColor = Color.Transparent,
+                    ),
+                )
+            }
         }
     }
 }
@@ -301,6 +334,56 @@ private fun ExpandedRail(
 @Composable
 private fun Modifier.navigationItemFocusBorder(): Modifier =
     bilumeFocusBorder(shape = MaterialTheme.shapes.medium)
+
+/**
+ * Navigation icon with a sliding shared-bounds pill behind it.
+ *
+ * The M3 item indicator is drawn transparent; this pill follows selection through
+ * [bilumeSharedBounds], so the same visual pill travels across destinations instead of
+ * cross-fading two stationary pills. The custom layout reserves only the 24dp icon slot so the
+ * 56x32dp pill can overflow symmetrically without changing navigation layout metrics.
+ */
+@Composable
+private fun NavigationItemIconWithIndicator(
+    destination: NavigationDestination,
+    unreadMessages: Int,
+    selected: Boolean,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val transitionState = remember { MutableTransitionState(selected) }
+    transitionState.targetState = selected
+    val iconSizePx = with(LocalDensity.current) { 24.dp.roundToPx() }
+    Box(
+        modifier = Modifier.layout { measurable, constraints ->
+            val placeable = measurable.measure(Constraints())
+            val width = iconSizePx.coerceIn(constraints.minWidth, constraints.maxWidth)
+            val height = iconSizePx.coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(width, height) {
+                placeable.place((width - placeable.width) / 2, (height - placeable.height) / 2)
+            }
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        val fadeSpec = if (reduceMotion) {
+            BilumeMotion.reducedFade<Float>()
+        } else {
+            BilumeMotion.effectsFast<Float>()
+        }
+        AnimatedVisibility(
+            visibleState = transitionState,
+            enter = fadeIn(fadeSpec),
+            exit = fadeOut(fadeSpec),
+        ) {
+            Box(
+                modifier = Modifier
+                    .requiredSize(56.dp, 32.dp)
+                    .bilumeSharedBounds(key = "nav-indicator-pill", animatedVisibilityScope = this)
+                    .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+            )
+        }
+        NavigationItemIcon(destination, unreadMessages)
+    }
+}
 
 @Composable
 private fun NavigationItemIcon(

@@ -18,6 +18,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
@@ -110,6 +111,9 @@ object BilumeMotion {
     /** Duration of the fade used when Reduce Motion is active. */
     const val ReducedMotionFadeMillis: Int = 150
 
+    /** 150ms opacity/color fade used for every transition when Reduce Motion is active. */
+    fun <T> reducedFade(): FiniteAnimationSpec<T> = tween(ReducedMotionFadeMillis)
+
     /** Fast spatial spec for small movements, or snap under Reduce Motion. */
     @Composable
     fun <T> spatialFast(): FiniteAnimationSpec<T> =
@@ -125,20 +129,20 @@ object BilumeMotion {
     fun <T> spatialSlow(): FiniteAnimationSpec<T> =
         if (rememberReduceMotion()) snap() else MaterialTheme.motionScheme.slowSpatialSpec()
 
-    /** Fast effects spec for opacity and color, or snap under Reduce Motion. */
+    /** Fast effects spec for opacity and color, or a 150ms fade under Reduce Motion. */
     @Composable
     fun <T> effectsFast(): FiniteAnimationSpec<T> =
-        if (rememberReduceMotion()) snap() else MaterialTheme.motionScheme.fastEffectsSpec()
+        if (rememberReduceMotion()) reducedFade() else MaterialTheme.motionScheme.fastEffectsSpec()
 
-    /** Default effects spec for opacity and color, or snap under Reduce Motion. */
+    /** Default effects spec for opacity and color, or a 150ms fade under Reduce Motion. */
     @Composable
     fun <T> effectsDefault(): FiniteAnimationSpec<T> =
-        if (rememberReduceMotion()) snap() else MaterialTheme.motionScheme.defaultEffectsSpec()
+        if (rememberReduceMotion()) reducedFade() else MaterialTheme.motionScheme.defaultEffectsSpec()
 
-    /** Slow effects spec for opacity and color, or snap under Reduce Motion. */
+    /** Slow effects spec for opacity and color, or a 150ms fade under Reduce Motion. */
     @Composable
     fun <T> effectsSlow(): FiniteAnimationSpec<T> =
-        if (rememberReduceMotion()) snap() else MaterialTheme.motionScheme.slowEffectsSpec()
+        if (rememberReduceMotion()) reducedFade() else MaterialTheme.motionScheme.slowEffectsSpec()
 
     /**
      * Fade-through content transition for bottom navigation and similar lateral switches.
@@ -158,8 +162,8 @@ object BilumeMotion {
             modifier = modifier,
             transitionSpec = {
                 if (reduce) {
-                    fadeIn(tween(ReducedMotionFadeMillis)) togetherWith
-                        fadeOut(tween(ReducedMotionFadeMillis))
+                    fadeIn(reducedFade()) togetherWith
+                        fadeOut(reducedFade())
                 } else {
                     fadeIn(motion.defaultEffectsSpec()) togetherWith
                         fadeOut(motion.fastEffectsSpec())
@@ -192,8 +196,8 @@ object BilumeMotion {
             modifier = modifier,
             transitionSpec = {
                 if (reduce) {
-                    fadeIn(tween(ReducedMotionFadeMillis)) togetherWith
-                        fadeOut(tween(ReducedMotionFadeMillis))
+                    fadeIn(reducedFade()) togetherWith
+                        fadeOut(reducedFade())
                 } else {
                     val enter = slideInHorizontally(motion.defaultSpatialSpec()) { width ->
                         if (forward) width / 4 else -width / 4
@@ -236,6 +240,18 @@ object BilumeMotion {
         }
     }
 }
+
+/**
+ * Animates a dynamic/comment list row in, out and across reorders with MotionScheme springs.
+ * Under Reduce Motion placement snaps and only the 150ms fade remains.
+ */
+@Composable
+fun LazyItemScope.bilumeAnimateItem(): Modifier =
+    Modifier.animateItem(
+        fadeInSpec = BilumeMotion.effectsFast(),
+        placementSpec = BilumeMotion.spatialFast(),
+        fadeOutSpec = BilumeMotion.effectsFast(),
+    )
 
 @Composable
 private fun rememberPressScaleState(

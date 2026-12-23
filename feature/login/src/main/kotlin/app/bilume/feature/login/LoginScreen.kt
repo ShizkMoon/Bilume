@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -381,8 +380,8 @@ private fun LoginCard(
             modifier = Modifier.fillMaxWidth(),
             transitionSpec = {
                 if (reduceMotion) {
-                    fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis)) togetherWith
-                        fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
+                    fadeIn(BilumeMotion.reducedFade()) togetherWith
+                        fadeOut(BilumeMotion.reducedFade())
                 } else {
                     val forward = targetState.ordinal >= initialState.ordinal
                     val enter = fadeIn(motion.defaultEffectsSpec()) +

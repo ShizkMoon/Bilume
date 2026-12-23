@@ -3,7 +3,6 @@ package app.bilume.navigation
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -28,6 +27,7 @@ import androidx.navigationevent.NavigationEvent
 import app.bilume.AppContainer
 import app.bilume.core.auth.AuthState
 import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.BilumeSharedTransitionLayout
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
@@ -317,24 +317,26 @@ fun BilumeNavDisplay(
             )
         }
     }
-    NavDisplay(
-        backStack = backStack,
-        modifier = modifier.fillMaxSize(),
-        onBack = onBack,
-        entryDecorators = entryDecorators,
-        transitionSpec = transitionSpec,
-        popTransitionSpec = popTransitionSpec,
-        predictivePopTransitionSpec = predictivePopTransitionSpec,
-        entryProvider = entryProvider,
-    )
+    BilumeSharedTransitionLayout(modifier = modifier.fillMaxSize()) {
+        NavDisplay(
+            backStack = backStack,
+            modifier = Modifier.fillMaxSize(),
+            onBack = onBack,
+            entryDecorators = entryDecorators,
+            transitionSpec = transitionSpec,
+            popTransitionSpec = popTransitionSpec,
+            predictivePopTransitionSpec = predictivePopTransitionSpec,
+            entryProvider = entryProvider,
+        )
+    }
 }
 
 private typealias SceneTransitionScope = AnimatedContentTransitionScope<Scene<NavKey>>
 
 /** Reduce Motion keeps only a 150ms cross-fade with no movement or scaling. */
 private fun reducedMotionFade(): ContentTransform =
-    fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis)) togetherWith
-        fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
+    fadeIn(BilumeMotion.reducedFade()) togetherWith
+        fadeOut(BilumeMotion.reducedFade())
 
 /** Fade-through for root-to-root switches: the old root fades out fast, the new one fades in. */
 private fun rootSwitchFade(motion: MotionScheme): ContentTransform =

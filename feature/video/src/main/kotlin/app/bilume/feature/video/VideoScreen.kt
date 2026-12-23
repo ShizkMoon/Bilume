@@ -82,6 +82,9 @@ import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.bilumeSharedBounds
+import app.bilume.core.designsystem.rememberReduceMotion
+import app.bilume.core.ui.videoCardBoundsKey
 import app.bilume.core.designsystem.rememberBilumeWidthClass
 import app.bilume.core.navigation.VideoRoute
 import kotlinx.coroutines.launch
@@ -370,7 +373,9 @@ fun VideoScreen(
             modifier = Modifier.fillMaxSize(),
             stage = {
                 Box(modifier = Modifier.graphicsLayer { alpha = 1f - fullscreenProgress }) {
-                    VideoStageBackdrop()
+                    VideoStageBackdrop(
+                        modifier = Modifier.bilumeSharedBounds(videoCardBoundsKey(route.bvid)),
+                    )
                 }
             },
             panel = {
@@ -663,9 +668,9 @@ private fun calculateVideoGeometry(
 }
 
 @Composable
-private fun VideoStageBackdrop() {
+private fun VideoStageBackdrop(modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .clip(MaterialTheme.shapes.medium)
             .background(VideoStageColor),
@@ -705,6 +710,8 @@ private fun VideoTabbedPanel(
         }
     }
 
+    val reduceMotion = rememberReduceMotion()
+
     Column(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
         SecondaryTabRow(
             selectedTabIndex = pagerState.currentPage,
@@ -722,18 +729,30 @@ private fun VideoTabbedPanel(
                                 placeable.placeRelative(0, 0)
                             }
                         } else {
-                            val currentIndex = pagerState.currentPage.coerceIn(0, tabPositions.lastIndex)
-                            val fraction = pagerState.currentPageOffsetFraction
+                            val lastIndex = tabPositions.lastIndex
+                            val offset = pagerState.currentPageOffsetFraction
                                 .takeIf { it.isFinite() }
                                 ?: 0f
-                            val direction = if (fraction >= 0f) 1 else -1
-                            val targetIndex = (currentIndex + direction).coerceIn(0, tabPositions.lastIndex)
-                            val amount = abs(fraction).coerceIn(0f, 1f)
-                            val current = tabPositions[currentIndex]
-                            val target = tabPositions[targetIndex]
-                            val leftPx = current.left.toPx() + (target.left.toPx() - current.left.toPx()) * amount
-                            val widthPx = current.width.toPx() + (target.width.toPx() - current.width.toPx()) * amount
-                            val indicatorWidth = widthPx.roundToInt().coerceAtLeast(1)
+                            val pos = (pagerState.currentPage + offset)
+                                .coerceIn(0f, lastIndex.toFloat())
+                            val lowIndex = pos.toInt().coerceIn(0, lastIndex)
+                            val highIndex = (lowIndex + 1).coerceAtMost(lastIndex)
+                            val t = (pos - lowIndex).coerceIn(0f, 1f)
+                            // Trailing edge catches up quadratically while the leading edge tracks the
+                            // finger; the indicator stretches mid-swipe and settles exactly on the tab.
+                            val leadT = t
+                            val trailT = if (reduceMotion) t else t * t
+                            val leftT = trailT
+                            val rightT = leadT
+                            val lowTab = tabPositions[lowIndex]
+                            val highTab = tabPositions[highIndex]
+                            val lowLeft = lowTab.left.toPx()
+                            val lowRight = lowLeft + lowTab.width.toPx()
+                            val highLeft = highTab.left.toPx()
+                            val highRight = highLeft + highTab.width.toPx()
+                            val leftPx = lowLeft + (highLeft - lowLeft) * leftT
+                            val rightPx = lowRight + (highRight - lowRight) * rightT
+                            val indicatorWidth = (rightPx - leftPx).roundToInt().coerceAtLeast(1)
                             val placeable = measurable.measure(
                                 constraints.copy(
                                     minWidth = indicatorWidth,

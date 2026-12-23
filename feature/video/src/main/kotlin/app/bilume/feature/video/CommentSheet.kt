@@ -49,6 +49,7 @@ import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
+import app.bilume.core.designsystem.bilumeAnimateItem
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.Comment
 
@@ -224,6 +225,7 @@ private fun CommentListPane(
                             comment = comment,
                             onLike = onLike,
                             onReply = { onReplyTarget(comment) },
+                            modifier = bilumeAnimateItem(),
                             showReplies = true,
                             maxContentLines = 6,
                             isUpAuthor = upAuthorMid != null && comment.author.mid == upAuthorMid,

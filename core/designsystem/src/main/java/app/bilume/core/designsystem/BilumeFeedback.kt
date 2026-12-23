@@ -1,11 +1,6 @@
 package app.bilume.core.designsystem
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -34,6 +29,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 /**
  * Material 3 Expressive loading indicator centered in the available space.
@@ -103,28 +99,25 @@ fun BilumeSkeleton(
 ) {
     val visible = rememberSkeletonVisible(loading = true, delayMillis = showAfterMillis)
     val reduceMotion = rememberReduceMotion()
-    val pulse = if (reduceMotion) {
-        null
-    } else {
-        rememberInfiniteTransition(label = "BilumeSkeletonPulse").animateFloat(
-            initialValue = 1f,
-            targetValue = SkeletonPulseMinAlpha,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = SkeletonPulseMillis, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "BilumeSkeletonAlpha",
-        )
+    val pulseSpec = BilumeMotion.effectsSlow<Float>()
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(visible, reduceMotion) {
+        pulse.snapTo(1f)
+        if (!reduceMotion && visible) {
+            while (isActive) {
+                pulse.animateTo(SkeletonPulseMinAlpha, pulseSpec)
+                pulse.animateTo(1f, pulseSpec)
+            }
+        }
     }
     Box(
         modifier = modifier
-            .graphicsLayer { alpha = if (visible) pulse?.value ?: 1f else 0f }
+            .graphicsLayer { alpha = if (visible) pulse.value else 0f }
             .background(color = color, shape = shape),
     )
 }
 
 private const val SkeletonPulseMinAlpha = 0.6f
-private const val SkeletonPulseMillis = 900
 
 /**
  * Bilume snackbar host for transient failures and undo actions.

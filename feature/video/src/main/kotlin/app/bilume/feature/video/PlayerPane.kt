@@ -5,7 +5,8 @@ import android.media.AudioManager
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -13,6 +14,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.CornerRounding
+import androidx.compose.foundation.shape.MorphPolygonShape
+import androidx.compose.foundation.shape.PolygonShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +46,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults
@@ -66,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
@@ -641,11 +649,7 @@ fun VideoPlayerPane(
                     )
                 }
             } else {
-                val fadeSpec = if (reduceMotion) {
-                    tween<Float>(BilumeMotion.ReducedMotionFadeMillis)
-                } else {
-                    BilumeMotion.effectsFast<Float>()
-                }
+                val fadeSpec = BilumeMotion.effectsFast<Float>()
                 AnimatedVisibility(
                     visible = controlsVisible,
                     enter = fadeIn(fadeSpec),
@@ -720,6 +724,28 @@ fun VideoPlayerPane(
                                 playerState !is PlayerState.Error &&
                                 playerState !is PlayerState.Ended
                             ) {
+                                val playInteraction = remember { MutableInteractionSource() }
+                                val pressed by playInteraction.collectIsPressedAsState()
+                                val pressProgress = animateFloatAsState(
+                                    targetValue = if (pressed && !reduceMotion) 1f else 0f,
+                                    animationSpec = if (reduceMotion) {
+                                        snap()
+                                    } else {
+                                        MotionScheme.expressive().fastSpatialSpec<Float>()
+                                    },
+                                    label = "playerMainButtonPress",
+                                )
+                                val pressShape = remember {
+                                    val rest = PolygonShape.regularPolygon(4, CornerRounding.fraction(0.5f))
+                                    val pressedShape = PolygonShape.regularPolygon(4, CornerRounding.fraction(0.25f))
+                                    rest.transform { rotate(45f) }
+                                    pressedShape.transform { rotate(45f) }
+                                    MorphPolygonShape(
+                                        start = rest,
+                                        end = pressedShape,
+                                        progress = { pressProgress.value },
+                                    )
+                                }
                                 FilledIconButton(
                                     onClick = {
                                         resetHide()
@@ -728,12 +754,18 @@ fun VideoPlayerPane(
                                     modifier = Modifier
                                         .align(Alignment.Center)
                                         .size(64.dp)
-                                        .bilumeFocusBorder(IconButtonDefaults.filledShape),
-                                    shapes = IconButtonDefaults.shapes(),
+                                        .graphicsLayer {
+                                            val scale = 1f - 0.08f * pressProgress.value
+                                            scaleX = scale
+                                            scaleY = scale
+                                        }
+                                        .bilumeFocusBorder(pressShape),
+                                    shape = pressShape,
                                     colors = IconButtonDefaults.filledIconButtonColors(
                                         containerColor = BilumeFixedColors.PlayerControlContainer,
                                         contentColor = BilumeFixedColors.PlayerChrome,
                                     ),
+                                    interactionSource = playInteraction,
                                 ) {
                                     BilumeIcon(
                                         icon = if (isPlaying) BilumeIcons.Pause else BilumeIcons.PlayArrow,

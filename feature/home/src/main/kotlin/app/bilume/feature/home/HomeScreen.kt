@@ -3,8 +3,6 @@ package app.bilume.feature.home
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -90,6 +88,7 @@ import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.ui.DurationBadge
 import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.VideoCard
+import app.bilume.core.ui.videoCardBoundsKey
 import app.bilume.core.ui.VideoCardLayout
 import app.bilume.core.ui.VideoCover
 import app.bilume.core.ui.toBilumeState
@@ -265,8 +264,8 @@ internal fun HomeScreenContent(
                         modifier = Modifier.fillMaxSize(),
                         transitionSpec = {
                             if (reduceMotion) {
-                                fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis)) togetherWith
-                                    fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
+                                fadeIn(BilumeMotion.reducedFade()) togetherWith
+                                    fadeOut(BilumeMotion.reducedFade())
                             } else {
                                 val forward = targetState.ordinal >= initialState.ordinal
                                 val enter = slideInHorizontally(motionScheme.defaultSpatialSpec()) { width ->
@@ -447,11 +446,7 @@ private fun TabFeed(
     val columns = homeFeedColumns(widthClass)
     val horizontalPadding = widthClass.horizontalPadding
     val reduceMotion = rememberReduceMotion()
-    val contentFade: FiniteAnimationSpec<Float> = if (reduceMotion) {
-        tween(BilumeMotion.ReducedMotionFadeMillis)
-    } else {
-        MaterialTheme.motionScheme.defaultEffectsSpec()
-    }
+    val contentFade = BilumeMotion.effectsDefault<Float>()
     val contentState = when {
         feed.loading -> FeedContentState.Loading
         feed.fullError != null -> FeedContentState.Error
@@ -650,6 +645,7 @@ private fun FeedGrid(
                     data = card,
                     onClick = onVideoClick,
                     layout = if (compact) VideoCardLayout.List else VideoCardLayout.Grid,
+                    sharedBoundsKey = videoCardBoundsKey(card.id),
                 )
             }
             if (showFooter) {

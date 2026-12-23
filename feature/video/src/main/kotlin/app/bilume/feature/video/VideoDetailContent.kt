@@ -61,6 +61,7 @@ import app.bilume.core.ui.UserAvatar
 import app.bilume.core.ui.VideoCard
 import app.bilume.core.ui.VideoCardLayout
 import app.bilume.core.ui.toVideoCardData
+import app.bilume.core.ui.videoCardBoundsKey
 
 /** 标题、统计、发布时间/分区、分 P、UP 主、操作栏与简介。 */
 @Composable
@@ -481,6 +482,7 @@ fun VideoRelatedItem(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         layout = VideoCardLayout.List,
+        sharedBoundsKey = videoCardBoundsKey(summary.bvid),
     )
 }
 

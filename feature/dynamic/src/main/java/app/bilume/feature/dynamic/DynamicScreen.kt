@@ -2,7 +2,6 @@ package app.bilume.feature.dynamic
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -66,6 +65,7 @@ import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.bilumeAnimateItem
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
@@ -340,6 +340,7 @@ private fun DynamicFeedList(
                     onForwardClick = onForwardClick,
                     onFollowClick = onFollowClick,
                     onImageClick = onImageClick,
+                    modifier = bilumeAnimateItem(),
                     initialFocusRequester = initialFocusRequester.takeIf { index == 0 },
                 )
             }
@@ -500,7 +501,7 @@ private fun DynamicImageViewer(
             visibleState = visibleState,
             modifier = Modifier.fillMaxSize(),
             enter = if (reduceMotion) {
-                fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis))
+                fadeIn(BilumeMotion.reducedFade())
             } else {
                 fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec<Float>()) +
                     scaleIn(
@@ -509,7 +510,7 @@ private fun DynamicImageViewer(
                     )
             },
             exit = if (reduceMotion) {
-                fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
+                fadeOut(BilumeMotion.reducedFade())
             } else {
                 fadeOut(MaterialTheme.motionScheme.fastEffectsSpec<Float>()) +
                     scaleOut(

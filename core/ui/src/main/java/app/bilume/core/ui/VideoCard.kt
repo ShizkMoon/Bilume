@@ -36,6 +36,7 @@ import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeSharedBounds
 import app.bilume.core.model.VideoSummary
 
 /**
@@ -82,6 +83,7 @@ enum class VideoCardLayout {
  * @param data 稳定的展示数据。
  * @param onClick 点击回调，参数为 [VideoCardData.id]（通常是 bvid）；便于列表共享同一稳定 lambda。
  * @param layout 卡片形态。
+ * @param sharedBoundsKey 非空时封面参与跨页共享边界转场，值由 [videoCardBoundsKey] 生成。
  */
 @Composable
 fun VideoCard(
@@ -89,19 +91,39 @@ fun VideoCard(
     onClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     layout: VideoCardLayout = VideoCardLayout.Grid,
+    sharedBoundsKey: Any? = null,
 ) {
     when (layout) {
-        VideoCardLayout.Grid -> VideoCardGrid(data = data, onClick = onClick, modifier = modifier)
-        VideoCardLayout.List -> VideoCardList(data = data, onClick = onClick, modifier = modifier)
+        VideoCardLayout.Grid -> VideoCardGrid(
+            data = data,
+            onClick = onClick,
+            modifier = modifier,
+            sharedBoundsKey = sharedBoundsKey,
+        )
+        VideoCardLayout.List -> VideoCardList(
+            data = data,
+            onClick = onClick,
+            modifier = modifier,
+            sharedBoundsKey = sharedBoundsKey,
+        )
     }
 }
+
+/** 卡片封面与视频舞台共用的共享边界键。 */
+fun videoCardBoundsKey(videoId: String): String = "video-cover:$videoId"
 
 @Composable
 private fun VideoCardGrid(
     data: VideoCardData,
     onClick: (String) -> Unit,
     modifier: Modifier,
+    sharedBoundsKey: Any?,
 ) {
+    val coverBoundsModifier = if (sharedBoundsKey != null) {
+        Modifier.bilumeSharedBounds(sharedBoundsKey)
+    } else {
+        Modifier
+    }
     BilumeCard(
         onClick = { onClick(data.id) },
         modifier = modifier,
@@ -116,7 +138,7 @@ private fun VideoCardGrid(
         ) {
             VideoCover(
                 url = data.coverUrl,
-                modifier = Modifier.matchParentSize(),
+                modifier = Modifier.matchParentSize().then(coverBoundsModifier),
                 shape = MaterialTheme.shapes.medium,
                 targetWidth = VideoCardDimens.GridCoverTargetWidth,
             )
@@ -147,7 +169,13 @@ private fun VideoCardList(
     data: VideoCardData,
     onClick: (String) -> Unit,
     modifier: Modifier,
+    sharedBoundsKey: Any?,
 ) {
+    val coverBoundsModifier = if (sharedBoundsKey != null) {
+        Modifier.bilumeSharedBounds(sharedBoundsKey)
+    } else {
+        Modifier
+    }
     BilumeCard(
         onClick = { onClick(data.id) },
         modifier = modifier.fillMaxWidth(),
@@ -167,7 +195,7 @@ private fun VideoCardList(
             ) {
                 VideoCover(
                     url = data.coverUrl,
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier.matchParentSize().then(coverBoundsModifier),
                     shape = MaterialTheme.shapes.medium,
                     targetWidth = VideoCardDimens.ListThumbnailWidth,
                 )

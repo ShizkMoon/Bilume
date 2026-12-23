@@ -39,6 +39,7 @@ import app.bilume.core.ui.VideoCard
 import app.bilume.core.ui.VideoCardLayout
 import app.bilume.core.ui.toUiMessage
 import app.bilume.core.ui.toVideoCardData
+import app.bilume.core.ui.videoCardBoundsKey
 
 private sealed interface UserSpaceUiState {
     data object Loading : UserSpaceUiState
@@ -169,6 +170,7 @@ private fun UserSpaceContent(
                     },
                     layout = VideoCardLayout.List,
                     modifier = Modifier.fillMaxWidth(),
+                    sharedBoundsKey = videoCardBoundsKey(video.bvid),
                 )
             }
         }
