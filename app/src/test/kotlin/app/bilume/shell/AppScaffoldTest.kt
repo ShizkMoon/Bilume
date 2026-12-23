@@ -8,30 +8,18 @@ import kotlin.test.assertTrue
 
 class AppScaffoldTest {
     @Test
-    fun `compact uses the short navigation bar regardless of pane mode`() {
+    fun `compact uses the short navigation bar`() {
         assertEquals(
             AppNavigationShell.BottomBarShort,
-            appNavigationShell(BilumeWidthClass.Compact, AppPaneMode.SinglePane),
-        )
-        assertEquals(
-            AppNavigationShell.BottomBarShort,
-            appNavigationShell(BilumeWidthClass.Compact, AppPaneMode.TwoPane),
+            appNavigationShell(BilumeWidthClass.Compact),
         )
     }
 
     @Test
-    fun `medium single pane uses the collapsed rail`() {
+    fun `medium uses the collapsed rail`() {
         assertEquals(
             AppNavigationShell.RailCollapsed,
-            appNavigationShell(BilumeWidthClass.Medium, AppPaneMode.SinglePane),
-        )
-    }
-
-    @Test
-    fun `medium two pane uses the standard bottom bar`() {
-        assertEquals(
-            AppNavigationShell.BottomBar,
-            appNavigationShell(BilumeWidthClass.Medium, AppPaneMode.TwoPane),
+            appNavigationShell(BilumeWidthClass.Medium),
         )
     }
 
@@ -39,16 +27,24 @@ class AppScaffoldTest {
     fun `expanded large and xl use the expanded rail`() {
         assertEquals(
             AppNavigationShell.RailExpanded,
-            appNavigationShell(BilumeWidthClass.Expanded, AppPaneMode.SinglePane),
+            appNavigationShell(BilumeWidthClass.Expanded),
         )
         assertEquals(
             AppNavigationShell.RailExpanded,
-            appNavigationShell(BilumeWidthClass.Large, AppPaneMode.TwoPane),
+            appNavigationShell(BilumeWidthClass.Large),
         )
         assertEquals(
             AppNavigationShell.RailExpanded,
-            appNavigationShell(BilumeWidthClass.XL, AppPaneMode.SinglePane),
+            appNavigationShell(BilumeWidthClass.XL),
         )
+    }
+
+    @Test
+    fun `snackbar chrome offset never goes below zero`() {
+        assertEquals(0, snackbarChromeOffsetPx(chromeHeightPx = 0, insetBottomPx = 0))
+        assertEquals(0, snackbarChromeOffsetPx(chromeHeightPx = 40, insetBottomPx = 48))
+        assertEquals(32, snackbarChromeOffsetPx(chromeHeightPx = 80, insetBottomPx = 48))
+        assertEquals(80, snackbarChromeOffsetPx(chromeHeightPx = 80, insetBottomPx = 0))
     }
 
     @Test

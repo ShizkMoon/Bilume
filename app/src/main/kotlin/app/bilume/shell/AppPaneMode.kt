@@ -19,8 +19,9 @@ enum class AppPaneMode {
  * Mutable pane mode shared between the shell and feature screens.
  *
  * Defaults to [AppPaneMode.SinglePane]. A feature that takes over a short Medium window with a
- * two-pane layout sets [paneMode] to [AppPaneMode.TwoPane] while it is shown; the shell then
- * switches the Medium navigation chrome to the bottom bar.
+ * two-pane layout sets [paneMode] to [AppPaneMode.TwoPane] while it is shown. Pane mode no longer
+ * changes the navigation chrome: two-pane content only renders on secondary routes, which hide
+ * the chrome, so the Medium window always uses the collapsed rail.
  */
 @Stable
 class AppPaneModeState(initial: AppPaneMode = AppPaneMode.SinglePane) {

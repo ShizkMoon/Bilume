@@ -1,6 +1,6 @@
 package app.bilume
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import app.bilume.core.auth.AuthState
 import app.bilume.core.common.AppResult
 import app.bilume.core.designsystem.BilumeLoading
-import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.navigate
@@ -160,17 +159,22 @@ private fun BilumeReadyApp(
                     pendingShortLink = null
                     backStack.switchRoot(destination)
                 },
-                paneMode = paneModeState.paneMode,
+                snackbarHostState = snackbarHostState,
                 unreadMessages = unreadMessages,
                 showNavigationChrome = shouldShowNavigationChrome(
                     backStackSize = backStack.size,
                     hasPendingShortLink = pendingShortLink != null,
                 ),
             ) {
+                val shortLinkCode = pendingShortLink
+                PredictiveBackHandler(enabled = shortLinkCode != null) { progress ->
+                    // The gesture can be cancelled mid-way: the flow only completes when the
+                    // user commits the back gesture, so the overlay stays unless it completes.
+                    progress.collect { }
+                    pendingShortLink = null
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
-                    val shortLinkCode = pendingShortLink
                     if (shortLinkCode != null) {
-                        BackHandler { pendingShortLink = null }
                         ShortLinkScreen(
                             container = container,
                             code = shortLinkCode,
@@ -188,10 +192,6 @@ private fun BilumeReadyApp(
                             onShowMessage = showMessage,
                         )
                     }
-                    BilumeSnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
                 }
             }
         }

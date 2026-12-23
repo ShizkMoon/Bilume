@@ -10,7 +10,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,6 +24,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.NavigationEvent
 import app.bilume.AppContainer
 import app.bilume.core.auth.AuthState
 import app.bilume.core.designsystem.BilumeMotion
@@ -286,7 +286,11 @@ fun BilumeNavDisplay(
             }
         }
     }
-    val motion = MaterialTheme.motionScheme
+    // Platform-level scene transitions use the standard motion scheme, not the expressive theme
+    // default: the expressive spatial spring (damping 0.8) overshoots, and DESIGN.md forbids
+    // bouncy springs for large transitions ("大转场不用 bouncy spring"). Effects specs are
+    // identical in both schemes, so fades are unaffected.
+    val motion = MotionScheme.standard()
     val reduceMotion = rememberReduceMotion()
     val transitionSpec: SceneTransitionScope.() -> ContentTransform = {
         when {
@@ -307,8 +311,7 @@ fun BilumeNavDisplay(
             sharedAxisX(
                 motion = motion,
                 enterFromStart = when (swipeEdge) {
-                    SwipeEdgeRight -> false
-                    SwipeEdgeLeft, SwipeEdgeNone -> true
+                    NavigationEvent.EDGE_RIGHT -> false
                     else -> true
                 },
             )
@@ -327,11 +330,6 @@ fun BilumeNavDisplay(
 }
 
 private typealias SceneTransitionScope = AnimatedContentTransitionScope<Scene<NavKey>>
-
-/** Values of `androidx.navigationevent.NavigationEvent` swipe edges. */
-private const val SwipeEdgeLeft: Int = 0
-private const val SwipeEdgeRight: Int = 1
-private const val SwipeEdgeNone: Int = 2
 
 /** Reduce Motion keeps only a 150ms cross-fade with no movement or scaling. */
 private fun reducedMotionFade(): ContentTransform =

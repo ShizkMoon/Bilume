@@ -3,7 +3,8 @@
     <string name="app_name">Bilume</string>
     <string name="bootstrap_loading">正在启动 Bilume</string>
 
-    <!-- Root navigation destinations -->
+    <!-- Root navigation destinations. 全站中文化前不再单独本地化导航：导航标签与正文统一使用中文，
+         英文系统不再从 values-en 覆写这 5 个条目。 -->
     <string name="nav_home">首页</string>
     <string name="nav_bangumi">番剧</string>
     <string name="nav_dynamic">动态</string>
