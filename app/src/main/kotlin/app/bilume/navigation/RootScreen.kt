@@ -52,6 +52,7 @@ fun RootScreen(
             onBangumiClick = { seasonId ->
                 if (seasonId > 0L) onOpenRoute(BangumiDetailRoute(seasonId = seasonId))
             },
+            onOpenSearch = { onOpenRoute(SearchRoute) },
             modifier = modifier,
         )
 
@@ -86,6 +87,7 @@ fun RootScreen(
                 val route = messageThreadRoute(sessionId)
                 if (route != null) onOpenRoute(route) else onShowMessage("无法打开该会话")
             },
+            onOpenSearch = { onOpenRoute(SearchRoute) },
             modifier = modifier,
         )
 

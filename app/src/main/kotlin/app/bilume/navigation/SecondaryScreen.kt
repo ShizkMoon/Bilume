@@ -107,6 +107,7 @@ fun SecondaryScreen(
                         }
                     }
                 },
+                onOpenSearch = { onOpenRoute(SearchRoute) },
                 modifier = modifier,
             )
         }
@@ -117,6 +118,7 @@ fun SecondaryScreen(
             authState = container.authState,
             onBack = onBack,
             onLogin = onOpenLogin,
+            onOpenSearch = { onOpenRoute(SearchRoute) },
             modifier = modifier,
         )
 
