@@ -15,6 +15,7 @@ import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.danmaku.DanmakuMode
 import app.bilume.core.danmaku.DanmakuProtocolConfig
+import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.model.Comment
 import app.bilume.core.model.VideoDetail
@@ -23,11 +24,20 @@ import app.bilume.core.player.PlayerState
 import app.bilume.core.player.SubtitleTrack
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.ui.UiMessage
+import app.bilume.core.ui.UiNextAction
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 评论排序（feature 内部枚举，由 app 映射到 API 的 CommentSort）。 */
 enum class VideoCommentSort { Hot, Latest }
+
+/** Maps shared error copy onto the lane-1 state primitive, preserving the offline variant. */
+fun UiMessage.toBilumeState(canRetry: Boolean = this.canRetry): BilumeState =
+    if (nextAction == UiNextAction.CheckNetwork) {
+        BilumeState.Offline(title = title, description = description, canRetry = canRetry)
+    } else {
+        BilumeState.Error(title = title, description = description, canRetry = canRetry)
+    }
 
 /** 续播位置策略：过短或接近结尾的进度不恢复（docs/technical-design.md §5.4、PRD LIB-01）。 */
 @Immutable
@@ -64,11 +74,11 @@ data class QualityOption(
 )
 
 val qualityOptions: List<QualityOption> = listOf(
-    QualityOption(VideoQuality.Auto, "自动", false),
+    QualityOption(VideoQuality.Auto, "画质 自动", false),
     QualityOption(VideoQuality.P360, "360P", false),
     QualityOption(VideoQuality.P480, "480P", false),
     QualityOption(VideoQuality.P720, "720P", false),
-    QualityOption(VideoQuality.P1080, "1080P", false),
+    QualityOption(VideoQuality.P1080, "1080P", true),
     QualityOption(VideoQuality.P1080Plus, "1080P+", true),
     QualityOption(VideoQuality.P4K, "4K", true),
 )
@@ -77,7 +87,7 @@ fun qualityLabel(quality: VideoQuality): String =
     qualityOptions.firstOrNull { it.quality == quality }?.label ?: quality.name
 
 fun codecLabel(codec: CodecPreference): String = when (codec) {
-    CodecPreference.Auto -> "自动"
+    CodecPreference.Auto -> "编码 自动"
     CodecPreference.Avc -> "AVC"
     CodecPreference.Hevc -> "HEVC"
     CodecPreference.Av1 -> "AV1"
@@ -242,9 +252,6 @@ data class VideoUiState(
     val autoSkipCategories: Set<SkipCategory> = emptySet(),
     val actionState: ActionState = ActionState(),
     val upActionState: ActionState = ActionState(),
-    val commentsPreview: List<Comment> = emptyList(),
-    val commentsPreviewLoading: Boolean = false,
-    val commentsPreviewError: UiMessage? = null,
     val timelineMarks: List<TimelineMark> = emptyList(),
 )
 
@@ -286,6 +293,8 @@ data class PlayerActions(
     val onEndTemporarySpeed: () -> Unit = {},
     val onToggleSubtitles: () -> Unit = {},
     val onSelectSubtitle: (String?) -> Unit = {},
+    val onSubtitleFontScaleChange: (Float) -> Unit = {},
+    val onSubtitlePositionChange: (Boolean) -> Unit = {},
     val onToggleDanmaku: () -> Unit = {},
     val onOpenDanmakuSettings: () -> Unit = {},
     val onOpenDanmakuSend: () -> Unit = {},

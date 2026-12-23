@@ -144,10 +144,15 @@ class VideoViewModelTest {
 
         assertTrue(h.danmaku.prefetchCalls.isNotEmpty())
         assertEquals(1002L, h.danmaku.prefetchCalls.first().cid)
+        assertTrue(h.comments.pagers.isEmpty())
+
+        vm.ensureCommentsLoaded()
+        advanceUntilIdle()
         assertEquals(1, h.comments.pagers.size)
         assertEquals(100L, h.comments.pagers.single().first)
         assertEquals(VideoCommentSort.Hot, h.comments.pagers.single().second)
-        assertEquals(1, state.commentsPreview.size)
+        assertEquals(1, vm.commentSheet.value.items.size)
+        assertFalse(vm.commentSheet.value.visible)
     }
 
     @Test
@@ -695,28 +700,30 @@ class VideoViewModelTest {
         val h = VideoTestHarness()
         val vm = createViewModel(h)
         advanceUntilIdle()
-        val comment = vm.uiState.value.commentsPreview.single()
+        vm.ensureCommentsLoaded()
+        advanceUntilIdle()
+        val comment = vm.commentSheet.value.items.single()
         assertEquals(7, comment.likeCount)
 
         val gate = CompletableDeferred<AppResult<CommentInteraction>>()
         h.comments.toggleLikeHandler = { _, _, _, _ -> gate.await() }
         vm.toggleCommentLike(comment)
         runCurrent()
-        assertTrue(vm.uiState.value.commentsPreview.single().liked)
-        assertEquals(8, vm.uiState.value.commentsPreview.single().likeCount)
+        assertTrue(vm.commentSheet.value.items.single().liked)
+        assertEquals(8, vm.commentSheet.value.items.single().likeCount)
 
         gate.complete(AppResult.Failure(AppError.NetworkUnavailable))
         advanceUntilIdle()
-        assertFalse(vm.uiState.value.commentsPreview.single().liked)
-        assertEquals(7, vm.uiState.value.commentsPreview.single().likeCount)
+        assertFalse(vm.commentSheet.value.items.single().liked)
+        assertEquals(7, vm.commentSheet.value.items.single().likeCount)
 
         h.comments.toggleLikeHandler = { _, _, liked, count ->
             AppResult.Success(CommentInteraction(liked = !liked, likeCount = count + 1))
         }
-        vm.toggleCommentLike(vm.uiState.value.commentsPreview.single())
+        vm.toggleCommentLike(vm.commentSheet.value.items.single())
         advanceUntilIdle()
-        assertTrue(vm.uiState.value.commentsPreview.single().liked)
-        assertEquals(8, vm.uiState.value.commentsPreview.single().likeCount)
+        assertTrue(vm.commentSheet.value.items.single().liked)
+        assertEquals(8, vm.commentSheet.value.items.single().likeCount)
     }
 
     @Test
@@ -732,7 +739,7 @@ class VideoViewModelTest {
 
         vm.setCommentSort(VideoCommentSort.Latest)
         advanceUntilIdle()
-        assertEquals(3, h.comments.pagers.size)
+        assertEquals(2, h.comments.pagers.size)
         assertEquals(VideoCommentSort.Latest, h.comments.pagers.last().second)
 
         h.comments.sendHandler = { _, _, _, _ -> AppResult.Failure(AppError.NetworkUnavailable) }

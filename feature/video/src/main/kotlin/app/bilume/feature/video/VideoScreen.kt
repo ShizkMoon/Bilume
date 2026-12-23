@@ -1,48 +1,72 @@
 package app.bilume.feature.video
 
 import android.app.PictureInPictureParams
-import android.content.res.Configuration
 import android.os.Build
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -52,23 +76,58 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.bilume.core.designsystem.BilumeButton
-import app.bilume.core.designsystem.BilumeButtonStyle
-import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
-import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSnackbarHost
+import app.bilume.core.designsystem.BilumeState
+import app.bilume.core.designsystem.BilumeStateMessage
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.rememberBilumeWidthClass
 import app.bilume.core.navigation.VideoRoute
-import app.bilume.core.ui.UiMessage
-import app.bilume.core.ui.UiNextAction
-import app.bilume.core.ui.toUiMessage
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private const val VIDEO_TAB_INFO = 0
+private const val VIDEO_TAB_COMMENTS = 1
+private const val VIDEO_TAB_RELATED = 2
+private const val VIDEO_TAB_COUNT = 3
+private val VideoStageColor = Color(0xFF08080B)
+
+private enum class VideoNormalLayoutMode { SinglePane, TwoPane }
+
+private data class IntRect(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+)
+
+/** Scroll owners are hoisted so pager pages can leave composition without losing position. */
+private class VideoPagerScrollController(
+    val infoScrollState: androidx.compose.foundation.ScrollState,
+    val commentsListState: LazyListState,
+    val relatedListState: LazyListState,
+) {
+    var activePage by mutableIntStateOf(VIDEO_TAB_INFO)
+
+    fun scrollActivePage(dragDeltaY: Float): Boolean {
+        val delta = -dragDeltaY
+        val consumed = when (activePage) {
+            VIDEO_TAB_INFO -> infoScrollState.dispatchRawDelta(delta)
+            VIDEO_TAB_COMMENTS -> commentsListState.dispatchRawDelta(delta)
+            else -> relatedListState.dispatchRawDelta(delta)
+        }
+        return abs(consumed) > 0.01f
+    }
+}
 
 /**
- * 视频详情与播放页（T09/T13 消费端）。
+ * Video detail and playback page.
  *
- * 依赖由调用方通过 [VideoViewModel] 或 [VideoDependencies] 注入；页面不直接访问网络或数据库。
- * 双栏布局判定通过 [useTwoPaneMediaLayout] 完成，结果经 [onTwoPaneChange] 通知外层壳。
+ * The player is always the third child of one fixed [Layout]. Normal, two-pane, fullscreen, and PiP
+ * presentations only remeasure and reposition that child, so the media3 surface and danmaku session
+ * are not remounted when fullscreen or the width breakpoint changes.
  */
 @Composable
 fun VideoScreen(
@@ -96,12 +155,10 @@ fun VideoScreen(
     val context = LocalContext.current
     val activity = LocalActivity.current
     val configuration = LocalConfiguration.current
-    val widthClass = rememberBilumeWidthClass()
     val twoPane = useTwoPaneMediaLayout(
         widthDp = configuration.screenWidthDp.toFloat(),
         heightDp = configuration.screenHeightDp.toFloat(),
     )
-    val horizontalPadding = widthClass.horizontalPadding
 
     var isFullscreen by rememberSaveable { mutableStateOf(false) }
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
@@ -120,6 +177,12 @@ fun VideoScreen(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val showPipFailure: () -> Unit = {
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar("无法进入画中画，已停留在当前页")
+        }
+    }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
@@ -151,6 +214,26 @@ fun VideoScreen(
         result
     }
 
+    // Automatic PiP is tied to the user-leave hint, not every ON_PAUSE. Back navigation inside
+    // Bilume therefore leaves the page normally instead of unexpectedly converting it to PiP.
+    DisposableEffect(activity, viewModel) {
+        val component = activity as? androidx.activity.ComponentActivity
+            ?: return@DisposableEffect onDispose {}
+        val listener = Runnable {
+            val state = viewModel.uiState.value
+            val playing = viewModel.playerState.value.isPlayingState()
+            if (!component.isChangingConfigurations && state.pipAutoEnter && playing) {
+                if (enterPip()) {
+                    inPip = true
+                } else {
+                    showPipFailure()
+                }
+            }
+        }
+        component.addOnUserLeaveHintListener(listener)
+        onDispose { component.removeOnUserLeaveHintListener(listener) }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->
@@ -163,17 +246,7 @@ fun VideoScreen(
                         inPip = true
                         return@LifecycleEventObserver
                     }
-                    val state = viewModel.uiState.value
-                    val playing = viewModel.playerState.value.isPlayingState()
-                    if (state.pipAutoEnter && playing) {
-                        if (enterPip()) {
-                            inPip = true
-                        } else {
-                            viewModel.onLeave()
-                        }
-                    } else {
-                        viewModel.onLeave()
-                    }
+                    viewModel.onLeave()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     pipEntering = false
@@ -186,8 +259,8 @@ fun VideoScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val immersive = inPip || isFullscreen
     val window = (activity as? androidx.activity.ComponentActivity)?.window
-    val immersive = isFullscreen && !inPip
     DisposableEffect(window, immersive) {
         if (window != null) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -223,21 +296,16 @@ fun VideoScreen(
         }
     }
 
-    BackHandler(enabled = !inPip) {
-        when {
-            locked -> locked = false
-            isFullscreen -> isFullscreen = false
-            controlsVisible -> controlsVisible = false
-            else -> {
-                viewModel.onLeave()
-                onBack()
-            }
+    // Only a real overlay state enables interception. When none exists the platform owns back and
+    // can show/cancel the predictive page preview.
+    BackHandler(enabled = !inPip && (locked || isFullscreen)) {
+        if (locked) {
+            locked = false
+        } else {
+            isFullscreen = false
         }
     }
 
-    val openCommentsAction: () -> Unit = {
-        if (onOpenComments != null) onOpenComments() else viewModel.openComments()
-    }
     val openVideoAction: (String) -> Unit = { bvid ->
         if (onOpenVideo != null) onOpenVideo(bvid) else viewModel.openVideo(bvid)
     }
@@ -260,10 +328,12 @@ fun VideoScreen(
         onEndTemporarySpeed = { viewModel.endTemporarySpeed() },
         onToggleSubtitles = { viewModel.toggleSubtitles() },
         onSelectSubtitle = { lan -> viewModel.selectSubtitle(lan) },
+        onSubtitleFontScaleChange = { scale -> viewModel.setSubtitleFontScale(scale) },
+        onSubtitlePositionChange = { atTop -> viewModel.setSubtitleAtTop(atTop) },
         onToggleDanmaku = { viewModel.toggleDanmaku() },
         onOpenDanmakuSettings = { showDanmakuSettings = true },
         onOpenDanmakuSend = { showDanmakuSend = true },
-        onEnterPip = { if (enterPip()) Unit },
+        onEnterPip = { if (!enterPip()) showPipFailure() },
         onRetry = { viewModel.retry() },
         onReplay = { viewModel.replay() },
         onNext = { viewModel.playNext() },
@@ -271,13 +341,72 @@ fun VideoScreen(
         onOpenChapters = { showTimeline = true },
     )
 
+    val infoScrollState = rememberScrollState()
+    val commentsListState = rememberLazyListState()
+    val relatedListState = rememberLazyListState()
+    val pagerScrollController = remember(infoScrollState, commentsListState, relatedListState) {
+        VideoPagerScrollController(
+            infoScrollState = infoScrollState,
+            commentsListState = commentsListState,
+            relatedListState = relatedListState,
+        )
+    }
+    val fullscreenProgress by animateFloatAsState(
+        targetValue = if (immersive) 1f else 0f,
+        animationSpec = BilumeMotion.spatialDefault(),
+        label = "videoFullscreenProgress",
+    )
+    val externalPanelOpen = showDanmakuSettings || showDanmakuSend || showTimeline || commentSheet.visible
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        when {
-            inPip || isFullscreen -> {
+        VideoPlayerHostLayout(
+            normalMode = if (twoPane) VideoNormalLayoutMode.TwoPane else VideoNormalLayoutMode.SinglePane,
+            immersive = immersive,
+            fullscreenProgress = fullscreenProgress,
+            modifier = Modifier.fillMaxSize(),
+            stage = {
+                Box(modifier = Modifier.graphicsLayer { alpha = 1f - fullscreenProgress }) {
+                    VideoStageBackdrop()
+                }
+            },
+            panel = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 1f - fullscreenProgress }
+                        .then(
+                            if (immersive) {
+                                Modifier
+                                    .focusProperties { canFocus = false }
+                                    .semantics { invisibleToUser() }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    // Keep the outgoing panel only for the continuity fade. At the resting
+                    // fullscreen/PiP state it leaves composition, so no hidden control can retain
+                    // keyboard focus; scroll owners and drafts are hoisted in the ViewModel/host.
+                    if (!immersive || fullscreenProgress < 1f) {
+                        VideoTabbedPanel(
+                            viewModel = viewModel,
+                            uiState = uiState,
+                            commentSheet = commentSheet,
+                            scrollController = pagerScrollController,
+                            isLoggedIn = uiState.isLoggedIn,
+                            onOpenVideo = openVideoAction,
+                            onLogin = onLogin,
+                            onUserClick = onUserClick,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            },
+            player = {
                 VideoPlayerPane(
                     engine = viewModel.playerEngine,
                     playerState = playerState,
@@ -297,65 +426,16 @@ fun VideoScreen(
                     inPip = inPip,
                     actions = playerActions,
                     modifier = Modifier.fillMaxSize(),
-                )
-            }
-            else -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding(),
-                ) {
-                    if (twoPane) {
-                        TwoPaneVideoContent(
-                            viewModel = viewModel,
-                            uiState = uiState,
-                            playerState = playerState,
-                            subtitleState = subtitleState,
-                            danmakuConfig = danmakuConfig,
-                            danmakuSegments = danmakuSegments,
-                            currentDanmakuSegment = currentDanmakuSegment,
-                            skippableMark = skippableMark,
-                            controlsVisible = controlsVisible,
-                            onControlsVisibleChange = { controlsVisible = it },
-                            locked = locked,
-                            onLockedChange = { locked = it },
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = { isFullscreen = !isFullscreen },
-                            playerActions = playerActions,
-                            horizontalPadding = horizontalPadding,
-                            openCommentsAction = openCommentsAction,
-                            openVideoAction = openVideoAction,
-                            onLogin = onLogin,
-                            onUserClick = onUserClick,
-                        )
+                    externalControlsHold = externalPanelOpen,
+                    panelsWide = twoPane,
+                    onVerticalPageScroll = if (!twoPane && !isFullscreen) {
+                        { deltaY -> pagerScrollController.scrollActivePage(deltaY) }
                     } else {
-                        SinglePaneVideoContent(
-                            viewModel = viewModel,
-                            uiState = uiState,
-                            playerState = playerState,
-                            subtitleState = subtitleState,
-                            danmakuConfig = danmakuConfig,
-                            danmakuSegments = danmakuSegments,
-                            currentDanmakuSegment = currentDanmakuSegment,
-                            skippableMark = skippableMark,
-                            controlsVisible = controlsVisible,
-                            onControlsVisibleChange = { controlsVisible = it },
-                            locked = locked,
-                            onLockedChange = { locked = it },
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = { isFullscreen = !isFullscreen },
-                            playerActions = playerActions,
-                            horizontalPadding = horizontalPadding,
-                            openCommentsAction = openCommentsAction,
-                            openVideoAction = openVideoAction,
-                            onLogin = onLogin,
-                            onUserClick = onUserClick,
-                        )
-                    }
-                }
-            }
-        }
+                        null
+                    },
+                )
+            },
+        )
 
         BilumeSnackbarHost(
             hostState = snackbarHostState,
@@ -370,6 +450,7 @@ fun VideoScreen(
                 prefs = danmakuPrefs,
                 onUpdate = { transform -> viewModel.updateDanmaku(transform) },
                 onDismiss = { showDanmakuSettings = false },
+                isWide = twoPane,
             )
         }
         if (showDanmakuSend) {
@@ -382,6 +463,7 @@ fun VideoScreen(
                 onSend = { content, mode -> viewModel.sendDanmaku(content, mode) },
                 onDismiss = { showDanmakuSend = false },
                 onLogin = onLogin,
+                isWide = twoPane,
             )
         }
         if (showTimeline) {
@@ -389,6 +471,7 @@ fun VideoScreen(
                 marks = uiState.timelineMarks,
                 onSeek = { positionMs -> viewModel.seekTo(positionMs) },
                 onDismiss = { showTimeline = false },
+                isWide = twoPane,
             )
         }
         if (commentSheet.visible && onOpenComments == null) {
@@ -404,12 +487,14 @@ fun VideoScreen(
                 onLike = { comment -> viewModel.toggleCommentLike(comment) },
                 onReplyTarget = { comment -> viewModel.setReplyTarget(comment) },
                 onLogin = onLogin,
+                upAuthorMid = uiState.detail?.up?.mid,
+                isWide = twoPane,
             )
         }
     }
 }
 
-/** 通过工厂创建 ViewModel 的便捷重载；依赖由 app 组装后传入。 */
+/** Creates the ViewModel through the dependency factory; dependencies are assembled by app. */
 @Composable
 fun VideoScreen(
     route: VideoRoute,
@@ -440,291 +525,484 @@ fun VideoScreen(
 }
 
 @Composable
-private fun SinglePaneVideoContent(
-    viewModel: VideoViewModel,
-    uiState: VideoUiState,
-    playerState: app.bilume.core.player.PlayerState,
-    subtitleState: app.bilume.core.player.SubtitleState,
-    danmakuConfig: app.bilume.core.danmaku.DanmakuConfig,
-    danmakuSegments: Map<Int, List<app.bilume.core.danmaku.Danmaku>>,
-    currentDanmakuSegment: Int,
-    skippableMark: app.bilume.core.player.TimelineMark?,
-    controlsVisible: Boolean,
-    onControlsVisibleChange: (Boolean) -> Unit,
-    locked: Boolean,
-    onLockedChange: (Boolean) -> Unit,
-    isFullscreen: Boolean,
-    onToggleFullscreen: () -> Unit,
-    playerActions: PlayerActions,
-    horizontalPadding: androidx.compose.ui.unit.Dp,
-    openCommentsAction: () -> Unit,
-    openVideoAction: (String) -> Unit,
-    onLogin: () -> Unit,
-    onUserClick: (Long) -> Unit,
+private fun VideoPlayerHostLayout(
+    normalMode: VideoNormalLayoutMode,
+    immersive: Boolean,
+    fullscreenProgress: Float,
+    modifier: Modifier = Modifier,
+    stage: @Composable () -> Unit,
+    panel: @Composable () -> Unit,
+    player: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-    ) {
-        item(key = "player", contentType = "player") {
-            VideoPlayerPane(
-                engine = viewModel.playerEngine,
-                playerState = playerState,
-                positionMs = viewModel.positionMs,
-                uiState = uiState,
-                subtitleState = subtitleState,
-                danmakuConfig = danmakuConfig,
-                danmakuSegments = danmakuSegments,
-                currentDanmakuSegment = currentDanmakuSegment,
-                skippableMark = skippableMark,
-                controlsVisible = controlsVisible,
-                onControlsVisibleChange = onControlsVisibleChange,
-                locked = locked,
-                onLockedChange = onLockedChange,
-                isFullscreen = isFullscreen,
-                onToggleFullscreen = onToggleFullscreen,
-                inPip = false,
-                actions = playerActions,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
+    val density = LocalDensity.current
+    val topInsetPx = WindowInsets.statusBars.getTop(density)
+    val bottomInsetPx = WindowInsets.navigationBars.getBottom(density)
+    Layout(
+        modifier = modifier,
+        content = {
+            Box { stage() }
+            Box { panel() }
+            Box { player() }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val progress = fullscreenProgress.coerceIn(0f, 1f)
+        val geometry = calculateVideoGeometry(
+            mode = normalMode,
+            width = width,
+            height = height,
+            topInset = if (immersive) 0 else topInsetPx,
+            bottomInset = if (immersive) 0 else bottomInsetPx,
+            density = this,
+        )
+        val normalPlayer = geometry.playerRect
+        val playerRect = IntRect(
+            x = lerpInt(normalPlayer.x, 0, progress),
+            y = lerpInt(normalPlayer.y, 0, progress),
+            width = lerpInt(normalPlayer.width, width, progress),
+            height = lerpInt(normalPlayer.height, height, progress),
+        )
+        val stagePlaceable = if (normalMode == VideoNormalLayoutMode.TwoPane) {
+            measurables[0].measure(fixedConstraints(geometry.stageRect))
+        } else {
+            measurables[0].measure(Constraints.fixed(0, 0))
+        }
+        val panelPlaceable = measurables[1].measure(fixedConstraints(geometry.panelRect))
+        val playerPlaceable = measurables[2].measure(fixedConstraints(playerRect))
+        layout(width, height) {
+            if (normalMode == VideoNormalLayoutMode.TwoPane && progress < 1f) {
+                stagePlaceable.place(geometry.stageRect.x, geometry.stageRect.y)
+            }
+            if (progress < 1f) {
+                panelPlaceable.place(geometry.panelRect.x, geometry.panelRect.y)
+            }
+            playerPlaceable.place(playerRect.x, playerRect.y)
+        }
+    }
+}
+
+private data class VideoGeometry(
+    val playerRect: IntRect,
+    val stageRect: IntRect,
+    val panelRect: IntRect,
+)
+
+private fun fixedConstraints(rect: IntRect): Constraints = Constraints.fixed(
+    width = rect.width.coerceAtLeast(0),
+    height = rect.height.coerceAtLeast(0),
+)
+
+private fun lerpInt(start: Int, end: Int, fraction: Float): Int =
+    (start + (end - start) * fraction).roundToInt()
+
+private fun calculateVideoGeometry(
+    mode: VideoNormalLayoutMode,
+    width: Int,
+    height: Int,
+    topInset: Int,
+    bottomInset: Int,
+    density: androidx.compose.ui.unit.Density,
+): VideoGeometry {
+    val availableHeight = (height - topInset - bottomInset).coerceAtLeast(0)
+    return when (mode) {
+        VideoNormalLayoutMode.SinglePane -> {
+            var playerWidth = width.coerceAtLeast(0)
+            var playerHeight = (playerWidth * 9f / 16f).roundToInt()
+            if (availableHeight > 0 && playerHeight > availableHeight) {
+                playerHeight = availableHeight
+                playerWidth = (playerHeight * 16f / 9f).roundToInt().coerceAtMost(width)
+            }
+            val playerX = ((width - playerWidth) / 2).coerceAtLeast(0)
+            val player = IntRect(playerX, topInset, playerWidth, playerHeight)
+            VideoGeometry(
+                playerRect = player,
+                stageRect = IntRect(0, 0, 0, 0),
+                panelRect = IntRect(
+                    x = 0,
+                    y = topInset + playerHeight,
+                    width = width,
+                    height = (availableHeight - playerHeight).coerceAtLeast(0),
+                ),
             )
         }
+        VideoNormalLayoutMode.TwoPane -> {
+            // Right-panel contract: clamp(360dp, 34%, 460dp).
+            val rightWidth = with(density) {
+                (width * 0.34f).roundToInt().coerceIn(360.dp.roundToPx(), 460.dp.roundToPx())
+            }.coerceAtMost(width)
+            val leftWidth = (width - rightWidth).coerceAtLeast(0)
+            val margin = with(density) { 24.dp.roundToPx() }
+            val innerPadding = with(density) { 16.dp.roundToPx() }
+            val stageX = margin
+            val stageY = topInset + margin
+            val stageWidth = (leftWidth - margin * 2).coerceAtLeast(0)
+            val stageHeight = (availableHeight - margin * 2).coerceAtLeast(0)
+            val maxPlayerWidth = (stageWidth - innerPadding * 2).coerceAtLeast(0)
+            val maxPlayerHeight = (stageHeight - innerPadding * 2).coerceAtLeast(0)
+            var playerWidth = maxPlayerWidth
+            var playerHeight = (playerWidth * 9f / 16f).roundToInt()
+            if (maxPlayerHeight > 0 && playerHeight > maxPlayerHeight) {
+                playerHeight = maxPlayerHeight
+                playerWidth = (playerHeight * 16f / 9f).roundToInt().coerceAtMost(maxPlayerWidth)
+            }
+            val playerX = stageX + ((stageWidth - playerWidth) / 2).coerceAtLeast(0)
+            val playerY = stageY + ((stageHeight - playerHeight) / 2).coerceAtLeast(0)
+            VideoGeometry(
+                playerRect = IntRect(playerX, playerY, playerWidth, playerHeight),
+                stageRect = IntRect(stageX, stageY, stageWidth, stageHeight),
+                panelRect = IntRect(
+                    x = leftWidth,
+                    y = topInset,
+                    width = rightWidth,
+                    height = availableHeight,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoStageBackdrop() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(MaterialTheme.shapes.medium)
+            .background(VideoStageColor),
+    )
+}
+
+@Composable
+private fun VideoTabbedPanel(
+    viewModel: VideoViewModel,
+    uiState: VideoUiState,
+    commentSheet: CommentSheetUiState,
+    scrollController: VideoPagerScrollController,
+    isLoggedIn: Boolean,
+    onOpenVideo: (String) -> Unit,
+    onLogin: () -> Unit,
+    onUserClick: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val initialPage = viewModel.selectedVideoTab.collectAsStateWithLifecycle().value
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, VIDEO_TAB_COUNT - 1),
+        pageCount = { VIDEO_TAB_COUNT },
+    )
+    val coroutineScope = rememberCoroutineScope()
+    val tabFocusRequesters = remember { List(VIDEO_TAB_COUNT) { FocusRequester() } }
+    val selectPage: (Int) -> Unit = { page ->
+        coroutineScope.launch {
+            pagerState.animateScrollToPage(page.coerceIn(0, VIDEO_TAB_COUNT - 1))
+        }
+    }
+    LaunchedEffect(pagerState.currentPage) {
+        scrollController.activePage = pagerState.currentPage
+        viewModel.selectVideoTab(pagerState.currentPage)
+        if (pagerState.currentPage == VIDEO_TAB_COMMENTS) {
+            viewModel.ensureCommentsLoaded()
+        }
+    }
+
+    Column(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
+        SecondaryTabRow(
+            selectedTabIndex = pagerState.currentPage,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.primary,
+            indicator = {
+                TabRowDefaults.SecondaryIndicator(
+                    modifier = Modifier.tabIndicatorLayout { measurable, constraints, tabPositions ->
+                        if (tabPositions.isEmpty()) {
+                            val placeable = measurable.measure(constraints)
+                            layout(placeable.width, placeable.height) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        } else {
+                            val currentIndex = pagerState.currentPage.coerceIn(0, tabPositions.lastIndex)
+                            val fraction = pagerState.currentPageOffsetFraction
+                                .takeIf { it.isFinite() }
+                                ?: 0f
+                            val direction = if (fraction >= 0f) 1 else -1
+                            val targetIndex = (currentIndex + direction).coerceIn(0, tabPositions.lastIndex)
+                            val amount = abs(fraction).coerceIn(0f, 1f)
+                            val current = tabPositions[currentIndex]
+                            val target = tabPositions[targetIndex]
+                            val leftPx = current.left.toPx() + (target.left.toPx() - current.left.toPx()) * amount
+                            val widthPx = current.width.toPx() + (target.width.toPx() - current.width.toPx()) * amount
+                            val indicatorWidth = widthPx.roundToInt().coerceAtLeast(1)
+                            val placeable = measurable.measure(
+                                constraints.copy(
+                                    minWidth = indicatorWidth,
+                                    maxWidth = indicatorWidth,
+                                ),
+                            )
+                            layout(constraints.maxWidth, placeable.height) {
+                                placeable.placeRelative(leftPx.roundToInt(), 0)
+                            }
+                        }
+                    },
+                    height = 3.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            },
+            divider = {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+            },
+        ) {
+            VideoTab(
+                text = "简介",
+                pageIndex = VIDEO_TAB_INFO,
+                selected = pagerState.currentPage == VIDEO_TAB_INFO,
+                onClick = { selectPage(VIDEO_TAB_INFO) },
+                onKeyboardSelect = selectPage,
+                focusRequester = tabFocusRequesters[VIDEO_TAB_INFO],
+                onKeyboardFocusTarget = { target -> tabFocusRequesters[target].requestFocus() },
+            )
+            VideoTab(
+                text = "评论",
+                pageIndex = VIDEO_TAB_COMMENTS,
+                selected = pagerState.currentPage == VIDEO_TAB_COMMENTS,
+                onClick = { selectPage(VIDEO_TAB_COMMENTS) },
+                onKeyboardSelect = selectPage,
+                focusRequester = tabFocusRequesters[VIDEO_TAB_COMMENTS],
+                onKeyboardFocusTarget = { target -> tabFocusRequesters[target].requestFocus() },
+            )
+            VideoTab(
+                text = "推荐",
+                pageIndex = VIDEO_TAB_RELATED,
+                selected = pagerState.currentPage == VIDEO_TAB_RELATED,
+                onClick = { selectPage(VIDEO_TAB_RELATED) },
+                onKeyboardSelect = selectPage,
+                focusRequester = tabFocusRequesters[VIDEO_TAB_RELATED],
+                onKeyboardFocusTarget = { target -> tabFocusRequesters[target].requestFocus() },
+            )
+        }
+
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            key = { it },
+        ) { page ->
+            val active = page == pagerState.currentPage
+            // Inactive pages leave composition after the page transition. Their scroll owners are
+            // hoisted above the pager, so this keeps hidden controls out of both accessibility and
+            // keyboard traversal without losing each page's scroll position.
+            val contentVisible = active || pagerState.isScrollInProgress
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (active) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .focusProperties { canFocus = false }
+                                .semantics { invisibleToUser() }
+                        },
+                    ),
+            ) {
+                if (contentVisible) {
+                    when (page) {
+                        VIDEO_TAB_INFO -> VideoInfoPage(
+                            viewModel = viewModel,
+                            uiState = uiState,
+                            onLogin = onLogin,
+                            onUserClick = onUserClick,
+                            scrollState = scrollController.infoScrollState,
+                        )
+                        VIDEO_TAB_COMMENTS -> VideoCommentsPage(
+                            state = commentSheet,
+                            isLoggedIn = isLoggedIn,
+                            upAuthorMid = uiState.detail?.up?.mid,
+                            onSortChange = { sort -> viewModel.setCommentSort(sort) },
+                            onRefresh = { viewModel.refreshComments() },
+                            onLoadMore = { viewModel.loadMoreComments() },
+                            onDraftChange = { text -> viewModel.setCommentDraft(text) },
+                            onSend = { viewModel.sendComment() },
+                            onLike = { comment -> viewModel.toggleCommentLike(comment) },
+                            onReplyTarget = { comment -> viewModel.setReplyTarget(comment) },
+                            onLogin = onLogin,
+                            listState = scrollController.commentsListState,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        else -> VideoRelatedPage(
+                            viewModel = viewModel,
+                            uiState = uiState,
+                            onOpenVideo = onOpenVideo,
+                            onLogin = onLogin,
+                            listState = scrollController.relatedListState,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoTab(
+    text: String,
+    pageIndex: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onKeyboardSelect: (Int) -> Unit,
+    focusRequester: FocusRequester,
+    onKeyboardFocusTarget: (Int) -> Unit,
+) {
+    Tab(
+        selected = selected,
+        onClick = onClick,
+        modifier = Modifier
+            .focusRequester(focusRequester)
+            .bilumeFocusBorder(MaterialTheme.shapes.small)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val target = when (event.key) {
+                    Key.DirectionLeft -> (pageIndex - 1 + VIDEO_TAB_COUNT) % VIDEO_TAB_COUNT
+                    Key.DirectionRight -> (pageIndex + 1) % VIDEO_TAB_COUNT
+                    Key.MoveHome -> 0
+                    Key.MoveEnd -> VIDEO_TAB_COUNT - 1
+                    else -> return@onPreviewKeyEvent false
+                }
+                onKeyboardSelect(target)
+                onKeyboardFocusTarget(target)
+                true
+            },
+        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        text = {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+            )
+        },
+    )
+}
+
+@Composable
+private fun VideoInfoPage(
+    viewModel: VideoViewModel,
+    uiState: VideoUiState,
+    onLogin: () -> Unit,
+    onUserClick: (Long) -> Unit,
+    scrollState: androidx.compose.foundation.ScrollState,
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(bottom = 24.dp),
+    ) {
         val detail = uiState.detail
         when {
             detail == null && uiState.detailError != null -> {
-                item(key = "detail-error", contentType = "state") {
-                    VideoDetailError(
-                        error = uiState.detailError,
-                        onRetry = { viewModel.retryDetail() },
-                        onLogin = onLogin,
-                        horizontalPadding = horizontalPadding,
+                PanelStateContainer {
+                    BilumeStateMessage(
+                        state = uiState.detailError.toBilumeState(canRetry = true),
+                        onRetry = if (uiState.detailError.nextAction == app.bilume.core.ui.UiNextAction.Login) {
+                            onLogin
+                        } else {
+                            { viewModel.retryDetail() }
+                        },
+                        retryLabel = if (uiState.detailError.nextAction == app.bilume.core.ui.UiNextAction.Login) {
+                            "登录"
+                        } else {
+                            "重试"
+                        },
                     )
                 }
             }
             detail == null -> {
-                item(key = "detail-loading", contentType = "state") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BilumeLoading()
-                    }
+                PanelStateContainer {
+                    BilumeStateMessage(state = BilumeState.Loading)
                 }
             }
             else -> {
-                item(key = "info", contentType = "info") {
-                    VideoInfoSection(
-                        uiState = uiState,
-                        onPageSelected = { page -> viewModel.selectPage(page) },
-                        onUserClick = onUserClick,
-                        onToggleLike = { viewModel.toggleLike() },
-                        onAddCoin = { viewModel.addCoin() },
-                        onToggleFavorite = { viewModel.toggleFavorite() },
-                        onForward = { viewModel.forwardVideo() },
-                        onShare = { shareVideo(context, detail) },
-                        onToggleFollow = { viewModel.toggleFollow() },
-                    )
-                }
-                item(key = "comments-preview", contentType = "comments") {
-                    VideoCommentsPreviewSection(
-                        uiState = uiState,
-                        onOpenComments = openCommentsAction,
-                        onRetry = { viewModel.refreshCommentsPreview() },
-                        onLike = { comment -> viewModel.toggleCommentLike(comment) },
-                    )
-                }
-                item(key = "related-header", contentType = "header") {
-                    Text(
-                        text = "相关推荐",
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(
-                            start = horizontalPadding,
-                            end = horizontalPadding,
-                            top = 12.dp,
-                            bottom = 8.dp,
-                        ),
-                    )
-                }
-                if (uiState.related.isEmpty()) {
-                    item(key = "related-empty", contentType = "state") {
-                        Text(
-                            text = "暂无相关推荐",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 12.dp),
-                        )
-                    }
-                } else {
-                    items(
-                        items = uiState.related,
-                        key = { "related:${it.bvid}" },
-                        contentType = { "related" },
-                    ) { summary ->
-                        VideoRelatedItem(
-                            summary = summary,
-                            onClick = openVideoAction,
-                            modifier = Modifier.padding(
-                                horizontal = horizontalPadding,
-                                vertical = 4.dp,
-                            ),
-                        )
-                    }
-                }
+                VideoInfoSection(
+                    uiState = uiState,
+                    onPageSelected = { page -> viewModel.selectPage(page) },
+                    onUserClick = onUserClick,
+                    onToggleLike = { viewModel.toggleLike() },
+                    onAddCoin = { viewModel.addCoin() },
+                    onToggleFavorite = { viewModel.toggleFavorite() },
+                    onForward = { viewModel.forwardVideo() },
+                    onShare = { shareVideo(context, detail) },
+                    onToggleFollow = { viewModel.toggleFollow() },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TwoPaneVideoContent(
+private fun VideoRelatedPage(
     viewModel: VideoViewModel,
     uiState: VideoUiState,
-    playerState: app.bilume.core.player.PlayerState,
-    subtitleState: app.bilume.core.player.SubtitleState,
-    danmakuConfig: app.bilume.core.danmaku.DanmakuConfig,
-    danmakuSegments: Map<Int, List<app.bilume.core.danmaku.Danmaku>>,
-    currentDanmakuSegment: Int,
-    skippableMark: app.bilume.core.player.TimelineMark?,
-    controlsVisible: Boolean,
-    onControlsVisibleChange: (Boolean) -> Unit,
-    locked: Boolean,
-    onLockedChange: (Boolean) -> Unit,
-    isFullscreen: Boolean,
-    onToggleFullscreen: () -> Unit,
-    playerActions: PlayerActions,
-    horizontalPadding: androidx.compose.ui.unit.Dp,
-    openCommentsAction: () -> Unit,
-    openVideoAction: (String) -> Unit,
+    onOpenVideo: (String) -> Unit,
     onLogin: () -> Unit,
-    onUserClick: (Long) -> Unit,
+    listState: LazyListState,
 ) {
-    val context = LocalContext.current
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(3f)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            VideoPlayerPane(
-                engine = viewModel.playerEngine,
-                playerState = playerState,
-                positionMs = viewModel.positionMs,
-                uiState = uiState,
-                subtitleState = subtitleState,
-                danmakuConfig = danmakuConfig,
-                danmakuSegments = danmakuSegments,
-                currentDanmakuSegment = currentDanmakuSegment,
-                skippableMark = skippableMark,
-                controlsVisible = controlsVisible,
-                onControlsVisibleChange = onControlsVisibleChange,
-                locked = locked,
-                onLockedChange = onLockedChange,
-                isFullscreen = isFullscreen,
-                onToggleFullscreen = onToggleFullscreen,
-                inPip = false,
-                actions = playerActions,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
-            )
-            val detail = uiState.detail
-            when {
-                detail == null && uiState.detailError != null -> {
-                    VideoDetailError(
-                        error = uiState.detailError,
-                        onRetry = { viewModel.retryDetail() },
-                        onLogin = onLogin,
-                        horizontalPadding = horizontalPadding,
-                    )
-                }
-                detail == null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BilumeLoading()
-                    }
-                }
-                else -> {
-                    VideoInfoSection(
-                        uiState = uiState,
-                        onPageSelected = { page -> viewModel.selectPage(page) },
-                        onUserClick = onUserClick,
-                        onToggleLike = { viewModel.toggleLike() },
-                        onAddCoin = { viewModel.addCoin() },
-                        onToggleFavorite = { viewModel.toggleFavorite() },
-                        onForward = { viewModel.forwardVideo() },
-                        onShare = { shareVideo(context, detail) },
-                        onToggleFollow = { viewModel.toggleFollow() },
-                        modifier = Modifier.padding(bottom = 24.dp),
-                    )
-                }
-            }
-        }
-        LazyColumn(
-            modifier = Modifier
-                .weight(2f)
-                .fillMaxHeight(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-        ) {
-            val detail = uiState.detail
-            if (detail != null) {
-                item(key = "comments-preview", contentType = "comments") {
-                    VideoCommentsPreviewSection(
-                        uiState = uiState,
-                        onOpenComments = openCommentsAction,
-                        onRetry = { viewModel.refreshCommentsPreview() },
-                        onLike = { comment -> viewModel.toggleCommentLike(comment) },
-                    )
-                }
-                item(key = "related-header", contentType = "header") {
-                    Text(
-                        text = "相关推荐",
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(
-                            start = horizontalPadding,
-                            end = horizontalPadding,
-                            top = 12.dp,
-                            bottom = 8.dp,
-                        ),
-                    )
-                }
-                if (uiState.related.isEmpty()) {
-                    item(key = "related-empty", contentType = "state") {
-                        Text(
-                            text = "暂无相关推荐",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 12.dp),
-                        )
-                    }
+    when {
+        uiState.detail == null && uiState.detailError != null -> {
+            BilumeStateMessage(
+                state = uiState.detailError.toBilumeState(canRetry = true),
+                onRetry = if (uiState.detailError.nextAction == app.bilume.core.ui.UiNextAction.Login) {
+                    onLogin
                 } else {
-                    items(
-                        items = uiState.related,
-                        key = { "related:${it.bvid}" },
-                        contentType = { "related" },
-                    ) { summary ->
-                        VideoRelatedItem(
-                            summary = summary,
-                            onClick = openVideoAction,
-                            modifier = Modifier.padding(
-                                horizontal = horizontalPadding,
-                                vertical = 4.dp,
-                            ),
-                        )
-                    }
+                    { viewModel.retryDetail() }
+                },
+                retryLabel = if (uiState.detailError.nextAction == app.bilume.core.ui.UiNextAction.Login) {
+                    "登录"
+                } else {
+                    "重试"
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        uiState.detail == null -> {
+            BilumeStateMessage(
+                state = BilumeState.Loading,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        uiState.related.isEmpty() -> {
+            BilumeStateMessage(
+                state = BilumeState.Empty(
+                    title = "暂无相关推荐",
+                    description = "稍后再来看看",
+                    icon = BilumeIcons.OndemandVideo,
+                ),
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        else -> {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(
+                    items = uiState.related,
+                    key = { it.bvid },
+                    contentType = { "related" },
+                ) { summary ->
+                    VideoRelatedItem(
+                        summary = summary,
+                        onClick = onOpenVideo,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
                 }
             }
         }
@@ -732,43 +1010,13 @@ private fun TwoPaneVideoContent(
 }
 
 @Composable
-private fun VideoDetailError(
-    error: UiMessage,
-    onRetry: () -> Unit,
-    onLogin: () -> Unit,
-    horizontalPadding: androidx.compose.ui.unit.Dp,
-) {
-    Column(
+private fun PanelStateContainer(content: @Composable () -> Unit) {
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = horizontalPadding, vertical = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .heightIn(min = 320.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        BilumeIcon(
-            icon = if (error.nextAction == UiNextAction.Login) BilumeIcons.AccountCircle else BilumeIcons.Warning,
-            contentDescription = null,
-            size = 40.dp,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = error.title,
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = error.description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.size(4.dp))
-        val loginAction = error.nextAction == UiNextAction.Login
-        BilumeButton(
-            text = if (loginAction) "登录" else "重试",
-            onClick = if (loginAction) onLogin else onRetry,
-            style = BilumeButtonStyle.Primary,
-            icon = if (loginAction) BilumeIcons.AccountCircle else BilumeIcons.Refresh,
-            modifier = Modifier.heightIn(min = 48.dp),
-        )
+        content()
     }
 }

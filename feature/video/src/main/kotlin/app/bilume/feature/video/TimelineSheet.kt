@@ -10,12 +10,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,27 +22,27 @@ import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.TimelineMarkKind
 import app.bilume.core.player.TimelineMarkSource
 
 /** 时间轴节点列表（章节/高能/赞助等）；点击跳转到对应起点。 */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoTimelineSheet(
     marks: List<TimelineMark>,
     onSeek: (Long) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    isWide: Boolean = false,
 ) {
-    val sheetState = rememberModalBottomSheetState()
-    ModalBottomSheet(
+    BilumePaneSheet(
+        isWide = isWide,
         onDismissRequest = onDismiss,
         modifier = modifier,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -103,6 +99,7 @@ fun VideoTimelineSheet(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .clip(MaterialTheme.shapes.medium)
+                                .bilumeFocusBorder(MaterialTheme.shapes.medium)
                                 .clickable {
                                     onSeek(mark.startMs)
                                     onDismiss()
@@ -134,7 +131,6 @@ fun VideoTimelineSheet(
                             BilumeIcon(
                                 icon = BilumeIcons.ChevronRight,
                                 contentDescription = null,
-                                size = 18.dp,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }

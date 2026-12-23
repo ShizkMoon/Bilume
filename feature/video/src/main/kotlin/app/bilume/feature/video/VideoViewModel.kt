@@ -1,8 +1,11 @@
 package app.bilume.feature.video
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
 import app.bilume.core.common.AppResult
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.action.ActionState
@@ -72,6 +75,7 @@ class VideoViewModel(
     private val initialRoute: VideoRoute,
     private val deps: VideoDependencies,
     private val positionDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
 
     private val engine: PlayerEngine = deps.playerFactory.create()
@@ -118,6 +122,11 @@ class VideoViewModel(
     private val _commentSheet = MutableStateFlow(CommentSheetUiState())
     val commentSheet: StateFlow<CommentSheetUiState> = _commentSheet.asStateFlow()
 
+    private val _selectedVideoTab = MutableStateFlow(
+        savedStateHandle.get<Int>(KEY_SELECTED_VIDEO_TAB)?.coerceIn(0, VIDEO_CONTENT_TAB_COUNT - 1) ?: 0,
+    )
+    val selectedVideoTab: StateFlow<Int> = _selectedVideoTab.asStateFlow()
+
     private val _events = Channel<VideoEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
@@ -133,13 +142,10 @@ class VideoViewModel(
     private var danmakuSendJob: Job? = null
     private var pendingExpiryJob: Job? = null
     private var danmakuSubmitJob: Job? = null
-    private var previewJob: Job? = null
     private var sheetJob: Job? = null
     private var commentSendJob: Job? = null
 
-    private var previewPager: VideoCommentPager? = null
     private var sheetPager: VideoCommentPager? = null
-    private var previewBase: List<Comment> = emptyList()
     private var sheetBase: List<Comment> = emptyList()
 
     private var serverSegments: Map<Int, List<Danmaku>> = emptyMap()
@@ -467,9 +473,6 @@ class VideoViewModel(
                     related = emptyList(),
                     selectedCid = 0L,
                     selectedPage = page,
-                    commentsPreview = emptyList(),
-                    commentsPreviewLoading = false,
-                    commentsPreviewError = null,
                     timelineMarks = emptyList(),
                 )
             } else {
@@ -502,7 +505,6 @@ class VideoViewModel(
                         detail.coverUrl,
                         detail.up.name,
                     )
-                    loadCommentsPreview(detail.aid)
                     observeMarksFor(detail.bvid.ifBlank { bvid })
                     startPlayback(detail, selectedPage)
                 }
@@ -715,45 +717,12 @@ class VideoViewModel(
         if (marks.isEmpty()) _skippableMark.value = null
     }
 
-    private fun loadCommentsPreview(aid: Long) {
-        previewJob?.cancel()
-        previewPager = null
-        previewBase = emptyList()
-        if (aid <= 0L) {
-            _uiState.update {
-                it.copy(commentsPreview = emptyList(), commentsPreviewLoading = false, commentsPreviewError = null)
-            }
-            return
-        }
-        val pager = deps.comments.createPager(viewModelScope, aid, VideoCommentSort.Hot)
-        previewPager = pager
-        _uiState.update { it.copy(commentsPreviewLoading = true, commentsPreviewError = null) }
-        previewJob = viewModelScope.launch {
-            pager.state.collect { paging ->
-                previewBase = paging.items.take(COMMENT_PREVIEW_LIMIT)
-                rebuildCommentViews()
-                _uiState.update { state ->
-                    state.copy(
-                        commentsPreviewLoading = paging.refreshing && paging.items.isEmpty(),
-                        commentsPreviewError = paging.refreshError?.toUiMessage(),
-                    )
-                }
-            }
-        }
-        pager.refresh()
-    }
-
     private fun rebuildCommentViews() {
         val pending = deps.comments.pendingComments.value
-        val preview = (pending + previewBase)
-            .distinctBy { it.rpid }
-            .map { deps.comments.effectiveComment(it) }
-            .take(COMMENT_PREVIEW_LIMIT)
-        _uiState.update { it.copy(commentsPreview = preview) }
         val sheet = (pending + sheetBase)
             .distinctBy { it.rpid }
             .map { deps.comments.effectiveComment(it) }
-        _commentSheet.update { if (it.visible) it.copy(items = sheet) else it }
+        _commentSheet.update { it.copy(items = sheet) }
     }
 
     private fun createSheetPager(aid: Long, sort: VideoCommentSort) {
@@ -1063,6 +1032,24 @@ class VideoViewModel(
         }
     }
 
+    fun setSubtitleFontScale(scale: Float) {
+        if (!scale.isFinite()) return
+        viewModelScope.launch {
+            deps.settings.updateSubtitles { it.copy(fontScale = scale) }
+        }
+    }
+
+    fun setSubtitleAtTop(atTop: Boolean) {
+        val position = if (atTop) {
+            app.bilume.core.datastore.SubtitlePosition.Top
+        } else {
+            app.bilume.core.datastore.SubtitlePosition.Bottom
+        }
+        viewModelScope.launch {
+            deps.settings.updateSubtitles { it.copy(position = position) }
+        }
+    }
+
     // ---- 弹幕 ----
 
     fun setDanmakuEnabled(enabled: Boolean) {
@@ -1287,10 +1274,25 @@ class VideoViewModel(
 
     // ---- 评论 ----
 
+    /** Persists the selected detail tab across configuration changes and process recreation. */
+    fun selectVideoTab(index: Int) {
+        val coerced = index.coerceIn(0, VIDEO_CONTENT_TAB_COUNT - 1)
+        if (_selectedVideoTab.value == coerced) return
+        _selectedVideoTab.value = coerced
+        savedStateHandle[KEY_SELECTED_VIDEO_TAB] = coerced
+    }
+
     fun openComments() {
         val aid = _uiState.value.detail?.aid ?: return
         if (aid <= 0L) return
         _commentSheet.update { it.copy(visible = true) }
+        createSheetPager(aid, _commentSheet.value.sort)
+    }
+
+    /** Ensures the embedded comments page has a pager without opening the legacy overlay pane. */
+    fun ensureCommentsLoaded() {
+        val aid = _uiState.value.detail?.aid ?: return
+        if (aid <= 0L || sheetPager != null) return
         createSheetPager(aid, _commentSheet.value.sort)
     }
 
@@ -1302,7 +1304,7 @@ class VideoViewModel(
         if (_commentSheet.value.sort == sort) return
         _commentSheet.update { it.copy(sort = sort) }
         val aid = _uiState.value.detail?.aid ?: return
-        if (_commentSheet.value.visible) createSheetPager(aid, sort)
+        if (_commentSheet.value.visible || sheetPager != null) createSheetPager(aid, sort)
     }
 
     fun refreshComments() {
@@ -1311,10 +1313,6 @@ class VideoViewModel(
 
     fun loadMoreComments() {
         sheetPager?.loadMore()
-    }
-
-    fun refreshCommentsPreview() {
-        previewPager?.refresh()
     }
 
     fun setCommentDraft(text: String) {
@@ -1393,13 +1391,6 @@ class VideoViewModel(
     }
 
     private fun updateCommentLikeLocally(rpid: Long, liked: Boolean, likeCount: Int) {
-        _uiState.update { state ->
-            state.copy(
-                commentsPreview = state.commentsPreview.map {
-                    if (it.rpid == rpid) it.copy(liked = liked, likeCount = likeCount) else it
-                },
-            )
-        }
         _commentSheet.update { state ->
             state.copy(
                 items = state.items.map {
@@ -1416,7 +1407,6 @@ class VideoViewModel(
         danmakuSendJob?.cancel()
         pendingExpiryJob?.cancel()
         danmakuSubmitJob?.cancel()
-        previewJob?.cancel()
         sheetJob?.cancel()
         commentSendJob?.cancel()
         controller.release()
@@ -1424,7 +1414,6 @@ class VideoViewModel(
     }
 
     companion object {
-        private const val COMMENT_PREVIEW_LIMIT = 5
         private const val TEMPORARY_SPEED = 2f
         private const val ACTION_LIKE = "like"
         private const val ACTION_COIN = "coin"
@@ -1435,18 +1424,36 @@ class VideoViewModel(
         fun factory(route: VideoRoute, dependencies: VideoDependencies): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    require(modelClass.isAssignableFrom(VideoViewModel::class.java)) {
-                        "Unknown ViewModel class: ${modelClass.name}"
-                    }
-                    return VideoViewModel(route, dependencies) as T
-                }
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    createVideoViewModel(modelClass, route, dependencies, SavedStateHandle())
+
+                override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
+                    createVideoViewModel(modelClass, route, dependencies, extras.createSavedStateHandle())
             }
     }
 }
 
 private const val NO_SEGMENT = -1
 private const val NO_POSITION = Long.MIN_VALUE
+private const val KEY_SELECTED_VIDEO_TAB = "video.selectedContentTab"
+private const val VIDEO_CONTENT_TAB_COUNT = 3
+
+@Suppress("UNCHECKED_CAST")
+private fun <T : ViewModel> createVideoViewModel(
+    modelClass: Class<T>,
+    route: VideoRoute,
+    dependencies: VideoDependencies,
+    savedStateHandle: SavedStateHandle,
+): T {
+    require(modelClass.isAssignableFrom(VideoViewModel::class.java)) {
+        "Unknown ViewModel class: ${modelClass.name}"
+    }
+    return VideoViewModel(
+        initialRoute = route,
+        deps = dependencies,
+        savedStateHandle = savedStateHandle,
+    ) as T
+}
 
 private data class PrefetchRequest(
     val cid: Long,

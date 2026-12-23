@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -15,43 +14,48 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeButton
-import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeButtonStyle
+import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
-import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.Comment
 
 /**
- * 评论 BottomSheet：热门/最新排序、分页加载、点赞、发送评论与回复。
- *
- * 草稿与发送错误由 ViewModel 保留；关闭后重新打开仍在。
+ * Legacy comment pane retained for callers that explicitly open comments as a secondary panel.
+ * The primary video page embeds the same list and composer through [VideoCommentsPage].
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoCommentSheet(
     state: CommentSheetUiState,
@@ -66,45 +70,123 @@ fun VideoCommentSheet(
     onReplyTarget: (Comment?) -> Unit,
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
+    upAuthorMid: Long? = null,
+    isWide: Boolean = false,
 ) {
-    // 评论区底部有常驻输入框与长列表，收起为半屏会遮挡输入法，因此始终全屏展开。
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    BilumePaneSheet(
+        isWide = isWide,
         onDismissRequest = onDismiss,
         modifier = modifier,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f),
-        ) {
-            CommentSheetHeader(
-                sort = state.sort,
-                onSortChange = onSortChange,
-                onDismiss = onDismiss,
+        requiresFullExpansion = true,
+        footer = {
+            CommentComposer(
+                state = state,
+                isLoggedIn = isLoggedIn,
+                onDraftChange = onDraftChange,
+                onSend = onSend,
+                onReplyTarget = onReplyTarget,
+                onLogin = onLogin,
             )
-            if (state.refreshing && state.items.isEmpty()) {
-                Column(
+        },
+    ) {
+        CommentListPane(
+            state = state,
+            upAuthorMid = upAuthorMid,
+            onSortChange = onSortChange,
+            onRefresh = onRefresh,
+            onLoadMore = onLoadMore,
+            onLike = onLike,
+            onReplyTarget = onReplyTarget,
+            onDismiss = onDismiss,
+            listState = rememberLazyListState(),
+        )
+    }
+}
+
+/** Embedded comments page used by the video detail pager. */
+@Composable
+fun VideoCommentsPage(
+    state: CommentSheetUiState,
+    isLoggedIn: Boolean,
+    upAuthorMid: Long?,
+    onSortChange: (VideoCommentSort) -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onLike: (Comment) -> Unit,
+    onReplyTarget: (Comment?) -> Unit,
+    onLogin: () -> Unit,
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        CommentListPane(
+            state = state,
+            upAuthorMid = upAuthorMid,
+            onSortChange = onSortChange,
+            onRefresh = onRefresh,
+            onLoadMore = onLoadMore,
+            onLike = onLike,
+            onReplyTarget = onReplyTarget,
+            onDismiss = null,
+            listState = listState,
+            modifier = Modifier.weight(1f),
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            CommentComposer(
+                state = state,
+                isLoggedIn = isLoggedIn,
+                onDraftChange = onDraftChange,
+                onSend = onSend,
+                onReplyTarget = onReplyTarget,
+                onLogin = onLogin,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommentListPane(
+    state: CommentSheetUiState,
+    upAuthorMid: Long?,
+    onSortChange: (VideoCommentSort) -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onLike: (Comment) -> Unit,
+    onReplyTarget: (Comment?) -> Unit,
+    onDismiss: (() -> Unit)?,
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        CommentSheetHeader(
+            sort = state.sort,
+            onSortChange = onSortChange,
+            onDismiss = onDismiss,
+        )
+        when {
+            state.refreshing && state.items.isEmpty() -> {
+                BilumeStateMessage(
+                    state = BilumeState.Loading,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    BilumeLoading()
-                }
-            } else if (state.items.isEmpty() && state.refreshError != null) {
-                CommentErrorBlock(
-                    message = state.refreshError.title,
-                    description = state.refreshError.description,
+                )
+            }
+            state.items.isEmpty() && state.refreshError != null -> {
+                BilumeStateMessage(
+                    state = state.refreshError.toBilumeState(canRetry = true),
                     onRetry = onRefresh,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                 )
-            } else if (state.initialized && state.items.isEmpty()) {
+            }
+            state.initialized && state.items.isEmpty() -> {
                 BilumeStateMessage(
                     state = BilumeState.Empty(
                         title = "还没有评论",
@@ -115,8 +197,10 @@ fun VideoCommentSheet(
                         .weight(1f)
                         .fillMaxWidth(),
                 )
-            } else {
+            }
+            else -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -125,9 +209,8 @@ fun VideoCommentSheet(
                 ) {
                     if (state.refreshError != null) {
                         item(key = "refresh-error", contentType = "error") {
-                            CommentErrorBlock(
-                                message = state.refreshError.title,
-                                description = state.refreshError.description,
+                            BilumeStateMessage(
+                                state = state.refreshError.toBilumeState(canRetry = true),
                                 onRetry = onRefresh,
                             )
                         }
@@ -142,6 +225,8 @@ fun VideoCommentSheet(
                             onLike = onLike,
                             onReply = { onReplyTarget(comment) },
                             showReplies = true,
+                            maxContentLines = 6,
+                            isUpAuthor = upAuthorMid != null && comment.author.mid == upAuthorMid,
                         )
                     }
                     item(key = "load-more", contentType = "footer") {
@@ -155,14 +240,6 @@ fun VideoCommentSheet(
                     }
                 }
             }
-            CommentComposer(
-                state = state,
-                isLoggedIn = isLoggedIn,
-                onDraftChange = onDraftChange,
-                onSend = onSend,
-                onReplyTarget = onReplyTarget,
-                onLogin = onLogin,
-            )
         }
     }
 }
@@ -171,7 +248,7 @@ fun VideoCommentSheet(
 private fun CommentSheetHeader(
     sort: VideoCommentSort,
     onSortChange: (VideoCommentSort) -> Unit,
-    onDismiss: () -> Unit,
+    onDismiss: (() -> Unit)?,
 ) {
     Column(
         modifier = Modifier
@@ -188,11 +265,13 @@ private fun CommentSheetHeader(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            BilumeIconButton(
-                icon = BilumeIcons.Close,
-                contentDescription = "关闭评论",
-                onClick = onDismiss,
-            )
+            if (onDismiss != null) {
+                BilumeIconButton(
+                    icon = BilumeIcons.Close,
+                    contentDescription = "关闭评论",
+                    onClick = onDismiss,
+                )
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CommentSortToggle(
@@ -222,6 +301,7 @@ private fun CommentSortToggle(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         modifier = Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .bilumeFocusBorder(MaterialTheme.shapes.medium)
             .semantics { contentDescription = "按$label 排序" },
     ) {
         Text(
@@ -260,6 +340,7 @@ private fun CommentLoadMoreFooter(
                 onClick = onLoadMore,
                 modifier = Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .bilumeFocusBorder(MaterialTheme.shapes.medium)
                     .semantics { contentDescription = "加载更多评论失败，点击重试" },
             ) {
                 Text(
@@ -271,24 +352,6 @@ private fun CommentLoadMoreFooter(
     } else {
         LaunchedEffect(itemCount) { onLoadMore() }
     }
-}
-
-@Composable
-private fun CommentErrorBlock(
-    message: String,
-    description: String,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    BilumeStateMessage(
-        state = BilumeState.Error(
-            title = message,
-            description = description,
-            canRetry = true,
-        ),
-        onRetry = onRetry,
-        modifier = modifier,
-    )
 }
 
 @Composable
@@ -324,6 +387,7 @@ private fun CommentComposer(
                     onClick = { onReplyTarget(null) },
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
                         .semantics { contentDescription = "取消回复" },
                 ) {
                     Text(
@@ -368,6 +432,7 @@ private fun CommentComposer(
                 text = error.description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
             )
         }
         Row(
@@ -379,20 +444,58 @@ private fun CommentComposer(
                 BilumeButton(
                     text = "登录后评论",
                     onClick = onLogin,
-                    style = app.bilume.core.designsystem.BilumeButtonStyle.Primary,
+                    style = BilumeButtonStyle.Primary,
                     icon = BilumeIcons.AccountCircle,
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             } else {
-                BilumeButton(
-                    text = if (state.sending) "发送中…" else "发送",
-                    onClick = onSend,
+                CommentSendButton(
+                    sending = state.sending,
                     enabled = state.draft.isNotBlank() && !state.sending,
-                    style = app.bilume.core.designsystem.BilumeButtonStyle.Primary,
-                    icon = BilumeIcons.Send,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = onSend,
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CommentSendButton(
+    sending: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shapes = ButtonDefaults.shapes(),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .bilumeFocusBorder(ButtonDefaults.shape),
+    ) {
+        if (sending) {
+            CircularWavyProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = LocalContentColor.current,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "发送中…",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+            )
+        } else {
+            BilumeIcon(
+                icon = BilumeIcons.Send,
+                contentDescription = null,
+                size = 18.dp,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "发送",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+            )
         }
     }
 }
