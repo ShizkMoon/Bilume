@@ -94,7 +94,7 @@ class MessageThreadViewModelTest {
         assertEquals("你好", repository.draftFor("s1")?.text)
         assertEquals(MSG_GATE_TITLE, after.sendError?.title)
         assertEquals(MSG_SEND_GATE_DESCRIPTION, after.sendError?.description)
-        assertTrue(after.sendError?.canRetry == true)
+        assertFalse(after.sendError?.canRetry == true)
         assertEquals(1, endpoint.sendCalls)
         val pending = repository.pendingMessages.value.single()
         assertEquals(MessageState.Failed, pending.state)
