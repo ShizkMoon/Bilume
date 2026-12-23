@@ -15,7 +15,6 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -106,12 +105,10 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `refresh failure keeps snapshot and notifies once with retry tab`() = runTest(dispatcher) {
+    fun `refresh failure keeps snapshot and exposes inline retry state`() = runTest(dispatcher) {
         feedSource.snapshots[FeedTab.Recommend] = sampleSnapshot("BVsnap", nextKey = "2")
         feedSource.loadHandler = { _, _ -> throw AppException(AppError.NetworkUnavailable) }
         val viewModel = createViewModel()
-        val messages = mutableListOf<HomeMessage>()
-        val collector = launch { viewModel.messages.collect { messages += it } }
         advanceUntilIdle()
 
         val feed = viewModel.uiState.value.feed(FeedTab.Recommend)
@@ -123,10 +120,6 @@ class HomeViewModelTest {
         assertNull(feed.fullError)
         assertFalse(feed.isEmpty)
 
-        assertEquals(1, messages.size)
-        assertEquals(AppError.NetworkUnavailable, messages.single().error)
-        assertEquals(FeedTab.Recommend, messages.single().retryTab)
-        collector.cancel()
     }
 
     @Test
@@ -253,7 +246,7 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `load more failure keeps items and retry recovers without snackbar`() = runTest(dispatcher) {
+    fun `load more failure keeps items and retry recovers`() = runTest(dispatcher) {
         var failNextPage = true
         feedSource.loadHandler = { _, key ->
             when {
@@ -266,8 +259,6 @@ class HomeViewModelTest {
             }
         }
         val viewModel = createViewModel()
-        val messages = mutableListOf<HomeMessage>()
-        val collector = launch { viewModel.messages.collect { messages += it } }
         advanceUntilIdle()
 
         viewModel.onVisibleItemChanged(FeedTab.Recommend, 0)
@@ -276,7 +267,6 @@ class HomeViewModelTest {
         assertEquals(listOf("BV1"), failed.items.map { it.id })
         assertEquals(AppError.Timeout, failed.loadMoreError)
         assertNull(failed.refreshError)
-        assertTrue(messages.isEmpty())
 
         // 错误未清除时不自动预取
         viewModel.onVisibleItemChanged(FeedTab.Recommend, 0)
@@ -289,7 +279,6 @@ class HomeViewModelTest {
         assertEquals(listOf("BV1", "BV2"), recovered.items.map { it.id })
         assertNull(recovered.loadMoreError)
         assertTrue(recovered.end)
-        collector.cancel()
     }
 
     @Test
@@ -323,19 +312,15 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `repeated failure notifies again after retry clears the previous error`() = runTest(dispatcher) {
+    fun `repeated failure keeps refresh error state after retry`() = runTest(dispatcher) {
         feedSource.loadHandler = { _, _ -> throw AppException(AppError.Timeout) }
         val viewModel = createViewModel()
-        val messages = mutableListOf<HomeMessage>()
-        val collector = launch { viewModel.messages.collect { messages += it } }
         advanceUntilIdle()
-        assertEquals(1, messages.size)
+        assertEquals(AppError.Timeout, viewModel.uiState.value.feed(FeedTab.Recommend).refreshError)
 
         viewModel.onRetryRefresh(FeedTab.Recommend)
         advanceUntilIdle()
-        assertEquals(2, messages.size)
-        assertTrue(messages.all { it.error == AppError.Timeout })
-        collector.cancel()
+        assertEquals(AppError.Timeout, viewModel.uiState.value.feed(FeedTab.Recommend).refreshError)
     }
 
     @Test

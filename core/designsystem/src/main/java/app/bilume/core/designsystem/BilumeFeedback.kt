@@ -192,4 +192,10 @@ object BilumeSpacing {
 
     /** Icon size in empty and error states. */
     val StateIcon = 40.dp
+
+    /** 4dp grid primitive for fine gaps. */
+    val FineGap = 4.dp
+
+    /** 4dp grid primitive for compact gaps. */
+    val CompactGap = 8.dp
 }

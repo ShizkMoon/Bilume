@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import app.bilume.core.common.formatCount
 import app.bilume.core.common.formatDuration
 import app.bilume.core.designsystem.BilumeCard
+import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
@@ -105,7 +106,7 @@ private fun VideoCardGrid(
         onClick = { onClick(data.id) },
         modifier = modifier,
         color = Color.Transparent,
-        shape = MaterialTheme.shapes.largeIncreased,
+        shape = MaterialTheme.shapes.large,
         contentPadding = PaddingValues(0.dp),
     ) {
         Box(
@@ -126,7 +127,7 @@ private fun VideoCardGrid(
                     .padding(VideoCardDimens.BadgeInset),
             )
         }
-        Column(modifier = Modifier.padding(top = 8.dp)) {
+        Column(modifier = Modifier.padding(top = BilumeSpacing.CompactGap)) {
             Text(
                 text = data.title,
                 style = MaterialTheme.typography.titleSmallEmphasized,
@@ -135,7 +136,7 @@ private fun VideoCardGrid(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(BilumeSpacing.FineGap))
             VideoCardMeta(data = data)
         }
     }
@@ -151,7 +152,7 @@ private fun VideoCardList(
         onClick = { onClick(data.id) },
         modifier = modifier.fillMaxWidth(),
         color = Color.Transparent,
-        shape = MaterialTheme.shapes.largeIncreased,
+        shape = MaterialTheme.shapes.large,
         contentPadding = PaddingValues(0.dp),
     ) {
         Row(
@@ -186,7 +187,7 @@ private fun VideoCardList(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(BilumeSpacing.FineGap))
                 VideoCardMeta(data = data)
             }
         }
@@ -198,19 +199,19 @@ private fun VideoCardMeta(data: VideoCardData, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
     ) {
         Text(
             text = data.upName,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelMediumEmphasized,
+            modifier = Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.width(8.dp))
         Text(
             text = "${formatCount(data.playCount)}播放",
-            style = MaterialTheme.typography.bodySmallEmphasized.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
@@ -237,7 +238,7 @@ fun DurationBadge(seconds: Long, modifier: Modifier = Modifier) {
 }
 
 /** 媒体时长角标使用固定半透明黑底白字，不随主题或动态色变化。 */
-private val DurationBadgeScrim = Color(0x99000000)
+private val DurationBadgeScrim = BilumeFixedColors.DurationBadgeScrim
 
 /**
  * 封面：tonal 占位 + Coil 加载，失败回退原图一次后显示警告占位。

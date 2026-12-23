@@ -1,9 +1,7 @@
 package app.bilume.feature.home
 
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
 import androidx.compose.ui.tooling.preview.Preview
 import app.bilume.core.common.AppError
 import app.bilume.core.data.feed.FeedTab
@@ -102,7 +100,6 @@ private fun PreviewFrame(
         CompositionLocalProvider(LocalBilumeWidthClass provides widthClass) {
             HomeScreenContent(
                 state = state,
-                snackbarHostState = remember { SnackbarHostState() },
                 onVideoClick = {},
                 onSearch = {},
                 onProfile = {},

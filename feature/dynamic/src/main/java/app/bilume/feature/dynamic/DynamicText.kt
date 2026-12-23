@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.ui.RichTextSegment
 import app.bilume.core.ui.parseRichText
 
@@ -85,7 +86,7 @@ internal fun ExpandableRichText(
             )
             TextButton(
                 onClick = { expanded = !expanded },
-                modifier = Modifier.heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
             ) {
                 Text(

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.MediaErrorKind
+import app.bilume.core.designsystem.BilumeState
 
 /**
  * 错误的下一步动作语义。
@@ -100,6 +101,29 @@ fun AppError.toUiMessage(): UiMessage = when (this) {
     )
 
     is AppError.Unknown -> genericFailureMessage()
+}
+
+/**
+ * 把通用 [AppError] 映射为 designsystem 的统一状态模型。
+ *
+ * 网络类错误使用 [BilumeState.Offline]；其余错误使用 [BilumeState.Error]。全页与行内反馈
+ * 共用同一映射，避免同一错误在不同页面得到不同文案。
+ */
+fun AppError.toBilumeState(): BilumeState {
+    val message = toUiMessage()
+    return if (message.nextAction == UiNextAction.CheckNetwork) {
+        BilumeState.Offline(
+            title = message.title,
+            description = message.description,
+            canRetry = message.canRetry,
+        )
+    } else {
+        BilumeState.Error(
+            title = message.title,
+            description = message.description,
+            canRetry = message.canRetry,
+        )
+    }
 }
 
 private fun httpMessage(status: Int): UiMessage = when {

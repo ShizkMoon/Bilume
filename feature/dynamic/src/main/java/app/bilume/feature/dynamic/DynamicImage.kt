@@ -28,7 +28,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.ui.BiliImageUrl
 import coil3.compose.AsyncImage
@@ -84,13 +86,14 @@ internal fun DynamicRemoteImage(
         Modifier
     }
     val imageModifier = modifier
+        .then(if (onClick != null) Modifier.bilumeFocusBorder(shape) else Modifier)
         .clip(shape)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .then(
             if (onClick != null) {
                 Modifier.clickable(
                     onClickLabel = onClickLabel,
-                    role = Role.Image,
+                    role = Role.Button,
                     onClick = onClick,
                 )
             } else {
@@ -117,11 +120,8 @@ internal fun DynamicRemoteImage(
 
 private const val MAX_GRID_IMAGES = 9
 
-/** 动态卡片 `BilumeCard` 内容区左右 `contentPadding` 之和（16dp × 2）。 */
-internal const val DynamicCardContentInsetDp: Int = 32
-
-/** 引用块、视频块与文章块内部 `padding(12.dp)` 的左右留白之和。 */
-internal val DynamicContentNestedInset: Dp = 24.dp
+/** 转发引用块的缩进宽度；嵌套媒体按同一宽度收缩降采样目标。 */
+internal val DynamicContentNestedInset: Dp = BilumeSpacing.ListItemGap
 
 /** 单图最大展示宽度，与卡片内容区的上限保持一致。 */
 private val SingleImageMaxWidth: Dp = 480.dp
@@ -132,8 +132,8 @@ private val SingleImageMaxWidth: Dp = 480.dp
  */
 internal fun dynamicContentWidthDp(screenWidthDp: Int, widthClass: BilumeWidthClass): Dp {
     val horizontalPadding = widthClass.horizontalPadding.value.toInt()
-    val pageWidth = (screenWidthDp - horizontalPadding * 2).coerceAtMost(DynamicReadingWidthDp)
-    return (pageWidth - DynamicCardContentInsetDp).coerceAtLeast(1).dp
+    val pageWidth = (screenWidthDp - horizontalPadding * 2).coerceAtMost(DynamicReadingWidthDp).dp
+    return (pageWidth - BilumeSpacing.CardPadding * 2).coerceAtLeast(1.dp)
 }
 
 /**
@@ -178,7 +178,7 @@ internal fun DynamicImageGrid(
 ) {
     val visible = displayedImages(images)
     if (visible.isEmpty()) return
-    val spacing = 4.dp
+    val spacing = BilumeSpacing.FineGap
     val shape = MaterialTheme.shapes.medium
     val contentWidth = dynamicContentWidth(extraInset = contentInset)
     if (visible.size == 1) {
@@ -192,7 +192,7 @@ internal fun DynamicImageGrid(
                     .fillMaxWidth()
                     .aspectRatio(4f / 3f),
                 shape = shape,
-                contentDescription = "动态图片 1",
+                contentDescription = "查看第 1 张动态图片",
                 onClick = { onImageClick(url) },
                 onClickLabel = "查看大图",
             )
@@ -219,7 +219,7 @@ internal fun DynamicImageGrid(
                             .weight(1f)
                             .aspectRatio(1f),
                         shape = shape,
-                        contentDescription = "动态图片 ${index + 1}",
+                        contentDescription = "查看第 ${index + 1} 张动态图片",
                         onClick = { onImageClick(url) },
                         onClickLabel = "查看大图",
                     )

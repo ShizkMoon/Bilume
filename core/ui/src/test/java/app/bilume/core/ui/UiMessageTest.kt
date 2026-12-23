@@ -3,6 +3,7 @@ package app.bilume.core.ui
 import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.MediaErrorKind
+import app.bilume.core.designsystem.BilumeState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +17,30 @@ class UiMessageTest {
         assertEquals("检查网络连接后重试", message.description)
         assertTrue(message.canRetry)
         assertEquals(UiNextAction.CheckNetwork, message.nextAction)
+    }
+
+    @Test
+    fun `network errors map to the shared offline state`() {
+        assertEquals(
+            BilumeState.Offline(
+                title = "网络不可用",
+                description = "检查网络连接后重试",
+                canRetry = true,
+            ),
+            AppError.NetworkUnavailable.toBilumeState(),
+        )
+    }
+
+    @Test
+    fun `non network errors map to the shared error state`() {
+        assertEquals(
+            BilumeState.Error(
+                title = "请求超时",
+                description = "检查网络后重试",
+                canRetry = true,
+            ),
+            AppError.Timeout.toBilumeState(),
+        )
     }
 
     @Test

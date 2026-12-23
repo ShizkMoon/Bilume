@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -48,6 +50,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -55,10 +58,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -71,7 +79,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.bilume.core.common.AppError
 import app.bilume.core.common.formatCount
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
@@ -79,29 +86,47 @@ import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.BilumeState
+import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.ui.LevelBadge
-import app.bilume.core.ui.StatusPage
-import app.bilume.core.ui.StatusPageState
+import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.UserAvatar
 import app.bilume.core.ui.VideoCard
 import app.bilume.core.ui.VideoCardLayout
-import app.bilume.core.ui.toUiMessage
+import app.bilume.core.ui.toBilumeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val SearchFieldMaxWidth: Dp = 720.dp
-private val ResultsMaxWidth: Dp = 1280.dp
+private val ResultsMaxWidth: Dp = 840.dp
 private val ReadingMaxWidth: Dp = 720.dp
 private val SearchFieldHeight: Dp = 56.dp
-private val SearchFieldFocusedHorizontalPadding: Dp = 12.dp
-private val SearchFieldUnfocusedHorizontalPadding: Dp = 24.dp
-private val SearchFieldIconGap: Dp = 12.dp
+private val SearchFieldFocusedHorizontalPadding: Dp = BilumeSpacing.ListItemGap
+private val SearchFieldUnfocusedHorizontalPadding: Dp = BilumeSpacing.RegularHorizontal
+private val SearchFieldIconGap: Dp = BilumeSpacing.ListItemGap
 private val UserRowMinHeight: Dp = 72.dp
-private const val SearchFieldLabel: String = "搜索"
+private const val SearchFieldHint: String = "搜索视频、UP 主"
+
+/** Result grid columns follow the home width ladder; the user tab stays a single reading column. */
+internal fun searchResultColumns(widthClass: BilumeWidthClass, userResults: Boolean): Int {
+    if (userResults) return 1
+    return when (widthClass) {
+        BilumeWidthClass.Compact -> 1
+        BilumeWidthClass.Medium -> 2
+        BilumeWidthClass.Expanded -> 3
+        BilumeWidthClass.Large -> 4
+        BilumeWidthClass.XL -> 5
+    }
+}
 
 /**
  * 搜索页公开入口。
@@ -127,17 +152,7 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var autoFocused by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        if (!autoFocused) {
-            focusRequester.requestFocus()
-            keyboard?.show()
-            autoFocused = true
-        }
-    }
-
-    BackHandler {
+    val handleBack: () -> Unit = {
         if (imeVisible) {
             focusManager.clearFocus()
             keyboard?.hide()
@@ -146,10 +161,13 @@ fun SearchScreen(
         }
     }
 
+    BackHandler { handleBack() }
+
     SearchScreenContent(
         state = state,
         focusRequester = focusRequester,
-        onBack = onBack,
+        onBack = handleBack,
+        onBrowseHome = onBack,
         onQueryChange = viewModel::onQueryChange,
         onSearch = {
             viewModel.onSearch()
@@ -181,6 +199,7 @@ internal fun SearchScreenContent(
     state: SearchUiState,
     focusRequester: FocusRequester,
     onBack: () -> Unit,
+    onBrowseHome: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onClearQuery: () -> Unit,
@@ -198,6 +217,11 @@ internal fun SearchScreenContent(
     modifier: Modifier = Modifier,
 ) {
     val horizontalPadding = currentBilumeWidthClass.horizontalPadding
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusSearchField: () -> Unit = {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -212,7 +236,7 @@ internal fun SearchScreenContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = horizontalPadding, vertical = 8.dp),
+                    .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.CompactGap),
                 contentAlignment = Alignment.Center,
             ) {
                 SearchField(
@@ -234,6 +258,7 @@ internal fun SearchScreenContent(
                     state.showingResults -> SearchResults(
                         state = state,
                         horizontalPadding = horizontalPadding,
+                        onEditQuery = focusSearchField,
                         onTabSelected = onTabSelected,
                         onListScrolled = onListScrolled,
                         onRetry = onRetry,
@@ -246,6 +271,7 @@ internal fun SearchScreenContent(
                     state.showHistory -> SearchHistory(
                         state = state,
                         horizontalPadding = horizontalPadding,
+                        onBrowseClick = onBrowseHome,
                         onHistoryClick = onHistoryClick,
                         onDeleteHistory = onDeleteHistory,
                         onRequestClearHistory = onRequestClearHistory,
@@ -281,6 +307,21 @@ private fun SearchField(
     onBack: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    var touchFocusRequested by rememberSaveable { mutableStateOf(false) }
+    val inputMode = LocalInputModeManager.current.inputMode
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(inputMode) {
+        if (!touchFocusRequested && inputMode != InputMode.Keyboard) {
+            withFrameNanos { }
+            try {
+                focusRequester.requestFocus()
+                keyboard?.show()
+                touchFocusRequested = true
+            } catch (_: IllegalStateException) {
+                // The field left composition before the first frame; nothing to focus.
+            }
+        }
+    }
     val fieldPadding = if (focused) {
         SearchFieldFocusedHorizontalPadding
     } else {
@@ -297,11 +338,17 @@ private fun SearchField(
             contentDescription = "返回",
             onClick = onBack,
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(BilumeSpacing.FineGap))
         Surface(
             modifier = Modifier
                 .weight(1f)
-                .height(SearchFieldHeight),
+                .height(SearchFieldHeight)
+                .pointerInput(focusRequester, keyboard) {
+                    detectTapGestures {
+                        focusRequester.requestFocus()
+                        keyboard?.show()
+                    }
+                },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
@@ -326,9 +373,19 @@ private fun SearchField(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .focusRequester(focusRequester)
+                        .bilumeFocusBorder(CircleShape)
+                        .bilumeInitialFocus(
+                            focusRequester = focusRequester,
+                            enabled = !touchFocusRequested,
+                        )
                         .onFocusChanged { focused = it.isFocused }
-                        .semantics { contentDescription = SearchFieldLabel },
+                        .then(
+                            if (state.query.isBlank()) {
+                                Modifier.semantics { contentDescription = SearchFieldHint }
+                            } else {
+                                Modifier
+                            },
+                        ),
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
@@ -343,7 +400,8 @@ private fun SearchField(
                         ) {
                             if (state.query.isEmpty()) {
                                 Text(
-                                    text = SearchFieldLabel,
+                                    text = SearchFieldHint,
+                                    modifier = Modifier.semantics { hideFromAccessibility() },
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -370,18 +428,21 @@ private fun SearchField(
 private fun SearchHistory(
     state: SearchUiState,
     horizontalPadding: Dp,
+    onBrowseClick: () -> Unit,
     onHistoryClick: (String) -> Unit,
     onDeleteHistory: (String) -> Unit,
     onRequestClearHistory: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (state.history.isEmpty()) {
-        StatusPage(
-            state = StatusPageState.Empty(
+        BilumeStateMessage(
+            state = BilumeState.Empty(
                 title = "暂无搜索历史",
-                description = "搜索视频或用户后，记录会显示在这里",
+                description = "可以先去首页逛逛，或直接搜索视频和 UP 主",
                 icon = BilumeIcons.History,
+                actionLabel = "去逛逛",
             ),
+            onRetry = onBrowseClick,
             modifier = modifier,
         )
         return
@@ -394,8 +455,8 @@ private fun SearchHistory(
             modifier = Modifier
                 .widthIn(max = ReadingMaxWidth)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(vertical = BilumeSpacing.CompactGap),
+            verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             item(key = "history-header") {
                 Row(
@@ -409,12 +470,12 @@ private fun SearchHistory(
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    BilumeButton(
-                        text = "清空",
-                        onClick = onRequestClearHistory,
-                        style = BilumeButtonStyle.Secondary,
-                    )
+                    TextButton(onClick = onRequestClearHistory) {
+                        Text(text = "清空", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
                 }
             }
             items(
@@ -442,14 +503,19 @@ private fun HistoryRow(
     BilumeCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.largeIncreased,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        contentPadding = PaddingValues(
+            start = BilumeSpacing.CardPadding,
+            end = BilumeSpacing.FineGap,
+            top = BilumeSpacing.FineGap,
+            bottom = BilumeSpacing.FineGap,
+        ),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp),
+                .heightIn(min = BilumeSpacing.TouchTarget),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BilumeIcon(
@@ -457,7 +523,7 @@ private fun HistoryRow(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
             Text(
                 text = query,
                 modifier = Modifier.weight(1f),
@@ -492,16 +558,19 @@ private fun SearchSuggestions(
             modifier = Modifier
                 .widthIn(max = ReadingMaxWidth)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(vertical = BilumeSpacing.CompactGap),
+            verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             item(key = "suggestion-direct") {
                 BilumeCard(
                     onClick = onSearch,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.largeIncreased,
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = BilumeSpacing.CardPadding,
+                        vertical = BilumeSpacing.ListItemGap,
+                    ),
                 ) {
                     Row(
                         modifier = Modifier
@@ -514,7 +583,7 @@ private fun SearchSuggestions(
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(BilumeSpacing.ListItemGap))
                         Text(
                             text = "搜索“$trimmedQuery”",
                             modifier = Modifier.weight(1f),
@@ -529,8 +598,11 @@ private fun SearchSuggestions(
             if (state.suggestions.isNotEmpty()) {
                 item(key = "suggestion-header") {
                     Text(
-                        text = "历史记录",
-                        modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                        text = "搜索建议",
+                        modifier = Modifier.padding(
+                            top = BilumeSpacing.CompactGap,
+                            start = BilumeSpacing.FineGap,
+                        ),
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -543,9 +615,12 @@ private fun SearchSuggestions(
                     BilumeCard(
                         onClick = { onSuggestionClick(suggestion) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.largeIncreased,
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(
+                            horizontal = BilumeSpacing.CardPadding,
+                            vertical = BilumeSpacing.ListItemGap,
+                        ),
                     ) {
                         Row(
                             modifier = Modifier
@@ -558,7 +633,7 @@ private fun SearchSuggestions(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
                             HighlightedText(
                                 text = suggestion,
                                 keyword = trimmedQuery,
@@ -579,6 +654,7 @@ private fun SearchSuggestions(
 private fun SearchResults(
     state: SearchUiState,
     horizontalPadding: Dp,
+    onEditQuery: () -> Unit,
     onTabSelected: (SearchTab) -> Unit,
     onListScrolled: (Int) -> Unit,
     onRetry: () -> Unit,
@@ -588,13 +664,8 @@ private fun SearchResults(
     modifier: Modifier = Modifier,
 ) {
     val widthClass = LocalBilumeWidthClass.current
-    val baseColumns = when (widthClass) {
-        BilumeWidthClass.Compact -> 1
-        BilumeWidthClass.Medium -> 2
-        BilumeWidthClass.Expanded, BilumeWidthClass.Large, BilumeWidthClass.XL -> 3
-    }
     val isUserTab = state.selectedTab == SearchTab.User
-    val columns = if (isUserTab) 1 else baseColumns
+    val columns = searchResultColumns(widthClass = widthClass, userResults = isUserTab)
     val maxWidth = if (isUserTab) ReadingMaxWidth else ResultsMaxWidth
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -644,22 +715,27 @@ private fun SearchResults(
         ) {
             val initialError = state.initialError
             when {
-                state.isInitialLoading -> StatusPage(
-                    state = StatusPageState.Loading,
+                state.isInitialLoading -> SearchResultsSkeleton(
+                    columns = columns,
+                    userResults = isUserTab,
+                    maxWidth = maxWidth,
+                    horizontalPadding = horizontalPadding,
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                initialError != null -> StatusPage(
-                    state = initialError.toStatusPageState(),
+                initialError != null -> BilumeStateMessage(
+                    state = initialError.toBilumeState(),
                     modifier = Modifier.fillMaxSize(),
                     onRetry = onRetry,
                 )
 
-                state.isEmpty -> StatusPage(
-                    state = StatusPageState.Empty(
+                state.isEmpty -> BilumeStateMessage(
+                    state = BilumeState.Empty(
                         title = "没有找到相关结果",
                         description = emptyDescription(state.selectedTab),
+                        actionLabel = "修改关键词",
                     ),
+                    onRetry = onEditQuery,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -720,7 +796,10 @@ private fun SearchResultGrid(
         modifier = Modifier
             .widthIn(max = maxWidth)
             .fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 12.dp),
+        contentPadding = PaddingValues(
+            horizontal = horizontalPadding,
+            vertical = BilumeSpacing.ListItemGap,
+        ),
         horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
@@ -730,8 +809,8 @@ private fun SearchResultGrid(
                 contentType = "error_banner",
                 span = { GridItemSpan(maxLineSpan) },
             ) {
-                ErrorBanner(
-                    error = bannerError,
+                BilumeInlineStateMessage(
+                    state = bannerError.toBilumeState(),
                     onRetry = onRetry,
                 )
             }
@@ -787,6 +866,89 @@ private fun SearchResultGrid(
 }
 
 @Composable
+private fun SearchResultsSkeleton(
+    columns: Int,
+    userResults: Boolean,
+    maxWidth: Dp,
+    horizontalPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val visible = rememberSkeletonVisible(loading = true)
+    val semanticsModifier = if (visible) {
+        Modifier.semantics { contentDescription = "正在加载搜索结果" }
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier
+            .then(semanticsModifier)
+            .graphicsLayer { alpha = if (visible) 1f else 0f },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        if (userResults) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = maxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.ListItemGap),
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+            ) {
+                repeat(5) {
+                    UserRowSkeleton()
+                }
+            }
+        } else {
+            SkeletonGrid(
+                columns = columns,
+                rows = if (columns == 1) 6 else 3,
+                modifier = Modifier
+                    .widthIn(max = maxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.ListItemGap),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UserRowSkeleton() {
+    BilumeCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = UserRowMinHeight),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentPadding = PaddingValues(
+            horizontal = BilumeSpacing.CardPadding,
+            vertical = BilumeSpacing.ListItemGap,
+        ),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BilumeSkeleton(
+                modifier = Modifier.size(48.dp),
+                shape = CircleShape,
+            )
+            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
+            Column(modifier = Modifier.weight(1f)) {
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .width(160.dp)
+                        .height(14.dp),
+                    shape = MaterialTheme.shapes.small,
+                )
+                Spacer(Modifier.height(BilumeSpacing.FineGap))
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(10.dp),
+                    shape = MaterialTheme.shapes.small,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun UserRow(
     item: SearchResultItem.User,
     onClick: () -> Unit,
@@ -795,9 +957,12 @@ private fun UserRow(
     BilumeCard(
         onClick = onClick,
         modifier = modifier.heightIn(min = UserRowMinHeight),
-        shape = MaterialTheme.shapes.largeIncreased,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(
+            horizontal = BilumeSpacing.CardPadding,
+            vertical = BilumeSpacing.ListItemGap,
+        ),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -808,7 +973,7 @@ private fun UserRow(
                 name = item.name,
                 size = 48.dp,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     HighlightedText(
@@ -828,31 +993,35 @@ private fun UserRow(
                     HighlightedText(
                         text = item.sign,
                         keyword = item.keyword,
-                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
-                Text(
-                    text = userMeta(item),
+                Row(
                     modifier = Modifier.padding(top = 2.dp),
-                    style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                    horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val metaStyle = MaterialTheme.typography.labelMedium
+                    Text(
+                        text = "${formatCount(item.fanCount.toLong())}粉丝",
+                        style = metaStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    if (item.videoCount > 0) {
+                        Text(
+                            text = "${formatCount(item.videoCount.toLong())}投稿",
+                            style = metaStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
-    }
-}
-
-private fun userMeta(item: SearchResultItem.User): String {
-    val fans = "${formatCount(item.fanCount.toLong())}粉丝"
-    return if (item.videoCount > 0) {
-        "$fans · ${formatCount(item.videoCount.toLong())}投稿"
-    } else {
-        fans
     }
 }
 
@@ -868,33 +1037,21 @@ private fun ResultsFooter(
                 .heightIn(min = 56.dp),
             contentAlignment = Alignment.Center,
         ) {
-            BilumeLoading()
+            BilumeLoading(
+                modifier = Modifier.semantics { contentDescription = "正在加载更多" },
+            )
         }
 
-        state.loadMoreError != null -> Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "加载更多失败",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(8.dp))
-            BilumeButton(
-                text = "重试",
-                onClick = onRetryLoadMore,
-                style = BilumeButtonStyle.Secondary,
-            )
-        }
+        state.loadMoreError != null -> BilumeInlineStateMessage(
+            state = state.loadMoreError.toBilumeState(),
+            onRetry = onRetryLoadMore,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         state.end && state.results.isNotEmpty() -> Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp),
+                .heightIn(min = BilumeSpacing.TouchTarget),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -905,39 +1062,6 @@ private fun ResultsFooter(
         }
 
         else -> Spacer(Modifier.height(0.dp))
-    }
-}
-
-@Composable
-private fun ErrorBanner(
-    error: AppError,
-    onRetry: () -> Unit,
-) {
-    val message = error.toUiMessage()
-    BilumeCard(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "${message.title}，${message.description}",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            if (message.canRetry) {
-                Spacer(Modifier.width(8.dp))
-                BilumeButton(
-                    text = "重试",
-                    onClick = onRetry,
-                    style = BilumeButtonStyle.Secondary,
-                )
-            }
-        }
     }
 }
 
@@ -1034,22 +1158,6 @@ private fun SearchDialog(
     )
 }
 
-private fun AppError.toStatusPageState(): StatusPageState {
-    val message = toUiMessage()
-    return if (this == AppError.NetworkUnavailable) {
-        StatusPageState.Offline(
-            title = message.title,
-            description = message.description,
-            canRetry = message.canRetry,
-        )
-    } else {
-        StatusPageState.Error(
-            title = message.title,
-            description = message.description,
-            canRetry = message.canRetry,
-        )
-    }
-}
 
 private fun emptyDescription(tab: SearchTab): String = when (tab) {
     SearchTab.All -> "换一个关键词试试"

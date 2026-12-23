@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
@@ -26,6 +27,7 @@ import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.rememberSkeletonVisible
 
 /**
  * 视频卡片骨架，尺寸与 [VideoCard] 对齐，数据到达时布局不跳动。
@@ -42,7 +44,7 @@ fun VideoCardSkeleton(
         VideoCardLayout.Grid -> BilumeCard(
             modifier = modifier,
             color = Color.Transparent,
-            shape = MaterialTheme.shapes.largeIncreased,
+            shape = MaterialTheme.shapes.large,
             contentPadding = PaddingValues(0.dp),
         ) {
             BilumeSkeleton(
@@ -51,12 +53,12 @@ fun VideoCardSkeleton(
                     .aspectRatio(VideoCardDimens.CoverAspectRatio),
                 shape = MaterialTheme.shapes.medium,
             )
-            Column(modifier = Modifier.padding(top = 8.dp)) {
+            Column(modifier = Modifier.padding(top = BilumeSpacing.CompactGap)) {
                 SkeletonTitleLines(
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     secondLineWidth = 0.7f,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(BilumeSpacing.FineGap))
                 SkeletonMetaRow()
             }
         }
@@ -64,7 +66,7 @@ fun VideoCardSkeleton(
         VideoCardLayout.List -> BilumeCard(
             modifier = modifier.fillMaxWidth(),
             color = Color.Transparent,
-            shape = MaterialTheme.shapes.largeIncreased,
+            shape = MaterialTheme.shapes.large,
             contentPadding = PaddingValues(0.dp),
         ) {
             Row(
@@ -83,7 +85,7 @@ fun VideoCardSkeleton(
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         secondLineWidth = 0.8f,
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(BilumeSpacing.FineGap))
                     SkeletonMetaRow()
                 }
             }
@@ -117,7 +119,7 @@ private fun SkeletonTitleLines(style: TextStyle, secondLineWidth: Float) {
 /** UP 名与播放量占位，行高与 labelMedium 对齐。 */
 @Composable
 private fun SkeletonMetaRow() {
-    val lineHeight = rememberLineHeight(MaterialTheme.typography.labelMediumEmphasized)
+    val lineHeight = rememberLineHeight(MaterialTheme.typography.labelMedium)
     val barHeight = lineHeight * 0.75f
     Row(
         modifier = Modifier
@@ -131,7 +133,7 @@ private fun SkeletonMetaRow() {
                 .height(barHeight),
             shape = MaterialTheme.shapes.extraSmall,
         )
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(BilumeSpacing.CompactGap))
         BilumeSkeleton(
             modifier = Modifier
                 .width(48.dp)
@@ -160,10 +162,13 @@ fun SkeletonGrid(
     modifier: Modifier = Modifier,
     rows: Int = 3,
 ) {
+    val visible = rememberSkeletonVisible(loading = true)
     val columnCount = columns.coerceAtLeast(1)
     val layout = if (columnCount == 1) VideoCardLayout.List else VideoCardLayout.Grid
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = if (visible) 1f else 0f },
         verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
         repeat(rows.coerceAtLeast(1)) {

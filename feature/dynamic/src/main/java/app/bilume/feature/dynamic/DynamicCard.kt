@@ -1,11 +1,8 @@
 package app.bilume.feature.dynamic
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,37 +21,48 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.bilume.core.common.formatCount
 import app.bilume.core.common.formatDuration
 import app.bilume.core.common.formatRelativeTime
 import app.bilume.core.designsystem.BilumeCard
+import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.model.DynamicItem
-import app.bilume.core.model.DynamicStats
 import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoSummary
 import app.bilume.core.ui.SemanticBadge
 import app.bilume.core.ui.UserAvatar
 
+/** Unified collapsed line count for dynamic body text (DESIGN.md long-form threshold). */
+private const val DynamicCollapsedMaxLines: Int = 6
+
+/** Compact author avatar inside a quoted dynamic; aligns with the standard 24dp icon grid size. */
+private val DynamicQuotedAuthorAvatarSize = BilumeSpacing.Icon
+
 /**
  * One followed-dynamic card.
  *
- * The outer container is `surfaceContainerLow` with the 20dp shape; inner video/article blocks
- * use `surfaceContainerHigh` with the 16dp shape and forwarded quotes use `surfaceContainerHighest`
- * with the 12dp shape. All colors, type styles and shapes come from the active Material theme.
+ * The feed keeps one container layer per item: a `surfaceContainerLow` card with the shared 16dp
+ * shape. Embedded video, article and forwarded content are separated by media, indentation,
+ * spacing and type weight rather than additional filled card containers.
  */
 @Composable
 internal fun DynamicCard(
@@ -68,13 +76,14 @@ internal fun DynamicCard(
     onFollowClick: (DynamicItem) -> Unit,
     onImageClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    initialFocusRequester: FocusRequester? = null,
 ) {
     val item = card.item
     BilumeCard(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.largeIncreased,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(BilumeSpacing.CardPadding),
     ) {
         DynamicAuthorHeader(
             author = item.author,
@@ -84,8 +93,9 @@ internal fun DynamicCard(
             followPending = card.followPending,
             onUserClick = { onUserClick(item.author.mid) },
             onFollowClick = { onFollowClick(item) },
+            initialFocusRequester = initialFocusRequester,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(BilumeSpacing.ListItemGap))
         DynamicItemBody(
             item = item,
             nowSec = nowSec,
@@ -93,13 +103,16 @@ internal fun DynamicCard(
             onVideoClick = onVideoClick,
             onImageClick = onImageClick,
         )
-        Spacer(Modifier.height(8.dp))
-        DynamicActionBar(
-            card = card,
-            onCommentClick = onCommentClick,
-            onLikeClick = { onLikeClick(item) },
-            onForwardClick = { onForwardClick(item) },
-        )
+        val hasVideoActions = (item as? DynamicItem.Video)?.video?.bvid?.isNotBlank() == true
+        if (hasVideoActions) {
+            Spacer(Modifier.height(BilumeSpacing.CompactGap))
+            DynamicActionBar(
+                card = card,
+                onCommentClick = onCommentClick,
+                onLikeClick = { onLikeClick(item) },
+                onForwardClick = { onForwardClick(item) },
+            )
+        }
     }
 }
 
@@ -112,16 +125,23 @@ private fun DynamicAuthorHeader(
     followPending: Boolean,
     onUserClick: () -> Unit,
     onFollowClick: () -> Unit,
+    initialFocusRequester: FocusRequester?,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val authorShape = MaterialTheme.shapes.medium
+        val initialFocusModifier = initialFocusRequester?.let { requester ->
+            Modifier.bilumeInitialFocus(requester)
+        } ?: Modifier
         Row(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.medium)
+                .heightIn(min = BilumeSpacing.TouchTarget)
+                .then(initialFocusModifier)
+                .bilumeFocusBorder(authorShape)
+                .clip(authorShape)
                 .clickable(
                     enabled = author.mid > 0L,
                     onClickLabel = "查看用户主页",
@@ -136,7 +156,7 @@ private fun DynamicAuthorHeader(
                 name = author.name,
                 size = 40.dp,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -161,7 +181,7 @@ private fun DynamicAuthorHeader(
             }
         }
         if (author.mid > 0L) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(BilumeSpacing.CompactGap))
             FollowButton(
                 followed = followed,
                 pending = followPending,
@@ -179,9 +199,10 @@ private fun FollowButton(
     onClick: () -> Unit,
 ) {
     val modifier = Modifier
-        .heightIn(min = 48.dp)
+        .heightIn(min = BilumeSpacing.TouchTarget)
+        .bilumeFocusBorder(ButtonDefaults.shape)
         .semantics { stateDescription = if (followed) "已关注" else "未关注" }
-    val contentPadding = PaddingValues(horizontal = 12.dp)
+    val contentPadding = PaddingValues(horizontal = BilumeSpacing.ListItemGap)
     if (followed) {
         OutlinedButton(
             onClick = onClick,
@@ -216,8 +237,8 @@ private fun DynamicItemBody(
     when (item) {
         is DynamicItem.Video -> Column {
             if (item.content.isNotBlank()) {
-                ExpandableRichText(text = item.content, collapsedMaxLines = if (depth > 0) 3 else 6)
-                Spacer(Modifier.height(8.dp))
+                ExpandableRichText(text = item.content, collapsedMaxLines = DynamicCollapsedMaxLines)
+                Spacer(Modifier.height(BilumeSpacing.CompactGap))
             }
             DynamicVideoBlock(video = item.video, depth = depth, onVideoClick = onVideoClick)
         }
@@ -231,13 +252,13 @@ private fun DynamicItemBody(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(BilumeSpacing.FineGap))
             }
             if (item.content.isNotBlank()) {
-                ExpandableRichText(text = item.content, collapsedMaxLines = if (depth > 0) 3 else 6)
+                ExpandableRichText(text = item.content, collapsedMaxLines = DynamicCollapsedMaxLines)
             }
             if (item.images.isNotEmpty()) {
-                if (item.content.isNotBlank()) Spacer(Modifier.height(8.dp))
+                if (item.content.isNotBlank()) Spacer(Modifier.height(BilumeSpacing.CompactGap))
                 val images = if (depth > 0) displayedImages(item.images).take(3) else item.images
                 DynamicImageGrid(
                     images = images,
@@ -249,13 +270,13 @@ private fun DynamicItemBody(
 
         is DynamicItem.Text -> ExpandableRichText(
             text = item.content,
-            collapsedMaxLines = if (depth > 0) 4 else 6,
+            collapsedMaxLines = DynamicCollapsedMaxLines,
         )
 
         is DynamicItem.Forward -> Column {
             if (item.content.isNotBlank()) {
-                ExpandableRichText(text = item.content, collapsedMaxLines = if (depth > 0) 3 else 6)
-                Spacer(Modifier.height(8.dp))
+                ExpandableRichText(text = item.content, collapsedMaxLines = DynamicCollapsedMaxLines)
+                Spacer(Modifier.height(BilumeSpacing.CompactGap))
             }
             ForwardQuote(
                 original = item.original,
@@ -279,19 +300,21 @@ private fun DynamicVideoBlock(
     depth: Int,
     onVideoClick: (String) -> Unit,
 ) {
-    val targetInset = if (depth > 0) {
-        DynamicContentNestedInset + DynamicContentNestedInset
-    } else {
-        DynamicContentNestedInset
-    }
+    val targetInset = if (depth > 0) DynamicContentNestedInset else 0.dp
     val enabled = video.bvid.isNotBlank()
-    BilumeCard(
-        onClick = { if (enabled) onVideoClick(video.bvid) },
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentPadding = PaddingValues(12.dp),
+    val blockShape = MaterialTheme.shapes.large
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .bilumeFocusBorder(blockShape)
+            .clip(blockShape)
+            .clickable(
+                enabled = enabled,
+                onClickLabel = "打开视频",
+                role = Role.Button,
+                onClick = { onVideoClick(video.bvid) },
+            )
+            .semantics(mergeDescendants = true) {},
     ) {
         Box(
             modifier = Modifier
@@ -315,7 +338,10 @@ private fun DynamicVideoBlock(
             ) {
                 Text(
                     text = "视频",
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(
+                        horizontal = BilumeSpacing.CompactGap,
+                        vertical = 2.dp,
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -325,27 +351,25 @@ private fun DynamicVideoBlock(
                         .align(Alignment.BottomEnd)
                         .padding(6.dp),
                     shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    color = BilumeFixedColors.DurationBadgeScrim,
+                    contentColor = BilumeFixedColors.PlayerChrome,
                 ) {
                     Text(
                         text = formatDuration(video.durationSec),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(BilumeSpacing.CompactGap))
         Text(
             text = video.title.ifBlank { "无标题" },
             style = MaterialTheme.typography.titleMediumEmphasized,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(BilumeSpacing.FineGap))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -358,12 +382,10 @@ private fun DynamicVideoBlock(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(BilumeSpacing.CompactGap))
             Text(
                 text = "${formatCount(video.stat.viewCount)} 播放",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFeatureSettings = "tnum",
-                ),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
@@ -380,57 +402,55 @@ private fun ForwardQuote(
     onVideoClick: (String) -> Unit,
     onImageClick: (String) -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = BilumeSpacing.ListItemGap),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            when {
-                unavailable || original == null -> Text(
-                    text = "原动态已删除或不可见",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        when {
+            unavailable || original == null -> Text(
+                text = "原动态已删除或不可见",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-                depth >= 2 -> Text(
-                    text = "转发内容已折叠",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            depth >= 2 -> Text(
+                text = "转发内容已折叠",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-                else -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        UserAvatar(
-                            url = original.author.avatarUrl,
-                            name = original.author.name,
-                            size = 24.dp,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = original.author.name.ifBlank { "未知用户" },
-                                style = MaterialTheme.typography.titleSmallEmphasized,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = formatRelativeTime(original.publishedAtSec, nowSec),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    DynamicItemBody(
-                        item = original,
-                        nowSec = nowSec,
-                        depth = depth + 1,
-                        onVideoClick = onVideoClick,
-                        onImageClick = onImageClick,
+            else -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    UserAvatar(
+                        url = original.author.avatarUrl,
+                        name = original.author.name,
+                        size = DynamicQuotedAuthorAvatarSize,
                     )
+                    Spacer(Modifier.width(BilumeSpacing.CompactGap))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = original.author.name.ifBlank { "未知用户" },
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = formatRelativeTime(original.publishedAtSec, nowSec),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
                 }
+                Spacer(Modifier.height(BilumeSpacing.CompactGap))
+                DynamicItemBody(
+                    item = original,
+                    nowSec = nowSec,
+                    depth = depth + 1,
+                    onVideoClick = onVideoClick,
+                    onImageClick = onImageClick,
+                )
             }
         }
     }
@@ -438,81 +458,64 @@ private fun ForwardQuote(
 
 @Composable
 private fun ArticleBlock(item: DynamicItem.Article, depth: Int) {
-    val targetInset = if (depth > 0) {
-        DynamicContentNestedInset + DynamicContentNestedInset
-    } else {
-        DynamicContentNestedInset
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            val coverUrl = item.coverUrl
-            if (!coverUrl.isNullOrBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 10f),
-                ) {
-                    DynamicRemoteImage(
-                        url = coverUrl,
-                        targetWidth = dynamicContentWidth(extraInset = targetInset),
-                        modifier = Modifier.matchParentSize(),
-                        shape = MaterialTheme.shapes.medium,
-                        coverBucket = true,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-            Text(
-                text = item.title.ifBlank { "文章" },
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (item.summary.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = item.summary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+    val targetInset = if (depth > 0) DynamicContentNestedInset else 0.dp
+    Column(modifier = Modifier.fillMaxWidth()) {
+        val coverUrl = item.coverUrl
+        if (!coverUrl.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f),
+            ) {
+                DynamicRemoteImage(
+                    url = coverUrl,
+                    targetWidth = dynamicContentWidth(extraInset = targetInset),
+                    modifier = Modifier.matchParentSize(),
+                    shape = MaterialTheme.shapes.medium,
+                    coverBucket = true,
                 )
             }
+            Spacer(Modifier.height(BilumeSpacing.CompactGap))
+        }
+        Text(
+            text = item.title.ifBlank { "文章" },
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (item.summary.isNotBlank()) {
+            Spacer(Modifier.height(BilumeSpacing.FineGap))
+            Text(
+                text = item.summary,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
 @Composable
 private fun UnknownBlock() {
-    Surface(
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BilumeIcon(
-                icon = BilumeIcons.Info,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "暂不支持展示这条动态",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        BilumeIcon(
+            icon = BilumeIcons.Info,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(BilumeSpacing.CompactGap))
+        Text(
+            text = "暂不支持展示这条动态",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DynamicActionBar(
     card: DynamicCardUi,
@@ -521,120 +524,107 @@ private fun DynamicActionBar(
     onForwardClick: () -> Unit,
 ) {
     val item = card.item
-    val bvid = (item as? DynamicItem.Video)?.video?.bvid?.takeIf { it.isNotBlank() }
+    val bvid = (item as? DynamicItem.Video)?.video?.bvid?.takeIf { it.isNotBlank() } ?: return
     val stats = card.stats
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        ActionCount(
+    Row(modifier = Modifier.fillMaxWidth()) {
+        ActionTextButton(
             icon = BilumeIcons.Comment,
             count = stats.commentCount,
             label = "评论",
-            onClick = bvid?.let { id -> { onCommentClick(id) } },
+            onClick = { onCommentClick(bvid) },
+            modifier = Modifier.weight(1f),
         )
-        if (bvid != null) {
-            ActionCount(
-                icon = BilumeIcons.ThumbUp,
-                count = stats.likeCount,
-                label = "点赞",
-                selected = stats.liked,
-                enabled = !card.likePending,
-                stateDescription = if (stats.liked) "已点赞" else "未点赞",
-                onClick = onLikeClick,
-            )
-            ActionCount(
-                icon = BilumeIcons.Share,
-                count = stats.forwardCount,
-                label = "转发",
-                selected = stats.forwarded,
-                enabled = !card.forwardPending,
-                stateDescription = if (stats.forwarded) "已转发" else "未转发",
-                onClick = onForwardClick,
-            )
-        } else {
-            ActionCount(
-                icon = BilumeIcons.ThumbUp,
-                count = stats.likeCount,
-                label = "点赞",
-                selected = stats.liked,
-                onClick = null,
-            )
-            ActionCount(
-                icon = BilumeIcons.Share,
-                count = stats.forwardCount,
-                label = "转发",
-                selected = stats.forwarded,
-                onClick = null,
-            )
-        }
+        ActionToggleButton(
+            icon = BilumeIcons.ThumbUp,
+            count = stats.likeCount,
+            label = "点赞",
+            checked = stats.liked,
+            enabled = !card.likePending,
+            stateDescription = if (stats.liked) "已点赞" else "未点赞",
+            onClick = onLikeClick,
+            modifier = Modifier.weight(1f),
+        )
+        ActionToggleButton(
+            icon = BilumeIcons.Share,
+            count = stats.forwardCount,
+            label = "转发",
+            checked = stats.forwarded,
+            enabled = !card.forwardPending,
+            stateDescription = if (stats.forwarded) "已转发" else "未转发",
+            onClick = onForwardClick,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ActionCount(
+private fun ActionTextButton(
     icon: ImageVector,
     count: Int,
     label: String,
-    selected: Boolean = false,
-    enabled: Boolean = true,
-    stateDescription: String? = null,
-    onClick: (() -> Unit)?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val countText = formatCount(count.toLong())
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    TextButton(
+        onClick = onClick,
+        shapes = ButtonDefaults.shapes(),
+        modifier = modifier
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .bilumeFocusBorder(ButtonDefaults.shape),
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        contentPadding = PaddingValues(horizontal = BilumeSpacing.CompactGap),
+    ) {
+        ActionButtonContent(icon = icon, count = count, label = label)
     }
-    if (onClick == null) {
-        Row(
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 8.dp)
-                .semantics(mergeDescendants = true) {},
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            BilumeIcon(
-                icon = icon,
-                contentDescription = label,
-                tint = contentColor,
-            )
-            Text(
-                text = countText,
-                style = MaterialTheme.typography.labelMediumEmphasized.copy(
-                    fontFeatureSettings = "tnum",
-                ),
-                color = contentColor,
-            )
-        }
-    } else {
-        TextButton(
-            onClick = onClick,
-            shapes = ButtonDefaults.shapes(),
-            enabled = enabled,
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .semantics {
-                    if (stateDescription != null) this.stateDescription = stateDescription
-                },
-            colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
-            contentPadding = PaddingValues(horizontal = 8.dp),
-        ) {
-            BilumeIcon(
-                icon = icon,
-                contentDescription = label,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = countText,
-                style = MaterialTheme.typography.labelMediumEmphasized.copy(
-                    fontFeatureSettings = "tnum",
-                ),
-            )
-        }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ActionToggleButton(
+    icon: ImageVector,
+    count: Int,
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    stateDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ToggleButton(
+        checked = checked,
+        onCheckedChange = { onClick() },
+        enabled = enabled,
+        modifier = modifier
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .bilumeFocusBorder(ToggleButtonDefaults.shape)
+            .semantics { this.stateDescription = stateDescription },
+        colors = ToggleButtonDefaults.colors(
+            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+        contentPadding = PaddingValues(horizontal = BilumeSpacing.CompactGap),
+    ) {
+        ActionButtonContent(icon = icon, count = count, label = label)
     }
+}
+
+@Composable
+private fun ActionButtonContent(
+    icon: ImageVector,
+    count: Int,
+    label: String,
+) {
+    BilumeIcon(
+        icon = icon,
+        contentDescription = label,
+    )
+    Spacer(Modifier.width(BilumeSpacing.CompactGap))
+    Text(
+        text = formatCount(count.toLong()),
+        style = MaterialTheme.typography.labelMediumEmphasized,
+        maxLines = 1,
+    )
 }

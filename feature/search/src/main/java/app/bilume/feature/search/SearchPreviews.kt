@@ -53,6 +53,7 @@ private fun PreviewFrame(
                 state = state,
                 focusRequester = remember { FocusRequester() },
                 onBack = {},
+                onBrowseHome = {},
                 onQueryChange = {},
                 onSearch = {},
                 onClearQuery = {},
