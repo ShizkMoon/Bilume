@@ -10,58 +10,70 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.WideNavigationRail
 import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.material3.WideNavigationRailValue
 import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import app.bilume.R
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.navigation.NavigationDestination
 
-/** Navigation chrome selected for the current window width and pane mode. */
+/** Navigation chrome selected for the current window width. */
 enum class AppNavigationShell {
     BottomBarShort,
-    BottomBar,
     RailCollapsed,
     RailExpanded,
 }
 
 /**
- * Maps window width class and [paneMode] to the navigation chrome.
+ * Maps the window width class to the navigation chrome.
  *
- * Compact uses the short bottom bar. Medium uses the collapsed rail for a single pane and the
- * standard bottom bar when a feature takes over with two panes in a short window. Expanded,
- * Large, and XL use the expanded rail.
+ * Compact uses the short bottom bar, Medium uses the collapsed rail, and Expanded, Large, and XL
+ * use the expanded rail.
+ *
+ * There is intentionally no Medium two-pane bottom-bar branch. Pane mode only becomes
+ * [AppPaneMode.TwoPane] on the video detail route, which is always a secondary destination, and
+ * secondary destinations hide the chrome through [shouldShowNavigationChrome] (DESIGN.md: "二级页
+ * 或短链覆盖时隐藏底栏/Rail"). A two-pane window therefore never coincides with visible chrome,
+ * so the branch could never render and is removed instead of keeping dead shell state.
  */
-fun appNavigationShell(
-    widthClass: BilumeWidthClass,
-    paneMode: AppPaneMode = AppPaneMode.SinglePane,
-): AppNavigationShell = when (widthClass) {
+fun appNavigationShell(widthClass: BilumeWidthClass): AppNavigationShell = when (widthClass) {
     BilumeWidthClass.Compact -> AppNavigationShell.BottomBarShort
-    BilumeWidthClass.Medium -> when (paneMode) {
-        AppPaneMode.SinglePane -> AppNavigationShell.RailCollapsed
-        AppPaneMode.TwoPane -> AppNavigationShell.BottomBar
-    }
+    BilumeWidthClass.Medium -> AppNavigationShell.RailCollapsed
     BilumeWidthClass.Expanded,
     BilumeWidthClass.Large,
     BilumeWidthClass.XL,
@@ -78,27 +90,43 @@ internal fun shouldShowNavigationChrome(
 ): Boolean = backStackSize == 1 && !hasPendingShortLink
 
 /**
+ * Extra bottom offset in pixels for the root snackbar host.
+ *
+ * The host already avoids the navigation bars and IME through window insets, so only the part of
+ * the measured navigation chrome that rises above those insets needs an additional offset. The
+ * result is `max(0, chromeHeight - inset)`, which places the snackbar exactly above whichever is
+ * higher: the chrome or the system inset.
+ */
+internal fun snackbarChromeOffsetPx(chromeHeightPx: Int, insetBottomPx: Int): Int =
+    (chromeHeightPx - insetBottomPx).coerceAtLeast(0)
+
+/**
  * Adaptive navigation shell around [content].
  *
- * [content] stays in the same composition slot for every [AppNavigationShell], so a width
- * class change swaps only the navigation chrome and keeps the scene inside [content] alive.
+ * [content] is composed through `movableContentOf`, so a width class change swaps only the
+ * navigation chrome; the scene inside [content] keeps its composition identity, scroll state, and
+ * running animations instead of remounting when the chrome type or visibility changes.
  *
  * When [showNavigationChrome] is false, no bar or rail is composed and no space is reserved
  * for it. The content area pads and consumes all safe-drawing insets so its controls stay
  * clear of the system gesture bars.
+ *
+ * The root snackbar is hosted here, outside the inset-consuming content area, so it can avoid the
+ * navigation bars and IME directly. Its bottom offset follows the measured bottom chrome height
+ * and it is horizontally centered in the content region beside the rail.
  */
 @Composable
 fun AppScaffold(
     selectedDestination: NavigationDestination,
     onSelectDestination: (NavigationDestination) -> Unit,
+    snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
     widthClass: BilumeWidthClass = currentBilumeWidthClass,
-    paneMode: AppPaneMode = LocalAppPaneModeState.current?.paneMode ?: AppPaneMode.SinglePane,
     unreadMessages: Int = 0,
     showNavigationChrome: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val shell = appNavigationShell(widthClass, paneMode)
+    val shell = appNavigationShell(widthClass)
     val showRail = showNavigationChrome &&
         (shell == AppNavigationShell.RailCollapsed || shell == AppNavigationShell.RailExpanded)
     val showBottomBar = showNavigationChrome && !showRail
@@ -125,50 +153,72 @@ fun AppScaffold(
             ),
         )
     }
-    Column(modifier = modifier.fillMaxSize()) {
-        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (showRail) {
+
+    var railWidthPx by remember { mutableIntStateOf(0) }
+    var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
+    val currentContent by rememberUpdatedState(content)
+    val movableContent = remember { movableContentOf { currentContent() } }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (showRail) {
+                    when (shell) {
+                        AppNavigationShell.BottomBarShort -> Unit
+                        AppNavigationShell.RailCollapsed -> CollapsedRail(
+                            selectedDestination = selectedDestination,
+                            onSelectDestination = onSelectDestination,
+                            unreadMessages = unreadMessages,
+                            modifier = Modifier.onSizeChanged { railWidthPx = it.width },
+                        )
+                        AppNavigationShell.RailExpanded -> ExpandedRail(
+                            selectedDestination = selectedDestination,
+                            onSelectDestination = onSelectDestination,
+                            unreadMessages = unreadMessages,
+                            modifier = Modifier.onSizeChanged { railWidthPx = it.width },
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(contentInsets),
+                ) {
+                    movableContent()
+                }
+            }
+            if (showBottomBar) {
                 when (shell) {
-                    AppNavigationShell.BottomBarShort,
-                    AppNavigationShell.BottomBar,
+                    AppNavigationShell.RailCollapsed,
+                    AppNavigationShell.RailExpanded,
                     -> Unit
-                    AppNavigationShell.RailCollapsed -> CollapsedRail(
+                    AppNavigationShell.BottomBarShort -> ShortBar(
                         selectedDestination = selectedDestination,
                         onSelectDestination = onSelectDestination,
                         unreadMessages = unreadMessages,
-                    )
-                    AppNavigationShell.RailExpanded -> ExpandedRail(
-                        selectedDestination = selectedDestination,
-                        onSelectDestination = onSelectDestination,
-                        unreadMessages = unreadMessages,
+                        modifier = Modifier.onSizeChanged { bottomChromeHeightPx = it.height },
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .then(contentInsets),
-            ) {
-                content()
-            }
         }
-        if (showBottomBar) {
-            when (shell) {
-                AppNavigationShell.RailCollapsed,
-                AppNavigationShell.RailExpanded,
-                -> Unit
-                AppNavigationShell.BottomBarShort -> ShortBar(
-                    selectedDestination = selectedDestination,
-                    onSelectDestination = onSelectDestination,
-                    unreadMessages = unreadMessages,
-                )
-                AppNavigationShell.BottomBar -> BottomBar(
-                    selectedDestination = selectedDestination,
-                    onSelectDestination = onSelectDestination,
-                    unreadMessages = unreadMessages,
-                )
-            }
+
+        val density = LocalDensity.current
+        val insetBottomPx = maxOf(
+            WindowInsets.navigationBars.getBottom(density),
+            WindowInsets.ime.getBottom(density),
+        )
+        val chromeHeightPx = if (showBottomBar) bottomChromeHeightPx else 0
+        val railWidth = if (showRail) with(density) { railWidthPx.toDp() } else 0.dp
+        val bottomOffset = with(density) {
+            snackbarChromeOffsetPx(chromeHeightPx, insetBottomPx).toDp()
+        }
+        Box(modifier = Modifier.fillMaxSize().padding(start = railWidth)) {
+            BilumeSnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                bottomOffset = bottomOffset,
+            )
         }
     }
 }
@@ -178,37 +228,20 @@ private fun ShortBar(
     selectedDestination: NavigationDestination,
     onSelectDestination: (NavigationDestination) -> Unit,
     unreadMessages: Int,
+    modifier: Modifier = Modifier,
 ) {
-    ShortNavigationBar(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            NavigationDestination.entries.forEach { destination ->
-                val label = stringResource(destination.labelRes())
-                ShortNavigationBarItem(
-                    selected = destination == selectedDestination,
-                    onClick = { onSelectDestination(destination) },
-                    icon = { NavigationItemIcon(destination, unreadMessages) },
-                    label = { Text(label, style = MaterialTheme.typography.labelMediumEmphasized) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BottomBar(
-    selectedDestination: NavigationDestination,
-    onSelectDestination: (NavigationDestination) -> Unit,
-    unreadMessages: Int,
-) {
-    NavigationBar(modifier = Modifier.fillMaxWidth()) {
+    // ShortNavigationBar measures its direct children with EqualWeightContentMeasurePolicy. Each
+    // item must stay a direct child: a wrapping Row would be the single weighted child and break
+    // the equal five-item distribution.
+    ShortNavigationBar(modifier = modifier.fillMaxWidth()) {
         NavigationDestination.entries.forEach { destination ->
             val label = stringResource(destination.labelRes())
-            NavigationBarItem(
+            ShortNavigationBarItem(
                 selected = destination == selectedDestination,
                 onClick = { onSelectDestination(destination) },
                 icon = { NavigationItemIcon(destination, unreadMessages) },
-                label = { Text(label, style = MaterialTheme.typography.labelMediumEmphasized) },
+                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.navigationItemFocusBorder(),
             )
         }
     }
@@ -219,15 +252,17 @@ private fun CollapsedRail(
     selectedDestination: NavigationDestination,
     onSelectDestination: (NavigationDestination) -> Unit,
     unreadMessages: Int,
+    modifier: Modifier = Modifier,
 ) {
-    NavigationRail(modifier = Modifier.fillMaxHeight()) {
+    NavigationRail(modifier = modifier.fillMaxHeight()) {
         NavigationDestination.entries.forEach { destination ->
             val label = stringResource(destination.labelRes())
             NavigationRailItem(
                 selected = destination == selectedDestination,
                 onClick = { onSelectDestination(destination) },
                 icon = { NavigationItemIcon(destination, unreadMessages) },
-                label = { Text(label, style = MaterialTheme.typography.labelMediumEmphasized) },
+                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.navigationItemFocusBorder(),
             )
         }
     }
@@ -238,10 +273,11 @@ private fun ExpandedRail(
     selectedDestination: NavigationDestination,
     onSelectDestination: (NavigationDestination) -> Unit,
     unreadMessages: Int,
+    modifier: Modifier = Modifier,
 ) {
     WideNavigationRail(
         state = rememberWideNavigationRailState(initialValue = WideNavigationRailValue.Expanded),
-        modifier = Modifier.fillMaxHeight(),
+        modifier = modifier.fillMaxHeight(),
     ) {
         NavigationDestination.entries.forEach { destination ->
             val label = stringResource(destination.labelRes())
@@ -249,12 +285,22 @@ private fun ExpandedRail(
                 selected = destination == selectedDestination,
                 onClick = { onSelectDestination(destination) },
                 icon = { NavigationItemIcon(destination, unreadMessages) },
-                label = { Text(label, style = MaterialTheme.typography.labelMediumEmphasized) },
+                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                 railExpanded = true,
+                modifier = Modifier.navigationItemFocusBorder(),
             )
         }
     }
 }
+
+/**
+ * Visible keyboard focus ring for navigation items: a 2dp `primary` outline inset inside the
+ * item bounds, drawn only while the item holds focus. Layout size and touch targets are
+ * unchanged.
+ */
+@Composable
+private fun Modifier.navigationItemFocusBorder(): Modifier =
+    bilumeFocusBorder(shape = MaterialTheme.shapes.medium)
 
 @Composable
 private fun NavigationItemIcon(

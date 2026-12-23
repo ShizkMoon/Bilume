@@ -3,13 +3,6 @@
     <string name="app_name">Bilume</string>
     <string name="bootstrap_loading">Starting Bilume</string>
 
-    <!-- Root navigation destinations -->
-    <string name="nav_home">Home</string>
-    <string name="nav_bangumi">Anime</string>
-    <string name="nav_dynamic">Feed</string>
-    <string name="nav_messages">Messages</string>
-    <string name="nav_profile">Me</string>
-
     <string name="action_back">Back</string>
 
 
