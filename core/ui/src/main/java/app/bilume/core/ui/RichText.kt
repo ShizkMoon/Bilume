@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -142,6 +143,7 @@ private fun trimTrailingPunctuation(raw: String): String {
  * @param linkColor 链接文字颜色；默认主题 `primary`。
  * @param maxLines 最大行数；超出时按 [overflow] 截断。
  * @param onLinkClick 链接点击回调，参数为清洗后的地址。
+ * @param onTextLayout optional layout callback used by callers that need exact overflow state.
  */
 @Composable
 fun RichText(
@@ -153,6 +155,7 @@ fun RichText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Ellipsis,
     onLinkClick: ((String) -> Unit)? = null,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
     val segments = remember(text) { parseRichText(text) }
     val annotated = remember(segments, linkColor, onLinkClick) {
@@ -199,5 +202,6 @@ fun RichText(
         color = color,
         maxLines = maxLines,
         overflow = overflow,
+        onTextLayout = onTextLayout ?: {},
     )
 }

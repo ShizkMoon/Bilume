@@ -1,5 +1,8 @@
 package app.bilume.feature.video
 
+import android.content.Context
+import android.media.AudioManager
+import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -8,18 +11,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,9 +28,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
@@ -48,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
@@ -58,11 +58,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -75,9 +74,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -86,19 +90,21 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuConfig
-import app.bilume.core.danmaku.DanmakuSession
 import app.bilume.core.danmaku.ui.DanmakuOverlay
 import app.bilume.core.danmaku.ui.DanmakuOverlayClock
 import app.bilume.core.danmaku.ui.rememberDanmakuSession
-import app.bilume.core.datastore.CodecPreference
 import app.bilume.core.datastore.VideoQuality
+import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.BilumeState
+import app.bilume.core.designsystem.BilumeStateMessage
+import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.player.PlayerEngine
 import app.bilume.core.player.PlayerState
-import app.bilume.core.player.SubtitleCue
 import app.bilume.core.player.SubtitleState
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.TimelineMarkKind
@@ -107,15 +113,15 @@ import app.bilume.core.ui.UiNextAction
 import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
 import kotlin.math.max
+import android.view.accessibility.AccessibilityManager as AndroidAccessibilityManager
 
 /** 播放器时钟适配：core:player 的 PlayerClock 与 danmaku-ui 的 overlay 时钟形状一致。 */
 private class PlayerDanmakuClock(private val engine: PlayerEngine) : DanmakuOverlayClock {
     override val isPlaying: StateFlow<Boolean> = engine.isPlaying
     override fun currentPositionMs(): Long = engine.currentPositionMs()
 }
-
-private enum class PlayerMenu { Speed, Quality, Codec, Subtitle }
 
 private sealed interface GestureHud {
     data class Brightness(val value: Float) : GestureHud
@@ -126,16 +132,18 @@ private data class SeekPreview(val targetMs: Long, val durationMs: Long)
 
 private const val SEEK_DRAG_WINDOW_MS = 60_000f
 private const val DOUBLE_TAP_SEEK_MS = 10_000L
-private const val CONTROLS_AUTO_HIDE_MS = 3_000L
-private val PlayerControlContainer = Color(0x66000000)
-private val PlayerScrimTop = Color.Black.copy(alpha = 0.65f)
-private val PlayerScrimBottom = Color.Black.copy(alpha = 0.75f)
+private const val TOUCH_CONTROLS_AUTO_HIDE_MS = 3_000L
+private const val KEYBOARD_CONTROLS_AUTO_HIDE_MS = 5_000L
+private const val GESTURE_AXIS_UNDECIDED = 0
+private const val GESTURE_AXIS_HORIZONTAL = 1
+private const val GESTURE_AXIS_VERTICAL = 2
 
 /**
- * 播放器画面：视频 Surface、弹幕层、字幕层、手势层与自定义控制层。
+ * Player surface, danmaku, subtitles, gestures, and chrome.
  *
- * 进度只由底部控制条的文本与滑块叶子收集；控制层隐藏时不收集位置，弹幕在绘制阶段读取时钟，
- * 字幕由位置流驱动并按需二分查找当前 cue。
+ * [externalControlsHold] is a visibility request source owned by the host for panels that are
+ * composed outside this pane. Internal menus, sheets, dragging, keyboard focus, mouse hover, and
+ * touch exploration register their own hold sources below.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -158,8 +166,12 @@ fun VideoPlayerPane(
     inPip: Boolean,
     actions: PlayerActions,
     modifier: Modifier = Modifier,
+    externalControlsHold: Boolean = false,
+    panelsWide: Boolean = false,
+    onVerticalPageScroll: ((Float) -> Boolean)? = null,
 ) {
     val activity = LocalActivity.current
+    val context = LocalContext.current
     val density = LocalDensity.current
     val session = rememberDanmakuSession()
     val danmakuClock = remember(engine) { PlayerDanmakuClock(engine) }
@@ -185,20 +197,49 @@ fun VideoPlayerPane(
     val resetHide: () -> Unit = { interactionTick++ }
     val gestureHud = remember { mutableStateOf<GestureHud?>(null) }
     val dragPreview = remember { mutableStateOf<SeekPreview?>(null) }
-    var volume by remember { mutableFloatStateOf(1f) }
+    var sliderDragging by remember { mutableStateOf(false) }
+    var gestureDragging by remember { mutableStateOf(false) }
+    var controlsFocusActive by remember { mutableStateOf(false) }
+    var hoverActive by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showQualitySheet by remember { mutableStateOf(false) }
+    var showSubtitleSheet by remember { mutableStateOf(false) }
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+    var playerWidthPx by remember { mutableIntStateOf(0) }
+    var playerHeightPx by remember { mutableIntStateOf(0) }
+
     val focusRequester = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current.inputMode
-    LaunchedEffect(inputMode) {
-        if (inputMode == InputMode.Keyboard) {
-            withFrameNanos { }
-            try {
-                focusRequester.requestFocus()
-            } catch (_: IllegalStateException) {
-                // 目标尚未挂载或已离开组合，忽略本次请求。
-            }
+    val accessibilityManager = remember(context) {
+        context.getSystemService(AndroidAccessibilityManager::class.java)
+    }
+    var touchExplorationActive by remember {
+        mutableStateOf(accessibilityManager?.isTouchExplorationEnabled == true)
+    }
+    DisposableEffect(accessibilityManager) {
+        val manager = accessibilityManager ?: return@DisposableEffect onDispose {}
+        val listener = AndroidAccessibilityManager.TouchExplorationStateChangeListener { enabled ->
+            touchExplorationActive = enabled
         }
+        manager.addTouchExplorationStateChangeListener(listener)
+        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
+    }
+
+    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
+    var volume by remember { mutableFloatStateOf(1f) }
+    var volumeBeforeMute by remember { mutableFloatStateOf(0.5f) }
+    LaunchedEffect(audioManager) {
+        volume = readSystemVolume(audioManager)
+        engine.setVolume(volume)
+    }
+    val setPlayerVolume: (Float) -> Unit = { value ->
+        val clamped = value.coerceIn(0f, 1f)
+        volume = clamped
+        writeSystemVolume(audioManager, clamped)
+        engine.setVolume(clamped)
+        if (clamped > 0f) volumeBeforeMute = clamped
     }
 
     val currentActions by rememberUpdatedState(actions)
@@ -207,8 +248,12 @@ fun VideoPlayerPane(
     val currentLocked by rememberUpdatedState(locked)
     val currentPlayerState by rememberUpdatedState(playerState)
     val currentResetHide by rememberUpdatedState(resetHide)
-    val currentOnLockedChange by rememberUpdatedState(onLockedChange)
     val currentOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
+    val currentVerticalPageScroll by rememberUpdatedState(onVerticalPageScroll)
+    val currentSetPlayerVolume by rememberUpdatedState(setPlayerVolume)
+    val currentIsFullscreen by rememberUpdatedState(isFullscreen)
+    val currentVolume by rememberUpdatedState(volume)
+    val currentGesturesEnabled by rememberUpdatedState(uiState.gesturesEnabled)
 
     fun seekRelative(deltaMs: Long): Boolean {
         val duration = currentPlayerState.durationOrZero(engine.durationMs)
@@ -229,12 +274,30 @@ fun VideoPlayerPane(
     }
 
     val handlePlaybackKey: (KeyEvent) -> Boolean = { event ->
-        if (event.type != KeyEventType.KeyDown || currentLocked || inPip || menuOpen || showSpeedSheet) {
+        val focusInsideControls = controlsFocusActive
+        val keyIsContextualFocusKey = event.key == Key.Spacebar ||
+            event.key == Key.DirectionLeft ||
+            event.key == Key.DirectionRight ||
+            event.key == Key.DirectionUp ||
+            event.key == Key.DirectionDown
+        if (event.type != KeyEventType.KeyDown ||
+            currentLocked ||
+            inPip ||
+            menuOpen ||
+            showSpeedSheet ||
+            showQualitySheet ||
+            showSubtitleSheet ||
+            (focusInsideControls && keyIsContextualFocusKey)
+        ) {
             false
         } else {
             val code = event.key.toPlaybackKeyCode()
             val action = code?.let {
                 playbackKeyAction(it, isRepeat = event.nativeKeyEvent.repeatCount > 0)
+            }
+            if (action != null && !currentControlsVisible) {
+                // Hardware-key playback input reveals chrome first; Tab can then enter the controls.
+                currentOnControlsVisibleChange(true)
             }
             when (action) {
                 null -> false
@@ -270,37 +333,95 @@ fun VideoPlayerPane(
         }
     }
 
+    val panelOpen = showSpeedSheet || showQualitySheet || showSubtitleSheet
+    val anyHoldRequest = keepControlsVisible ||
+        locked ||
+        inPip ||
+        menuOpen ||
+        panelOpen ||
+        externalControlsHold ||
+        sliderDragging ||
+        gestureDragging ||
+        controlsFocusActive ||
+        hoverActive ||
+        touchExplorationActive
+    val composeAccessibilityManager = LocalAccessibilityManager.current
     LaunchedEffect(
         controlsVisible,
-        locked,
-        keepControlsVisible,
+        anyHoldRequest,
         interactionTick,
-        inPip,
-        menuOpen,
-        showSpeedSheet,
+        inputMode,
+        composeAccessibilityManager,
     ) {
         if (inPip) {
             if (controlsVisible) onControlsVisibleChange(false)
             return@LaunchedEffect
         }
-        if (!controlsVisible || locked || keepControlsVisible || menuOpen || showSpeedSheet) return@LaunchedEffect
-        delay(CONTROLS_AUTO_HIDE_MS)
+        if (!controlsVisible || anyHoldRequest) return@LaunchedEffect
+        val baseTimeout = if (inputMode == InputMode.Keyboard) {
+            KEYBOARD_CONTROLS_AUTO_HIDE_MS
+        } else {
+            TOUCH_CONTROLS_AUTO_HIDE_MS
+        }
+        val timeout = composeAccessibilityManager?.calculateRecommendedTimeoutMillis(
+            baseTimeout,
+            false,
+            false,
+            true,
+        ) ?: baseTimeout
+        delay(timeout)
         onControlsVisibleChange(false)
     }
 
-    val frameModifier = if (isFullscreen) {
-        Modifier.fillMaxSize()
-    } else {
-        Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+    LaunchedEffect(controlsVisible, inputMode) {
+        if (!controlsVisible && controlsFocusActive && inputMode == InputMode.Keyboard) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // The player root may be temporarily unavailable while the layout changes.
+            }
+        }
     }
+
+    val playerWidthDp = with(density) { playerWidthPx.toDp().value }
+    val fontScale = density.fontScale
 
     Box(
         modifier = modifier
-            .then(frameModifier)
-            .background(Color.Black)
-            .focusRequester(focusRequester)
+            .background(BilumeFixedColors.PlayerBackground)
+            .onSizeChanged { size ->
+                playerWidthPx = size.width
+                playerHeightPx = size.height
+            }
+            .bilumeInitialFocus(focusRequester)
             .onPreviewKeyEvent { event -> handlePlaybackKey(event) }
-            .focusable(),
+            .semantics { contentDescription = "播放器" }
+            .bilumeFocusBorder(MaterialTheme.shapes.small)
+            .onFocusChanged { focusState ->
+                // ActiveParent means a descendant control owns focus; the player surface itself
+                // remains shortcut-only and does not count as a visible-chrome hold request.
+                controlsFocusActive = focusState.hasFocus && !focusState.isFocused
+            }
+            .focusable()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        when (event.type) {
+                            PointerEventType.Enter -> {
+                                hoverActive = true
+                                if (!currentControlsVisible) currentOnControlsVisibleChange(true)
+                                currentResetHide()
+                            }
+                            PointerEventType.Exit -> {
+                                hoverActive = false
+                                currentResetHide()
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            },
     ) {
         BilumeVideoSurface(
             engine = engine,
@@ -314,7 +435,9 @@ fun VideoPlayerPane(
                     session = session,
                     clock = danmakuClock,
                     config = danmakuConfig,
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {},
                     bottomReservePx = reserve,
                 )
             }
@@ -330,18 +453,19 @@ fun VideoPlayerPane(
                 )
             }
 
-            // 手势层位于控制层下方。
+            // Axis-locked gesture layer. Horizontal drags seek. On the compact page vertical drags
+            // are offered to the active content page first; elsewhere they adjust brightness/volume.
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .then(
-                        if (uiState.gesturesEnabled && !locked) {
+                        if (!locked) {
                             Modifier
                                 .pointerInput(Unit) {
                                     var longPressActive = false
                                     detectTapGestures(
                                         onDoubleTap = { offset ->
-                                            if (currentLocked) return@detectTapGestures
+                                            if (currentLocked || !currentGesturesEnabled) return@detectTapGestures
                                             val width = size.width.coerceAtLeast(1)
                                             val duration = currentPlayerState.durationOrZero(engine.durationMs)
                                             val current = engine.currentPositionMs().coerceAtLeast(0L)
@@ -357,7 +481,7 @@ fun VideoPlayerPane(
                                             }
                                         },
                                         onLongPress = {
-                                            if (!currentLocked) {
+                                            if (!currentLocked && currentGesturesEnabled) {
                                                 longPressActive = true
                                                 currentActions.onBeginTemporarySpeed()
                                             }
@@ -378,89 +502,119 @@ fun VideoPlayerPane(
                                         },
                                     )
                                 }
-                                .pointerInput(Unit) {
+                                .pointerInput(uiState.gesturesEnabled, locked) {
+                                    val window = activity?.window
+                                    var axis = GESTURE_AXIS_UNDECIDED
                                     var startPosition = 0L
-                                    var totalDrag = 0f
+                                    var totalX = 0f
+                                    var totalY = 0f
+                                    var verticalAdjustTotalY = 0f
                                     var previewTarget: Long? = null
-                                    detectHorizontalDragGestures(
-                                        onDragStart = {
+                                    var verticalMode = 0
+                                    var verticalStartValue = 0.5f
+                                    detectDragGestures(
+                                        onDragStart = { offset ->
+                                            axis = GESTURE_AXIS_UNDECIDED
                                             startPosition = engine.currentPositionMs().coerceAtLeast(0L)
-                                            totalDrag = 0f
+                                            totalX = 0f
+                                            totalY = 0f
+                                            verticalAdjustTotalY = 0f
+                                            if (!currentGesturesEnabled) return@detectDragGestures
                                             previewTarget = startPosition
+                                            verticalMode = if (offset.x < size.width / 2f) 1 else 2
+                                            verticalStartValue = if (verticalMode == 1) {
+                                                window?.attributes?.screenBrightness
+                                                    ?.takeIf { it >= 0f }
+                                                    ?: readSystemBrightness(context)
+                                            } else {
+                                                currentVolume
+                                            }
+                                            gestureDragging = true
                                             currentResetHide()
-                                            dragPreview.value = SeekPreview(
-                                                targetMs = startPosition,
-                                                durationMs = currentPlayerState.durationOrZero(engine.durationMs),
-                                            )
                                         },
-                                        onHorizontalDrag = { change, dragAmount ->
+                                        onDrag = { change, dragAmount ->
+                                            totalX += dragAmount.x
+                                            totalY += dragAmount.y
+                                            if (!currentGesturesEnabled) {
+                                                if (axis == GESTURE_AXIS_UNDECIDED &&
+                                                    max(abs(totalX), abs(totalY)) >= 8f
+                                                ) {
+                                                    axis = if (abs(totalX) >= abs(totalY)) {
+                                                        GESTURE_AXIS_HORIZONTAL
+                                                    } else {
+                                                        GESTURE_AXIS_VERTICAL
+                                                    }
+                                                }
+                                                if (axis == GESTURE_AXIS_VERTICAL && !currentIsFullscreen) {
+                                                    val handedToPage = currentVerticalPageScroll?.invoke(dragAmount.y) == true
+                                                    if (handedToPage) change.consume()
+                                                }
+                                                return@detectDragGestures
+                                            }
+                                            if (axis == GESTURE_AXIS_UNDECIDED &&
+                                                max(abs(totalX), abs(totalY)) >= 8f
+                                            ) {
+                                                axis = if (abs(totalX) >= abs(totalY)) {
+                                                    GESTURE_AXIS_HORIZONTAL
+                                                } else {
+                                                    GESTURE_AXIS_VERTICAL
+                                                }
+                                            }
+                                            if (axis == GESTURE_AXIS_UNDECIDED) {
+                                                change.consume()
+                                                return@detectDragGestures
+                                            }
+                                            if (axis == GESTURE_AXIS_HORIZONTAL) {
+                                                val width = size.width.coerceAtLeast(1).toFloat()
+                                                val duration = currentPlayerState.durationOrZero(engine.durationMs)
+                                                val delta = (totalX / width * SEEK_DRAG_WINDOW_MS).toLong()
+                                                val target = (startPosition + delta).coerceIn(0L, max(0L, duration))
+                                                previewTarget = target
+                                                dragPreview.value = SeekPreview(target, duration)
+                                            } else {
+                                                val pageScroll = currentVerticalPageScroll
+                                                val handedToPage = pageScroll != null &&
+                                                    !currentIsFullscreen &&
+                                                    pageScroll(dragAmount.y)
+                                                if (!handedToPage) {
+                                                    verticalAdjustTotalY += dragAmount.y
+                                                    val height = size.height.coerceAtLeast(1).toFloat()
+                                                    val value = (verticalStartValue - verticalAdjustTotalY / height).coerceIn(0f, 1f)
+                                                    if (verticalMode == 1) {
+                                                        try {
+                                                            val attrs = window?.attributes
+                                                            if (attrs != null) {
+                                                                attrs.screenBrightness = value
+                                                                window.attributes = attrs
+                                                            }
+                                                        } catch (_: Throwable) {
+                                                            // Window brightness is not available on every host.
+                                                        }
+                                                        gestureHud.value = GestureHud.Brightness(value)
+                                                    } else {
+                                                        currentSetPlayerVolume(value)
+                                                        gestureHud.value = GestureHud.Volume(value)
+                                                    }
+                                                }
+                                            }
                                             change.consume()
-                                            totalDrag += dragAmount
-                                            val width = size.width.coerceAtLeast(1).toFloat()
-                                            val duration = currentPlayerState.durationOrZero(engine.durationMs)
-                                            val delta = (totalDrag / width * SEEK_DRAG_WINDOW_MS).toLong()
-                                            val target = (startPosition + delta).coerceIn(0L, max(0L, duration))
-                                            previewTarget = target
-                                            dragPreview.value = SeekPreview(target, duration)
                                         },
                                         onDragEnd = {
-                                            previewTarget?.let { currentActions.onSeek(it) }
+                                            if (axis == GESTURE_AXIS_HORIZONTAL) {
+                                                previewTarget?.let { currentActions.onSeek(it) }
+                                            }
                                             previewTarget = null
                                             dragPreview.value = null
+                                            gestureHud.value = null
+                                            gestureDragging = false
                                             currentResetHide()
                                         },
                                         onDragCancel = {
                                             previewTarget = null
                                             dragPreview.value = null
-                                        },
-                                    )
-                                }
-                                .pointerInput(Unit) {
-                                    val window = activity?.window
-                                    var mode = 0
-                                    var startValue = 0.5f
-                                    var totalDrag = 0f
-                                    detectVerticalDragGestures(
-                                        onDragStart = { offset ->
-                                            val width = size.width.coerceAtLeast(1)
-                                            if (offset.x < width / 2f) {
-                                                mode = 1
-                                                startValue = window?.attributes?.screenBrightness
-                                                    ?.takeIf { it >= 0f } ?: 0.5f
-                                            } else {
-                                                mode = 2
-                                                startValue = volume
-                                            }
-                                            totalDrag = 0f
-                                            currentResetHide()
-                                        },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            totalDrag += dragAmount
-                                            val height = size.height.coerceAtLeast(1).toFloat()
-                                            val value = (startValue - totalDrag / height).coerceIn(0f, 1f)
-                                            if (mode == 1) {
-                                                try {
-                                                    val attrs = window?.attributes
-                                                    if (attrs != null) {
-                                                        attrs.screenBrightness = value
-                                                        window.attributes = attrs
-                                                    }
-                                                } catch (_: Throwable) {
-                                                    // 窗口亮度不可用时保持静默，不影响手势。
-                                                }
-                                                gestureHud.value = GestureHud.Brightness(value)
-                                            } else if (mode == 2) {
-                                                volume = value
-                                                engine.setVolume(value)
-                                                gestureHud.value = GestureHud.Volume(value)
-                                            }
-                                        },
-                                        onDragEnd = {
                                             gestureHud.value = null
-                                            currentResetHide()
+                                            gestureDragging = false
                                         },
-                                        onDragCancel = { gestureHud.value = null },
                                     )
                                 }
                         } else {
@@ -475,27 +629,6 @@ fun VideoPlayerPane(
                 modifier = Modifier.align(Alignment.Center),
             )
 
-            if (playerState is PlayerState.Error) {
-                PlayerErrorOverlay(
-                    state = playerState,
-                    actions = actions,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            } else if (playerState is PlayerState.Ended) {
-                PlayerEndedOverlay(
-                    actions = actions,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            } else if (isBuffering) {
-                CircularWavyProgressIndicator(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(48.dp),
-                    color = Color.White,
-                    trackColor = Color.White.copy(alpha = 0.24f),
-                )
-            }
-
             if (locked) {
                 if (playerState !is PlayerState.Error && playerState !is PlayerState.Ended && !isBuffering) {
                     PlayerPillButton(
@@ -508,30 +641,38 @@ fun VideoPlayerPane(
                     )
                 }
             } else {
+                val fadeSpec = if (reduceMotion) {
+                    tween<Float>(BilumeMotion.ReducedMotionFadeMillis)
+                } else {
+                    BilumeMotion.effectsFast<Float>()
+                }
                 AnimatedVisibility(
                     visible = controlsVisible,
-                    enter = if (reduceMotion) {
-                        fadeIn(tween(BilumeMotion.ReducedMotionFadeMillis))
-                    } else {
-                        fadeIn()
-                    },
-                    exit = if (reduceMotion) {
-                        fadeOut(tween(BilumeMotion.ReducedMotionFadeMillis))
-                    } else {
-                        fadeOut()
-                    },
+                    enter = fadeIn(fadeSpec),
+                    exit = fadeOut(fadeSpec),
                     modifier = Modifier.matchParentSize(),
                 ) {
-                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                    CompositionLocalProvider(LocalContentColor provides BilumeFixedColors.PlayerChrome) {
                         Box(Modifier.fillMaxSize()) {
+                            val rawTopScrimHeight = with(density) { topBarHeightPx.toDp() + 16.dp }
+                            val rawBottomScrimHeight = with(density) { bottomBarHeightPx.toDp() + 16.dp }
+                            val playerHeightDp = with(density) { playerHeightPx.toDp() }
+                            val scrimTotal = rawTopScrimHeight + rawBottomScrimHeight
+                            val scrimScale = if (playerHeightDp > 0.dp && scrimTotal > playerHeightDp * 0.8f) {
+                                (playerHeightDp * 0.8f / scrimTotal).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                            val topScrimHeight = rawTopScrimHeight * scrimScale
+                            val bottomScrimHeight = rawBottomScrimHeight * scrimScale
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .fillMaxWidth()
-                                    .height(120.dp)
+                                    .height(topScrimHeight)
                                     .background(
                                         Brush.verticalGradient(
-                                            0f to PlayerScrimTop,
+                                            0f to BilumeFixedColors.PlayerScrim,
                                             1f to Color.Transparent,
                                         ),
                                     ),
@@ -540,17 +681,18 @@ fun VideoPlayerPane(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .height(184.dp)
+                                    .height(bottomScrimHeight)
                                     .background(
                                         Brush.verticalGradient(
                                             0f to Color.Transparent,
-                                            1f to PlayerScrimBottom,
+                                            1f to BilumeFixedColors.PlayerScrim,
                                         ),
                                     ),
                             )
                             PlayerTopBar(
                                 title = playerTitle(uiState),
                                 danmakuEnabled = uiState.danmakuEnabled,
+                                quality = uiState.selectedQuality,
                                 marksAvailable = uiState.timelineMarks.isNotEmpty(),
                                 isFullscreen = isFullscreen,
                                 actions = actions,
@@ -558,16 +700,26 @@ fun VideoPlayerPane(
                                     resetHide()
                                     actions.onToggleDanmaku()
                                 },
-                                onLock = {
+                                onOpenQuality = {
                                     resetHide()
-                                    onLockedChange(true)
+                                    showQualitySheet = true
+                                },
+                                onOpenSubtitleSettings = {
+                                    resetHide()
+                                    showSubtitleSheet = true
                                 },
                                 onResetHide = resetHide,
                                 onMenuOpenChange = { menuOpen = it },
-                                modifier = Modifier.align(Alignment.TopCenter),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .onSizeChanged { topBarHeightPx = it.height },
                             )
 
-                            if (!isBuffering && playerState !is PlayerState.Error && playerState !is PlayerState.Ended) {
+                            if (inputMode != InputMode.Keyboard &&
+                                !isBuffering &&
+                                playerState !is PlayerState.Error &&
+                                playerState !is PlayerState.Ended
+                            ) {
                                 FilledIconButton(
                                     onClick = {
                                         resetHide()
@@ -575,18 +727,19 @@ fun VideoPlayerPane(
                                     },
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .size(64.dp),
+                                        .size(64.dp)
+                                        .bilumeFocusBorder(IconButtonDefaults.filledShape),
                                     shapes = IconButtonDefaults.shapes(),
                                     colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = PlayerControlContainer,
-                                        contentColor = Color.White,
+                                        containerColor = BilumeFixedColors.PlayerControlContainer,
+                                        contentColor = BilumeFixedColors.PlayerChrome,
                                     ),
                                 ) {
                                     BilumeIcon(
                                         icon = if (isPlaying) BilumeIcons.Pause else BilumeIcons.PlayArrow,
                                         contentDescription = if (isPlaying) "暂停" else "播放",
                                         size = 36.dp,
-                                        tint = Color.White,
+                                        tint = BilumeFixedColors.PlayerChrome,
                                     )
                                 }
                             }
@@ -598,14 +751,11 @@ fun VideoPlayerPane(
                                 marks = uiState.timelineMarks,
                                 speed = uiState.speed,
                                 temporarySpeed = uiState.temporarySpeed,
-                                quality = uiState.selectedQuality,
-                                codec = uiState.codecPreference,
-                                subtitlesEnabled = uiState.subtitlesEnabled,
-                                subtitleTracks = uiState.subtitleTracks,
-                                selectedSubtitleLan = uiState.selectedSubtitleLan,
                                 danmakuEnabled = uiState.danmakuEnabled,
-                                isLoggedIn = uiState.isLoggedIn,
+                                volume = volume,
                                 isFullscreen = isFullscreen,
+                                playerWidthDp = playerWidthDp,
+                                fontScale = fontScale,
                                 actions = actions,
                                 onToggleFullscreen = {
                                     resetHide()
@@ -615,23 +765,73 @@ fun VideoPlayerPane(
                                     resetHide()
                                     showSpeedSheet = true
                                 },
+                                onOpenSubtitleSettings = {
+                                    resetHide()
+                                    showSubtitleSheet = true
+                                },
+                                onToggleVolume = {
+                                    resetHide()
+                                    if (volume <= 0.01f) {
+                                        setPlayerVolume(volumeBeforeMute.coerceAtLeast(0.2f))
+                                    } else {
+                                        setPlayerVolume(0f)
+                                    }
+                                },
+                                onLock = {
+                                    resetHide()
+                                    onLockedChange(true)
+                                },
+                                onToggleDanmaku = {
+                                    resetHide()
+                                    actions.onToggleDanmaku()
+                                },
+                                onDragHoldChange = { sliderDragging = it },
                                 onMenuOpenChange = { menuOpen = it },
                                 onResetHide = resetHide,
-                                modifier = Modifier.align(Alignment.BottomCenter),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .onSizeChanged { bottomBarHeightPx = it.height },
                             )
                         }
                     }
                 }
             }
 
+            // Error and ended states sit above chrome so they are never covered by the auto-hiding bar.
+            if (playerState is PlayerState.Error) {
+                PlayerErrorOverlay(
+                    state = playerState,
+                    actions = actions,
+                    modifier = Modifier.matchParentSize(),
+                )
+            } else if (playerState is PlayerState.Ended) {
+                PlayerEndedOverlay(
+                    actions = actions,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            } else if (isBuffering) {
+                CircularWavyProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(48.dp),
+                    color = BilumeFixedColors.PlayerChrome,
+                    trackColor = BilumeFixedColors.PlayerChrome.copy(alpha = 0.24f),
+                )
+            }
+
             if (skippableMark != null && !locked) {
+                val skipBottomPadding = if (controlsVisible) {
+                    with(density) { bottomBarHeightPx.toDp() } + 12.dp
+                } else {
+                    16.dp
+                }
                 PlayerPillButton(
                     text = "跳过 ${skippableMark.label.ifBlank { "片段" }}",
                     onClick = { actions.onSkipMark(skippableMark) },
                     icon = BilumeIcons.SkipNext,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = if (controlsVisible) 112.dp else 16.dp)
+                        .padding(end = 16.dp, bottom = skipBottomPadding)
                         .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier),
                 )
             }
@@ -643,25 +843,82 @@ fun VideoPlayerPane(
             currentSpeed = uiState.speed,
             onSpeedChange = { speed -> currentActions.onSelectSpeed(speed) },
             onDismiss = { showSpeedSheet = false },
+            isWide = panelsWide,
+        )
+    }
+    if (showQualitySheet) {
+        VideoQualitySheet(
+            currentQuality = uiState.selectedQuality,
+            currentCodec = uiState.codecPreference,
+            isLoggedIn = uiState.isLoggedIn,
+            onSelectQuality = { quality -> currentActions.onSelectQuality(quality) },
+            onSelectCodec = { codec -> currentActions.onSelectCodec(codec) },
+            onDismiss = { showQualitySheet = false },
+            onLogin = currentActions.onLogin,
+            isWide = panelsWide,
+        )
+    }
+    if (showSubtitleSheet) {
+        VideoSubtitleSheet(
+            enabled = uiState.subtitlesEnabled,
+            tracks = uiState.subtitleTracks,
+            selectedLan = uiState.selectedSubtitleLan,
+            fontScale = uiState.subtitleFontScale,
+            atTop = uiState.subtitleAtTop,
+            onToggleEnabled = { currentActions.onToggleSubtitles() },
+            onSelectTrack = { lan -> currentActions.onSelectSubtitle(lan) },
+            onFontScaleChange = { scale -> currentActions.onSubtitleFontScaleChange(scale) },
+            onPositionChange = { atTop -> currentActions.onSubtitlePositionChange(atTop) },
+            onDismiss = { showSubtitleSheet = false },
+            isWide = panelsWide,
         )
     }
 }
 
 private fun playerTitle(uiState: VideoUiState): String {
-    val detail = uiState.detail ?: return uiState.bvid
+    val detail = uiState.detail ?: return "视频"
     val page = detail.pages.firstOrNull { it.cid == uiState.selectedCid }
-    return if (detail.pages.size > 1 && page != null) "${detail.title} P${page.page}" else detail.title
+    return if (page != null && detail.pages.size > 1) {
+        "${detail.title} P${page.page}"
+    } else {
+        detail.title
+    }
+}
+
+private fun readSystemBrightness(context: Context): Float = runCatching {
+    Settings.System.getInt(
+        context.contentResolver,
+        Settings.System.SCREEN_BRIGHTNESS,
+        128,
+    ) / 255f
+}.getOrDefault(0.5f).coerceIn(0f, 1f)
+
+private fun readSystemVolume(audioManager: AudioManager?): Float {
+    if (audioManager == null) return 1f
+    val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    return (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / maxVolume.toFloat()).coerceIn(0f, 1f)
+}
+
+private fun writeSystemVolume(audioManager: AudioManager?, value: Float) {
+    if (audioManager == null) return
+    val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    val index = (value.coerceIn(0f, 1f) * maxVolume).toInt().coerceIn(0, maxVolume)
+    runCatching {
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
+    }
 }
 
 @Composable
 private fun PlayerTopBar(
     title: String,
     danmakuEnabled: Boolean,
+    quality: VideoQuality,
     marksAvailable: Boolean,
     isFullscreen: Boolean,
     actions: PlayerActions,
     onToggleDanmaku: () -> Unit,
-    onLock: () -> Unit,
+    onOpenQuality: () -> Unit,
+    onOpenSubtitleSettings: () -> Unit,
     onResetHide: () -> Unit,
     onMenuOpenChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -689,17 +946,27 @@ private fun PlayerTopBar(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMediumEmphasized,
-            color = Color.White,
+            color = BilumeFixedColors.PlayerChrome,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 4.dp),
         )
+        PlayerTextButton(
+            text = qualityLabel(quality),
+            description = "画质设置，当前 ${qualityLabel(quality)}",
+            onClick = {
+                onResetHide()
+                onOpenQuality()
+            },
+            compact = true,
+        )
         PlayerIconButton(
             icon = BilumeIcons.Chat,
             contentDescription = if (danmakuEnabled) "关闭弹幕" else "开启弹幕",
             onClick = onToggleDanmaku,
+            compact = true,
         )
         Box {
             PlayerIconButton(
@@ -710,12 +977,27 @@ private fun PlayerTopBar(
                     moreExpanded = true
                     onMenuOpenChange(true)
                 },
+                compact = true,
             )
             DropdownMenu(
                 expanded = moreExpanded,
                 onDismissRequest = closeMenu,
             ) {
                 DropdownMenuItem(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.small),
+                    text = { Text("字幕设置") },
+                    leadingIcon = { BilumeIcon(BilumeIcons.Subtitles, contentDescription = null) },
+                    onClick = {
+                        closeMenu()
+                        onOpenSubtitleSettings()
+                    },
+                )
+                DropdownMenuItem(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.small),
                     text = { Text("弹幕设置") },
                     leadingIcon = { BilumeIcon(BilumeIcons.Tune, contentDescription = null) },
                     onClick = {
@@ -724,6 +1006,9 @@ private fun PlayerTopBar(
                     },
                 )
                 DropdownMenuItem(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.small),
                     text = { Text("发送弹幕") },
                     leadingIcon = { BilumeIcon(BilumeIcons.Send, contentDescription = null) },
                     onClick = {
@@ -733,6 +1018,9 @@ private fun PlayerTopBar(
                 )
                 if (marksAvailable) {
                     DropdownMenuItem(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .bilumeFocusBorder(MaterialTheme.shapes.small),
                         text = { Text("章节与空降") },
                         leadingIcon = { BilumeIcon(BilumeIcons.History, contentDescription = null) },
                         onClick = {
@@ -742,19 +1030,14 @@ private fun PlayerTopBar(
                     )
                 }
                 DropdownMenuItem(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.small),
                     text = { Text("画中画") },
                     leadingIcon = { BilumeIcon(BilumeIcons.PictureInPicture, contentDescription = null) },
                     onClick = {
                         closeMenu()
                         actions.onEnterPip()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("锁定屏幕") },
-                    leadingIcon = { BilumeIcon(BilumeIcons.Lock, contentDescription = null) },
-                    onClick = {
-                        closeMenu()
-                        onLock()
                     },
                 )
             }
@@ -770,91 +1053,84 @@ private fun PlayerBottomBar(
     marks: List<TimelineMark>,
     speed: Float,
     temporarySpeed: Boolean,
-    quality: VideoQuality,
-    codec: CodecPreference,
-    subtitlesEnabled: Boolean,
-    subtitleTracks: List<app.bilume.core.player.SubtitleTrack>,
-    selectedSubtitleLan: String?,
     danmakuEnabled: Boolean,
-    isLoggedIn: Boolean,
+    volume: Float,
     isFullscreen: Boolean,
+    playerWidthDp: Float,
+    fontScale: Float,
     actions: PlayerActions,
     onToggleFullscreen: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
+    onOpenSubtitleSettings: () -> Unit,
+    onToggleVolume: () -> Unit,
+    onLock: () -> Unit,
+    onToggleDanmaku: () -> Unit,
+    onDragHoldChange: (Boolean) -> Unit,
     onMenuOpenChange: (Boolean) -> Unit,
     onResetHide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dragValue = remember { mutableStateOf<Float?>(null) }
     val isPlaying = playerState.isPlayingState()
-    // SliderDefaults.colors 在 Material3 1.5 中是 @Composable，无法放进 remember；
-    // 放在父级只在非位置参数变化时重建，位置每 100ms 更新不会触发这里。
     val sliderColors = SliderDefaults.colors(
-        thumbColor = Color.White,
-        activeTrackColor = Color.White,
-        inactiveTrackColor = Color.White.copy(alpha = 0.32f),
+        thumbColor = BilumeFixedColors.PlayerChrome,
+        activeTrackColor = BilumeFixedColors.PlayerChrome,
+        inactiveTrackColor = BilumeFixedColors.PlayerChrome.copy(alpha = 0.32f),
         activeTickColor = Color.Transparent,
         inactiveTickColor = Color.Transparent,
     )
+    val compactControls = playerWidthDp < 440f || fontScale >= 1.5f
+    val wideControls = playerWidthDp >= 520f && fontScale < 1.5f
+    val inlineSpeed = fontScale < 1.5f
+    var overflowExpanded by remember { mutableStateOf(false) }
+    val closeOverflow = {
+        overflowExpanded = false
+        onMenuOpenChange(false)
+    }
 
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PositionText(
+        PlayerIconButton(
+            icon = if (isPlaying) BilumeIcons.Pause else BilumeIcons.PlayArrow,
+            contentDescription = if (isPlaying) "暂停" else "播放",
+            onClick = {
+                onResetHide()
+                actions.onTogglePlayPause()
+            },
+            compact = true,
+        )
+        PositionTimeText(
+            positionMs = positionMs,
+            dragValue = dragValue,
+            durationMs = durationMs,
+            showDuration = !compactControls,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            TimelineMarksTrack(
+                marks = marks,
+                durationMs = durationMs,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .height(3.dp),
+            )
+            PositionSlider(
                 positionMs = positionMs,
                 dragValue = dragValue,
-                modifier = Modifier.defaultMinSize(minWidth = 40.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                TimelineMarksTrack(
-                    marks = marks,
-                    durationMs = durationMs,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp)
-                        .height(4.dp),
-                )
-                PositionSlider(
-                    positionMs = positionMs,
-                    dragValue = dragValue,
-                    durationMs = durationMs,
-                    colors = sliderColors,
-                    onSeek = actions.onSeek,
-                    onResetHide = onResetHide,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Text(
-                text = formatPlaybackDuration(durationMs),
-                style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
-                color = Color.White,
-                modifier = Modifier.defaultMinSize(minWidth = 40.dp),
+                durationMs = durationMs,
+                colors = sliderColors,
+                onSeek = actions.onSeek,
+                onResetHide = onResetHide,
+                onDragHoldChange = onDragHoldChange,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            PlayerIconButton(
-                icon = if (isPlaying) BilumeIcons.Pause else BilumeIcons.PlayArrow,
-                contentDescription = if (isPlaying) "暂停" else "播放",
-                onClick = {
-                    onResetHide()
-                    actions.onTogglePlayPause()
-                },
-            )
-
+        if (inlineSpeed) {
             PlayerTextButton(
                 text = if (temporarySpeed) formatSpeed(MAX_PLAYBACK_SPEED) else formatSpeed(speed),
                 description = if (temporarySpeed) {
@@ -869,173 +1145,166 @@ private fun PlayerBottomBar(
                 containerColor = if (temporarySpeed) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
-                    PlayerControlContainer
+                    BilumeFixedColors.PlayerControlContainer
                 },
                 contentColor = if (temporarySpeed) {
                     MaterialTheme.colorScheme.onPrimaryContainer
                 } else {
-                    Color.White
+                    BilumeFixedColors.PlayerChrome
                 },
+                compact = true,
             )
-
-            Box {
-                var expanded by remember { mutableStateOf(false) }
-                val close = {
-                    expanded = false
-                    onMenuOpenChange(false)
-                }
-                PlayerTextButton(
-                    text = qualityLabel(quality),
-                    description = "清晰度 ${qualityLabel(quality)}",
-                    onClick = {
-                        onResetHide()
-                        expanded = true
-                        onMenuOpenChange(true)
-                    },
-                )
-                DropdownMenu(expanded = expanded, onDismissRequest = close) {
-                    qualityOptions.forEach { option ->
-                        val locked = option.requiresLogin && !isLoggedIn
-                        DropdownMenuItem(
-                            text = { Text(if (locked) "${option.label}（登录）" else option.label) },
-                            leadingIcon = {
-                                if (option.quality == quality) BilumeIcon(BilumeIcons.Check, contentDescription = null)
-                            },
-                            enabled = !locked,
-                            onClick = {
-                                close()
-                                onResetHide()
-                                actions.onSelectQuality(option.quality)
-                            },
-                        )
-                    }
-                }
-            }
-
-            Box {
-                var expanded by remember { mutableStateOf(false) }
-                val close = {
-                    expanded = false
-                    onMenuOpenChange(false)
-                }
-                PlayerTextButton(
-                    text = codecLabel(codec),
-                    description = "编码 ${codecLabel(codec)}",
-                    onClick = {
-                        onResetHide()
-                        expanded = true
-                        onMenuOpenChange(true)
-                    },
-                )
-                DropdownMenu(expanded = expanded, onDismissRequest = close) {
-                    CodecPreference.entries.forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(codecLabel(option)) },
-                            leadingIcon = {
-                                if (option == codec) BilumeIcon(BilumeIcons.Check, contentDescription = null)
-                            },
-                            onClick = {
-                                close()
-                                onResetHide()
-                                actions.onSelectCodec(option)
-                            },
-                        )
-                    }
-                }
-            }
-
-            Box {
-                var expanded by remember { mutableStateOf(false) }
-                val close = {
-                    expanded = false
-                    onMenuOpenChange(false)
-                }
-                PlayerIconButton(
-                    icon = BilumeIcons.Subtitles,
-                    contentDescription = if (subtitlesEnabled) "关闭字幕" else "字幕",
-                    onClick = {
-                        onResetHide()
-                        expanded = true
-                        onMenuOpenChange(true)
-                    },
-                )
-                DropdownMenu(expanded = expanded, onDismissRequest = close) {
-                    if (subtitleTracks.isEmpty()) {
-                        DropdownMenuItem(
-                            text = { Text("暂无字幕") },
-                            enabled = false,
-                            onClick = {},
-                        )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text("关闭字幕") },
-                            leadingIcon = {
-                                if (!subtitlesEnabled) BilumeIcon(BilumeIcons.Check, contentDescription = null)
-                            },
-                            onClick = {
-                                close()
-                                onResetHide()
-                                actions.onSelectSubtitle(null)
-                            },
-                        )
-                        subtitleTracks.forEach { track ->
-                            val label = track.lanDoc.ifBlank { track.lan }
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                leadingIcon = {
-                                    if (subtitlesEnabled && selectedSubtitleLan == track.lan) {
-                                        BilumeIcon(BilumeIcons.Check, contentDescription = null)
-                                    }
-                                },
-                                onClick = {
-                                    close()
-                                    onResetHide()
-                                    actions.onSelectSubtitle(track.lan)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
+        }
+        if (!compactControls) {
+            PlayerIconButton(
+                icon = if (volume <= 0.01f) BilumeIcons.VolumeOff else BilumeIcons.VolumeUp,
+                contentDescription = if (volume <= 0.01f) "取消静音" else "静音",
+                onClick = onToggleVolume,
+                compact = true,
+            )
+            PlayerIconButton(
+                icon = BilumeIcons.Lock,
+                contentDescription = "锁定屏幕",
+                onClick = onLock,
+                compact = true,
+            )
             PlayerIconButton(
                 icon = BilumeIcons.Chat,
                 contentDescription = if (danmakuEnabled) "关闭弹幕" else "开启弹幕",
+                onClick = onToggleDanmaku,
+                compact = true,
+            )
+        }
+        if (wideControls) {
+            PlayerIconButton(
+                icon = BilumeIcons.Subtitles,
+                contentDescription = "字幕设置",
                 onClick = {
                     onResetHide()
-                    actions.onToggleDanmaku()
+                    onOpenSubtitleSettings()
                 },
+                compact = true,
             )
-            PlayerIconButton(
-                icon = BilumeIcons.Send,
-                contentDescription = "发送弹幕",
-                onClick = {
-                    onResetHide()
-                    actions.onOpenDanmakuSend()
-                },
-            )
-            PlayerIconButton(
-                icon = if (isFullscreen) BilumeIcons.FullscreenExit else BilumeIcons.Fullscreen,
-                contentDescription = if (isFullscreen) "退出全屏" else "全屏",
-                onClick = onToggleFullscreen,
-            )
+        }
+        PlayerIconButton(
+            icon = if (isFullscreen) BilumeIcons.FullscreenExit else BilumeIcons.Fullscreen,
+            contentDescription = if (isFullscreen) "退出全屏" else "全屏",
+            onClick = onToggleFullscreen,
+            compact = true,
+        )
+        if (compactControls) {
+            Box {
+                PlayerIconButton(
+                    icon = BilumeIcons.MoreVert,
+                    contentDescription = "更多播放控制",
+                    onClick = {
+                        onResetHide()
+                        overflowExpanded = true
+                        onMenuOpenChange(true)
+                    },
+                    compact = true,
+                )
+                DropdownMenu(
+                    expanded = overflowExpanded,
+                    onDismissRequest = closeOverflow,
+                ) {
+                    if (!inlineSpeed) {
+                        PlayerOverflowMenuItem(
+                            text = "倍速 ${formatSpeed(speed)}",
+                            icon = BilumeIcons.Speed,
+                            onClick = {
+                                closeOverflow()
+                                onResetHide()
+                                onOpenSpeedSheet()
+                            },
+                        )
+                    }
+                    PlayerOverflowMenuItem(
+                        text = if (volume <= 0.01f) "取消静音" else "静音",
+                        icon = if (volume <= 0.01f) BilumeIcons.VolumeOff else BilumeIcons.VolumeUp,
+                        onClick = {
+                            closeOverflow()
+                            onToggleVolume()
+                        },
+                    )
+                    PlayerOverflowMenuItem(
+                        text = "锁定屏幕",
+                        icon = BilumeIcons.Lock,
+                        onClick = {
+                            closeOverflow()
+                            onLock()
+                        },
+                    )
+                    PlayerOverflowMenuItem(
+                        text = if (danmakuEnabled) "关闭弹幕" else "开启弹幕",
+                        icon = BilumeIcons.Chat,
+                        onClick = {
+                            closeOverflow()
+                            onToggleDanmaku()
+                        },
+                    )
+                    PlayerOverflowMenuItem(
+                        text = "字幕设置",
+                        icon = BilumeIcons.Subtitles,
+                        onClick = {
+                            closeOverflow()
+                            onResetHide()
+                            onOpenSubtitleSettings()
+                        },
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun PositionText(
+private fun PlayerOverflowMenuItem(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLargeEmphasized,
+            )
+        },
+        leadingIcon = {
+            BilumeIcon(
+                icon = icon,
+                contentDescription = null,
+            )
+        },
+        onClick = onClick,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .bilumeFocusBorder(MaterialTheme.shapes.small),
+    )
+}
+
+@Composable
+private fun PositionTimeText(
     positionMs: StateFlow<Long>,
     dragValue: State<Float?>,
+    durationMs: Long,
     modifier: Modifier = Modifier,
+    showDuration: Boolean = true,
 ) {
     val position by positionMs.collectAsStateWithLifecycle()
     val shownPosition = dragValue.value?.toLong() ?: position
+    val timeText = if (showDuration) {
+        "${formatPlaybackTime(shownPosition)}/${formatPlaybackDuration(durationMs)}"
+    } else {
+        formatPlaybackTime(shownPosition)
+    }
     Text(
-        text = formatPlaybackTime(shownPosition),
-        style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
-        color = Color.White,
-        modifier = modifier,
+        text = timeText,
+        style = MaterialTheme.typography.labelSmallEmphasized.copy(fontFeatureSettings = "tnum"),
+        color = BilumeFixedColors.PlayerChrome,
+        maxLines = 1,
+        modifier = modifier.padding(horizontal = 2.dp),
     )
 }
 
@@ -1047,6 +1316,7 @@ private fun PositionSlider(
     colors: SliderColors,
     onSeek: (Long) -> Unit,
     onResetHide: () -> Unit,
+    onDragHoldChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val position by positionMs.collectAsStateWithLifecycle()
@@ -1055,18 +1325,22 @@ private fun PositionSlider(
     Slider(
         value = shownPosition.toFloat().coerceIn(0f, duration.toFloat()),
         onValueChange = {
+            if (dragValue.value == null) onDragHoldChange(true)
             dragValue.value = it
             onResetHide()
         },
         onValueChangeFinished = {
             dragValue.value?.let { onSeek(it.toLong()) }
             dragValue.value = null
+            onDragHoldChange(false)
             onResetHide()
         },
         valueRange = 0f..duration.toFloat(),
         enabled = durationMs > 0L,
         colors = colors,
-        modifier = modifier.semantics { contentDescription = "播放进度" },
+        modifier = modifier
+            .bilumeFocusBorder(MaterialTheme.shapes.small)
+            .semantics { contentDescription = "播放进度" },
     )
 }
 
@@ -1075,8 +1349,9 @@ private fun PlayerTextButton(
     text: String,
     description: String,
     onClick: () -> Unit,
-    containerColor: Color = PlayerControlContainer,
-    contentColor: Color = Color.White,
+    containerColor: Color = BilumeFixedColors.PlayerControlContainer,
+    contentColor: Color = BilumeFixedColors.PlayerChrome,
+    compact: Boolean = false,
 ) {
     PlayerPillButton(
         text = text,
@@ -1084,6 +1359,7 @@ private fun PlayerTextButton(
         contentDescription = description,
         containerColor = containerColor,
         contentColor = contentColor,
+        compact = compact,
     )
 }
 
@@ -1095,14 +1371,16 @@ private fun PlayerPillButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     contentDescription: String? = null,
-    containerColor: Color = PlayerControlContainer,
-    contentColor: Color = Color.White,
+    containerColor: Color = BilumeFixedColors.PlayerControlContainer,
+    contentColor: Color = BilumeFixedColors.PlayerChrome,
+    compact: Boolean = false,
 ) {
     Button(
         onClick = onClick,
         modifier = modifier
             .heightIn(min = 48.dp)
             .defaultMinSize(minWidth = 48.dp)
+            .bilumeFocusBorder(ButtonDefaults.shape)
             .then(
                 if (contentDescription != null) {
                     Modifier.semantics { this.contentDescription = contentDescription }
@@ -1117,20 +1395,26 @@ private fun PlayerPillButton(
             disabledContainerColor = containerColor,
             disabledContentColor = contentColor,
         ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(
+            horizontal = if (compact) 7.dp else 16.dp,
+            vertical = if (compact) 4.dp else 8.dp,
+        ),
     ) {
         if (icon != null) {
             BilumeIcon(
                 icon = icon,
                 contentDescription = null,
-                size = 18.dp,
                 tint = contentColor,
             )
             Spacer(Modifier.width(6.dp))
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLargeEmphasized,
+            style = if (compact) {
+                MaterialTheme.typography.labelMediumEmphasized
+            } else {
+                MaterialTheme.typography.labelLargeEmphasized
+            },
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1145,21 +1429,23 @@ private fun PlayerIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     FilledIconButton(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier
+            .then(if (compact) Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp) else Modifier)
+            .bilumeFocusBorder(IconButtonDefaults.filledShape),
         shapes = IconButtonDefaults.shapes(),
         colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = PlayerControlContainer,
-            contentColor = Color.White,
+            containerColor = BilumeFixedColors.PlayerControlContainer,
+            contentColor = BilumeFixedColors.PlayerChrome,
         ),
     ) {
         BilumeIcon(
             icon = icon,
             contentDescription = contentDescription,
-            size = 22.dp,
-            tint = Color.White,
+            tint = BilumeFixedColors.PlayerChrome,
         )
     }
 }
@@ -1171,37 +1457,19 @@ private fun PlayerErrorOverlay(
     modifier: Modifier = Modifier,
 ) {
     val message = state.error.toUiMessage()
-    Column(
-        modifier = modifier
-            .padding(16.dp)
-            .background(Color.Black.copy(alpha = 0.6f), MaterialTheme.shapes.medium)
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = message.title,
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = Color.White,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = message.description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = 0.85f),
-            textAlign = TextAlign.Center,
-        )
-        if (message.nextAction == UiNextAction.Login || state.error.isLoginRelated() || message.canRetry) {
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (message.nextAction == UiNextAction.Login || state.error.isLoginRelated()) {
-                    PlayerPillButton(text = "登录", onClick = actions.onLogin)
-                }
-                if (message.canRetry) {
-                    PlayerPillButton(text = "重试", onClick = actions.onRetry)
-                }
-            }
-        }
-    }
+    val loginAction = message.nextAction == UiNextAction.Login || state.error.isLoginRelated()
+    BilumeStateMessage(
+        state = message.toBilumeState(canRetry = loginAction || message.canRetry),
+        onRetry = if (loginAction) {
+            actions.onLogin
+        } else if (message.canRetry) {
+            actions.onRetry
+        } else {
+            null
+        },
+        retryLabel = if (loginAction) "登录" else "重试",
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -1212,14 +1480,14 @@ private fun PlayerEndedOverlay(
     Column(
         modifier = modifier
             .padding(16.dp)
-            .background(Color.Black.copy(alpha = 0.6f), MaterialTheme.shapes.medium)
+            .background(BilumeFixedColors.PlayerControlContainer, MaterialTheme.shapes.medium)
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = "播放结束",
             style = MaterialTheme.typography.titleMediumEmphasized,
-            color = Color.White,
+            color = BilumeFixedColors.PlayerChrome,
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1231,8 +1499,8 @@ private fun PlayerEndedOverlay(
 
 @Composable
 private fun GestureFeedback(
-    hud: androidx.compose.runtime.State<GestureHud?>,
-    preview: androidx.compose.runtime.State<SeekPreview?>,
+    hud: State<GestureHud?>,
+    preview: State<SeekPreview?>,
     modifier: Modifier = Modifier,
 ) {
     val currentHud = hud.value
@@ -1245,13 +1513,13 @@ private fun GestureFeedback(
     } ?: return
     Surface(
         modifier = modifier,
-        color = Color.Black.copy(alpha = 0.65f),
+        color = BilumeFixedColors.PlayerControlContainer,
         shape = MaterialTheme.shapes.medium,
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.titleMediumEmphasized.copy(fontFeatureSettings = "tnum"),
-            color = Color.White,
+            color = BilumeFixedColors.PlayerChrome,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
     }
@@ -1275,7 +1543,6 @@ private fun SubtitleOverlay(
             if (cue != null) cue = null
             return@LaunchedEffect
         }
-        // 暂停 seek 或暂停切轨时也要按当前位置更新；不依赖播放状态，也不使用每帧轮询。
         subtitleCueFlow(index, positionMs).collect { next ->
             if (next != cue) cue = next
         }

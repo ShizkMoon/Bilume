@@ -9,18 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,30 +28,31 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeIconButton
+import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.bilumeFocusBorder
 import kotlin.math.abs
 
 /**
  * 自定义播放倍速面板：滑块按 0.05 步进调整，拖动时大数字跟随草稿，松手后提交；
  * 另提供常用倍速预设与 1x 重置。
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VideoSpeedSheet(
     currentSpeed: Float,
     onSpeedChange: (Float) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    isWide: Boolean = false,
 ) {
-    val sheetState = rememberModalBottomSheetState()
     var draft by remember(currentSpeed) { mutableFloatStateOf(currentSpeed) }
     val selectedPreset = playbackSpeedOptions.firstOrNull { abs(it - draft) < 0.005f }
 
-    ModalBottomSheet(
+    BilumePaneSheet(
+        isWide = isWide,
         onDismissRequest = onDismiss,
         modifier = modifier,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -128,6 +125,7 @@ fun VideoSpeedSheet(
                     steps = 29,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bilumeFocusBorder(MaterialTheme.shapes.small)
                         .semantics { contentDescription = "播放速度" },
                 )
                 Row(
@@ -164,7 +162,8 @@ fun VideoSpeedSheet(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp),
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .bilumeFocusBorder(MaterialTheme.shapes.medium),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             ) {
                                 Text(
@@ -188,7 +187,9 @@ fun VideoSpeedSheet(
                         onSpeedChange(1f)
                     },
                     shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.medium),
                 ) {
                     Text(
                         text = "重置为 1x",

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -49,10 +50,9 @@ import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
-import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.rememberBilumeWidthClass
-import app.bilume.core.model.Comment
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoPage
 import app.bilume.core.model.VideoSummary
@@ -82,50 +82,57 @@ fun VideoInfoSection(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalPadding, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = detail.title,
-            style = MaterialTheme.typography.titleLargeEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
-        VideoStatsRow(detail = detail)
-        val meta = listOfNotNull(
-            formatDate(detail.publishedAtSec),
-            detail.categoryName.takeIf { it.isNotBlank() },
-            detail.bvid,
-        ).joinToString(" · ")
-        Text(
-            text = meta,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (detail.pages.size > 1) {
-            VideoPagesRow(
-                pages = detail.pages,
-                selectedCid = uiState.selectedCid,
-                selectedPage = uiState.selectedPage,
-                onPageSelected = onPageSelected,
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = detail.title,
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
+            VideoStatsRow(detail = detail)
+            val meta = listOfNotNull(
+                formatDate(detail.publishedAtSec),
+                detail.categoryName.takeIf { it.isNotBlank() },
+                detail.bvid,
+            ).joinToString(" · ")
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (detail.pages.size > 1) {
+                VideoPagesRow(
+                    pages = detail.pages,
+                    selectedCid = uiState.selectedCid,
+                    selectedPage = uiState.selectedPage,
+                    onPageSelected = onPageSelected,
+                )
+            }
+            VideoUpRow(
+                detail = detail,
+                followerCount = uiState.upActionState.followerCount,
+                followed = uiState.upActionState.followed,
+                onUserClick = onUserClick,
+                onToggleFollow = onToggleFollow,
+            )
+            VideoActionBar(
+                uiState = uiState,
+                onToggleLike = onToggleLike,
+                onAddCoin = onAddCoin,
+                onToggleFavorite = onToggleFavorite,
+                onForward = onForward,
+                onShare = onShare,
+            )
+            VideoDescriptionSection(description = detail.description)
         }
-        VideoUpRow(
-            detail = detail,
-            followerCount = uiState.upActionState.followerCount,
-            followed = uiState.upActionState.followed,
-            onUserClick = onUserClick,
-            onToggleFollow = onToggleFollow,
-        )
-        VideoActionBar(
-            uiState = uiState,
-            onToggleLike = onToggleLike,
-            onAddCoin = onAddCoin,
-            onToggleFavorite = onToggleFavorite,
-            onForward = onForward,
-            onShare = onShare,
-        )
-        VideoDescriptionSection(description = detail.description)
     }
 }
 
@@ -135,12 +142,12 @@ private fun VideoStatsRow(detail: VideoDetail) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             text = "播放 ${formatCount(stat.viewCount)}",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             text = "弹幕 ${formatCount(stat.danmakuCount)}",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -174,6 +181,7 @@ private fun VideoPagesRow(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
                         .semantics { contentDescription = "第 ${page.page} P ${page.title}" },
                 ) {
                     Text(
@@ -203,6 +211,7 @@ private fun VideoUpRow(
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp)
+                .bilumeFocusBorder(MaterialTheme.shapes.medium)
                 .clickable { onUserClick(detail.up.mid) }
                 .semantics(mergeDescendants = true) {
                     contentDescription =
@@ -243,7 +252,7 @@ private fun VideoUpRow(
                     }
                     Text(
                         text = "${formatCount(followerCount.toLong())} 粉丝",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -383,6 +392,7 @@ private fun VideoActionItem(
             .then(pressScale)
             .clip(shape)
             .background(containerColor)
+            .bilumeFocusBorder(shape)
             .then(interactionModifier)
             .semantics(mergeDescendants = true) {
                 contentDescription = if (countLabel != null) "$label $countLabel" else label
@@ -415,7 +425,7 @@ private fun VideoActionItem(
             if (countLabel != null) {
                 Text(
                     text = countLabel,
-                    style = MaterialTheme.typography.labelSmallEmphasized,
+                    style = MaterialTheme.typography.labelSmallEmphasized.copy(fontFeatureSettings = "tnum"),
                     color = contentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -448,116 +458,13 @@ private fun VideoDescriptionSection(description: String) {
             onClick = { expanded = !expanded },
             modifier = Modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .bilumeFocusBorder(MaterialTheme.shapes.medium)
                 .semantics { contentDescription = if (expanded) "收起简介" else "展开简介" },
         ) {
             Text(
                 text = if (expanded) "收起简介" else "展开简介",
                 style = MaterialTheme.typography.labelLargeEmphasized,
             )
-        }
-    }
-}
-
-/** 评论预览：最多 5 条，点击“查看全部”打开评论子页。 */
-@Composable
-fun VideoCommentsPreviewSection(
-    uiState: VideoUiState,
-    onOpenComments: () -> Unit,
-    onRetry: () -> Unit,
-    onLike: (Comment) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val horizontalPadding = rememberBilumeWidthClass().horizontalPadding
-    val detail = uiState.detail
-    val replyCount = detail?.stat?.replyCount ?: 0L
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = horizontalPadding, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "评论 ${formatCount(replyCount)}",
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = onOpenComments,
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .semantics { contentDescription = "查看全部评论" },
-            ) {
-                Text(
-                    text = "查看全部",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                )
-            }
-        }
-        val error = uiState.commentsPreviewError
-        when {
-            uiState.commentsPreviewLoading && uiState.commentsPreview.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BilumeLoading()
-                }
-            }
-            error != null && uiState.commentsPreview.isEmpty() -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = error.title,
-                        style = MaterialTheme.typography.titleSmallEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = error.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    BilumeButton(
-                        text = "重试",
-                        onClick = onRetry,
-                        style = BilumeButtonStyle.Secondary,
-                        icon = BilumeIcons.Refresh,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    )
-                }
-            }
-            uiState.commentsPreview.isEmpty() -> {
-                Text(
-                    text = "还没有评论，来抢沙发吧",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
-            }
-            else -> {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    uiState.commentsPreview.take(5).forEach { comment ->
-                        androidx.compose.runtime.key(comment.rpid) {
-                            VideoCommentRow(
-                                comment = comment,
-                                onLike = onLike,
-                                showReplies = false,
-                                maxContentLines = 3,
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

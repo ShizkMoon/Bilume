@@ -49,11 +49,12 @@ class VideoModelsTest {
     @Test
     fun `quality options gate high qualities behind login`() {
         val locked = qualityOptions.filter { it.requiresLogin }.map { it.quality }
-        assertEquals(listOf(VideoQuality.P1080Plus, VideoQuality.P4K), locked)
+        assertEquals(listOf(VideoQuality.P1080, VideoQuality.P1080Plus, VideoQuality.P4K), locked)
         assertEquals("1080P", qualityLabel(VideoQuality.P1080))
         assertEquals("4K", qualityLabel(VideoQuality.P4K))
+        assertEquals("画质 自动", qualityLabel(VideoQuality.Auto))
         assertEquals("HEVC", codecLabel(CodecPreference.Hevc))
-        assertEquals("自动", codecLabel(CodecPreference.Auto))
+        assertEquals("编码 自动", codecLabel(CodecPreference.Auto))
     }
 
     @Test

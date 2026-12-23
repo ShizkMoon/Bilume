@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -124,7 +124,6 @@ private val PREVIEW_UI_STATE = VideoUiState(
     ),
     upActionState = ActionState(followerCount = 88_000),
     isLoggedIn = true,
-    commentsPreview = listOf(PREVIEW_COMMENT),
     timelineMarks = listOf(
         TimelineMark(
             startMs = 0L,
@@ -225,22 +224,30 @@ private fun VideoPlayerPreview() {
     }
 }
 
-@Preview(name = "Video comments", widthDp = 412, heightDp = 640, showBackground = true)
+@Preview(name = "Video comments page", widthDp = 412, heightDp = 640, showBackground = true)
 @Composable
 private fun VideoCommentsPreview() {
     BilumeTheme {
-        Box(
+        VideoCommentsPage(
+            state = CommentSheetUiState(
+                visible = true,
+                items = listOf(PREVIEW_COMMENT),
+                initialized = true,
+            ),
+            isLoggedIn = true,
+            upAuthorMid = PREVIEW_UP.mid,
+            onSortChange = {},
+            onRefresh = {},
+            onLoadMore = {},
+            onDraftChange = {},
+            onSend = {},
+            onLike = {},
+            onReplyTarget = {},
+            onLogin = {},
+            listState = rememberLazyListState(),
             modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(vertical = 12.dp),
-        ) {
-            VideoCommentsPreviewSection(
-                uiState = PREVIEW_UI_STATE,
-                onOpenComments = {},
-                onRetry = {},
-                onLike = {},
-            )
-        }
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
+        )
     }
 }

@@ -15,12 +15,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +35,7 @@ import app.bilume.core.common.formatCount
 import app.bilume.core.common.formatRelativeTime
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.Comment
 import app.bilume.core.model.Reply
 import app.bilume.core.ui.RichText
@@ -47,9 +54,13 @@ fun VideoCommentRow(
     modifier: Modifier = Modifier,
     onReply: ((Comment) -> Unit)? = null,
     showReplies: Boolean = false,
-    maxContentLines: Int = Int.MAX_VALUE,
+    maxContentLines: Int = 6,
+    isUpAuthor: Boolean = false,
 ) {
     val nowSec = remember { System.currentTimeMillis() / 1000L }
+    var expanded by rememberSaveable(comment.rpid) { mutableStateOf(false) }
+    var canExpand by remember(comment.rpid) { mutableStateOf(false) }
+    val collapsedLines = maxContentLines.coerceAtLeast(1)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -78,12 +89,20 @@ fun VideoCommentRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (isUpAuthor) {
+                    Spacer(Modifier.width(8.dp))
+                    CommentTonalLabel(
+                        text = "UP",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
                 if (comment.isPinned) {
                     Spacer(Modifier.width(8.dp))
-                    Text(
+                    CommentTonalLabel(
                         text = "置顶",
-                        style = MaterialTheme.typography.labelSmallEmphasized,
-                        color = MaterialTheme.colorScheme.primary,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -98,9 +117,32 @@ fun VideoCommentRow(
                 text = comment.content,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = maxContentLines,
+                maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
                 overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    if (!expanded && result.hasVisualOverflow && !canExpand) {
+                        canExpand = true
+                    }
+                },
             )
+            if (canExpand || expanded) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                        .semantics {
+                            contentDescription = if (expanded) "收起评论" else "展开评论"
+                        },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = if (expanded) "收起" else "展开",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
             if (showReplies && comment.replies.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     comment.replies.take(2).forEach { reply ->
@@ -118,6 +160,7 @@ fun VideoCommentRow(
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
                         .semantics {
                             contentDescription = if (liked) {
                                 "取消点赞，当前 ${comment.likeCount} 赞"
@@ -154,6 +197,7 @@ fun VideoCommentRow(
                         shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .bilumeFocusBorder(MaterialTheme.shapes.medium)
                             .semantics { contentDescription = "回复 ${comment.author.name}" },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     ) {
@@ -165,6 +209,26 @@ fun VideoCommentRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CommentTonalLabel(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmallEmphasized,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            maxLines = 1,
+        )
     }
 }
 
