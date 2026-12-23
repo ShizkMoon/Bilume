@@ -6,6 +6,17 @@
 - 验证期间仓库前进：main HEAD 于 15:29 变为 `f6d4eaf`（laneE 表现层点睛）。本报告截图全部来自 `1297b8e` 安装包；对阻断级问题另在 `f6d4eaf` 重新 `installDebug` 复测一次（见 §1）。
 - 设备环境：测试全程未登录访客态；compact 组为 1080×2400 @420dpi，宽屏组为 1800×2560 @320dpi（900dp），另补拍 800dp（1600×2560）、840dp（1680×2560）、1600dp（3200×2560）。
 
+## 修复追踪（后续提交）
+
+| 残留项 | 处置 | 提交 | 复测截图 |
+|---|---|---|---|
+| P0 compact 底栏只渲染「首页」 | `AppScaffold.kt` ShortBar 恢复 `Row + weight(1f)` 包裹 | `bffe765` | `shots-after/home-compact-fixed.png`（5 项中文标签齐全） |
+| P1 200% 字号视频底栏「倍速 1x」消失 | `PlayerPane.kt` 按实测文字宽度判定内联或收入「更多」；非 compact 形态固定内联；首帧宽度为 0 回退旧判断 | `d7569f9` | `shots-after/video-font200-chrome-fixed.png`、`video-font100-fixed.png` |
+| P1 200% 字号操作条计数被固定高度裁切 | `VideoDetailContent.kt` 计数容器改 `heightIn(min = 16.dp)`，操作条 Row 改顶部对齐 | `d7569f9` | `shots-after/video-font200-info-fixed.png` |
+| P2 推荐 Tab 空态无行动按钮 | `VideoScreen.kt` 空态补「刷新」→ `VideoViewModel.refreshRelated()`（只刷新推荐，不重载播放、不动进度，失败走 snackbar） | `d7569f9` | `shots-after/review-recommend.png`、`video-recommend-fixed.png` |
+| P2 旧 `video-recommend-fixed.png` 疑似双栏残影 | 为点击后动画中间帧，非回归；稳态见 `review-recommend.png` | — | — |
+| 未验证项（登录态/读屏/键盘焦点/预测返回/Reduce Motion 动效） | 仍待人工或后续录屏 | — | — |
+
 ## 结论
 
 v3 视频结构（固定播放器 + 简介/评论/推荐分页、双栏右栏宽度、全屏返回顺序）、门禁文案去工程词、搜索空态行动、设置分段控件、深色与 200% 字号大部分命中。
