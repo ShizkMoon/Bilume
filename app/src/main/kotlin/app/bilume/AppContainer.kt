@@ -31,20 +31,28 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
+
+private const val WARM_UP_MAX_ATTEMPTS = 2
+private const val AUTH_RESTORE_READY_TIMEOUT_MS = 3_000L
+private const val AUTH_STATE_PUBLISH_TIMEOUT_MS = 500L
 
 /**
  * Decides when an auth-state change must trigger local user-data cleanup.
@@ -145,6 +153,24 @@ class AppContainer(context: Context) {
                     }
                 }
             },
+            capabilitiesProvider = {
+                val capabilities = app.bilume.core.player.media3.DevicePlaybackCapabilities.resolve(appContext)
+                app.bilume.core.data.playback.DecoderCapabilities(
+                    avcHardware = capabilities.avcHardware,
+                    hevcHardware = capabilities.hevcHardware,
+                    av1Hardware = capabilities.av1Hardware,
+                    vp9Hardware = capabilities.vp9Hardware,
+                    avcDecodeSupported = capabilities.avcDecodeSupported,
+                    hevcDecodeSupported = capabilities.hevcDecodeSupported,
+                    vp9DecodeSupported = capabilities.vp9DecodeSupported,
+                    av1DecodeSupported = capabilities.av1DecodeSupported,
+                    maxVideoWidth = capabilities.maxVideoWidth,
+                    maxVideoHeight = capabilities.maxVideoHeight,
+                    maxVideoBitrate = capabilities.maxVideoBitrate,
+                    maxVideoFrameRate = capabilities.maxVideoFrameRate,
+                    hdrSupported = capabilities.hdrSupported,
+                )
+            },
         ).also { created -> created.observeClearRequests(applicationScope) }
     }
     val repositories: DataRepositories by repositoriesDelegate
@@ -182,14 +208,62 @@ class AppContainer(context: Context) {
     }
     val videoDependencies: VideoDependencies by videoDependenciesDelegate
 
+    private val authRefreshTriggered = AtomicBoolean(false)
+
+    // Restore runs as its own background job so the ready wait can time out without cancelling
+    // a restore that is already publishing cached or authenticated state.
+    private val authRestoreJob: Job by lazy {
+        applicationScope.launch {
+            try {
+                val repository = authRepository
+                repository.restore()
+                val restored = repository.authState.value
+                withTimeoutOrNull(AUTH_STATE_PUBLISH_TIMEOUT_MS) {
+                    authState.first { it == restored }
+                }
+                if (repository.authState.value is AuthState.LoggedIn) {
+                    triggerAuthRefresh(repository)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Failure keeps the lightweight Unknown/Guest fallback and never blocks ready.
+            }
+        }
+    }
+
     private val bootstrap = BootstrapCoordinator(
         scope = applicationScope,
         steps = listOf(
-            { settingsRepository },
-            { network },
-            { authRepository },
-            { repositories },
-            { imageLoader },
+            BootstrapStep(name = "settings", maxAttempts = WARM_UP_MAX_ATTEMPTS) { settingsRepository },
+            BootstrapStep(name = "network", maxAttempts = WARM_UP_MAX_ATTEMPTS) { network },
+            BootstrapStep(name = "database", maxAttempts = WARM_UP_MAX_ATTEMPTS) { database },
+            BootstrapStep(
+                name = "authRepository",
+                dependsOn = setOf("network"),
+                maxAttempts = WARM_UP_MAX_ATTEMPTS,
+            ) { authRepository },
+            BootstrapStep(
+                name = "repositories",
+                dependsOn = setOf("settings", "network", "database"),
+                maxAttempts = WARM_UP_MAX_ATTEMPTS,
+            ) { repositories },
+            BootstrapStep(
+                name = "imageLoader",
+                dependsOn = setOf("network"),
+                maxAttempts = WARM_UP_MAX_ATTEMPTS,
+            ) { imageLoader },
+            BootstrapStep(
+                name = "authRestore",
+                dependsOn = setOf("authRepository"),
+                execute = {
+                    // Wait for restore so the first ready UI already reflects the local session,
+                    // but cap the wait so a slow network never keeps the bootstrap shell forever.
+                    withTimeoutOrNull(AUTH_RESTORE_READY_TIMEOUT_MS) {
+                        authRestoreJob.join()
+                    }
+                },
+            ),
         ),
     )
 
@@ -205,6 +279,19 @@ class AppContainer(context: Context) {
     /** Starts heavy subsystem warm-up once; safe to call from the main thread. */
     fun warmUp() {
         bootstrap.start()
+    }
+
+    private fun triggerAuthRefresh(repository: AuthRepository) {
+        if (!authRefreshTriggered.compareAndSet(false, true)) return
+        applicationScope.launch {
+            try {
+                repository.refreshCookieIfNeeded()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Restore already published the cached state; refresh failures stay non-fatal.
+            }
+        }
     }
 
     private fun observeLogoutCleanup(repository: AuthRepository) {

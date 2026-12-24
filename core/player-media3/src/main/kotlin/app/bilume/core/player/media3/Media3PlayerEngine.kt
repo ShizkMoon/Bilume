@@ -3,6 +3,7 @@
 package app.bilume.core.player.media3
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -23,6 +24,7 @@ import app.bilume.core.player.PlayerState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * 供 Compose 表面读取底层 Media3 [Player] 的内部通道。
@@ -37,17 +39,33 @@ internal interface Media3PlayerAccess {
  * Media3 播放器引擎（docs/player-engine.md §2、§4、§6）。
  *
  * - 每个实例独占一个 [ExoPlayer]、MediaSource 工厂与 256 MB 磁盘缓存；
- * - 构造、事件回调与公开方法都在主线程执行；后台调用会投递到主线程；
- * - [load] 支持 DASH（本地 MPD 文件或 URI）与渐进流，`Unavailable` 直接进入错误态；
+ * - 构造、事件回调与公开方法都在主线程执行；后台调用会投递到主线程，缓存初始化与
+ *   MPD 清单解析/写盘投递到 [Media3Io]；
+ * - [load] 支持 DASH（本地 MPD 文件或 URI）、渐进流与外源 HLS 流，`Unavailable` 直接进入错误态；
+ * - 渐进流与 HLS 的自定义请求头逐媒体生效，并共用 OkHttp + 缓存传输层；准备/播放失败沿用
+ *   [Media3ErrorMapper] 的现有错误类型映射；
  * - 不自动播放，只有调用方传入 `playWhenReady = true` 或调用 [play] 才播放；
  * - [release] 幂等，关闭播放器、缓存与内部创建的 [CdnClient]。
  */
-class Media3PlayerEngine(
+class Media3PlayerEngine internal constructor(
     context: Context,
-    config: Media3PlayerConfig = Media3PlayerConfig(),
-    cdnClient: CdnClient? = null,
-    cacheDirectory: File? = null,
+    config: Media3PlayerConfig,
+    cdnClient: CdnClient?,
+    cacheDirectory: File?,
+    io: Media3Io,
 ) : PlayerEngine, BilumePlayerSurface, Media3PlayerAccess {
+    constructor(
+        context: Context,
+        config: Media3PlayerConfig = Media3PlayerConfig(),
+        cdnClient: CdnClient? = null,
+        cacheDirectory: File? = null,
+    ) : this(
+        context = context,
+        config = config,
+        cdnClient = cdnClient,
+        cacheDirectory = cacheDirectory,
+        io = Media3Io.create(),
+    )
 
     private val applicationContext: Context = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -88,6 +106,8 @@ class Media3PlayerEngine(
     private var reachedReady: Boolean = false
     private var cleanedUp: Boolean = false
     private var tickerRunning: Boolean = false
+    private var loadGeneration: Long = 0L
+    private var pendingDashManifest: Boolean = false
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -116,6 +136,7 @@ class Media3PlayerEngine(
             cdnClient = client,
             cacheDirectory = cacheDirectory
                 ?: Media3PlayerFactory.defaultCacheDirectory(applicationContext),
+            io = io,
         )
         player = runtime.player
         playerListener = createPlayerListener()
@@ -147,27 +168,132 @@ class Media3PlayerEngine(
     override fun load(media: PlayableMedia, startPositionMs: Long, playWhenReady: Boolean) {
         onMain {
             val start = startPositionMs.coerceAtLeast(0L)
+            val generation = ++loadGeneration
+            pendingDashManifest = false
             when (media) {
                 is PlayableMedia.Unavailable -> failLoad(media.error, start)
-                is PlayableMedia.Dash -> {
-                    val source = resolveSource(media)
-                    if (source == null) {
-                        failLoad(Media3ErrorMapper.manifestError(), start)
-                    } else {
-                        applySource(source, start, playWhenReady)
-                    }
-                }
+                is PlayableMedia.Dash -> loadDash(media, start, playWhenReady, generation)
+                is PlayableMedia.Progressive -> loadImmediate(media, start, playWhenReady)
+                is PlayableMedia.Hls -> loadImmediate(media, start, playWhenReady)
+            }
+        }
+    }
 
-                is PlayableMedia.Progressive -> {
-                    val source = resolveSource(media)
-                    if (source == null) {
-                        failLoad(Media3ErrorMapper.manifestError(), start)
+    private fun loadImmediate(
+        media: PlayableMedia,
+        startPositionMs: Long,
+        playWhenReady: Boolean,
+    ) {
+        val source = resolveSource(media)
+        if (source == null) {
+            failLoad(Media3ErrorMapper.manifestError(), startPositionMs)
+        } else {
+            applySource(source, startPositionMs, playWhenReady)
+        }
+    }
+
+    /**
+     * DASH 清单解析与写盘都放到 [Media3Io] 后台；期间保持 Preparing，完成后仅在未被新 load
+     * 取代时装配源。解析/写盘或装配失败时按约定回退 progressive，仍不可用则进入 manifest 错误。
+     */
+    private fun loadDash(
+        media: PlayableMedia.Dash,
+        startPositionMs: Long,
+        playWhenReady: Boolean,
+        generation: Long,
+    ) {
+        beginPendingDashLoad(startPositionMs)
+        try {
+            runtime.io.submit {
+                val uri = try {
+                    when (val target = manifestStore.inspect(media.manifestXml, media.cacheKey)) {
+                        is Media3DashManifestStore.Target.Ready -> target.uri
+                        is Media3DashManifestStore.Target.WriteFile -> manifestStore.write(target)
+                    }
+                } catch (exception: Exception) {
+                    Log.w(
+                        MEDIA3_LOG_TAG,
+                        "Failed to inspect or write Dash manifest: ${exception.javaClass.simpleName}",
+                    )
+                    null
+                }
+                mainHandler.post {
+                    if (released || generation != loadGeneration) return@post
+                    pendingDashManifest = false
+                    if (uri == null) {
+                        applyFallbackOrFail(media, startPositionMs, playWhenReady)
                     } else {
-                        applySource(source, start, playWhenReady)
+                        val source = createDashSourceOrNull(media, uri)
+                        if (source == null) {
+                            applyFallbackOrFail(media, startPositionMs, playWhenReady)
+                        } else {
+                            applySource(source, startPositionMs, playWhenReady)
+                        }
                     }
                 }
             }
+        } catch (exception: RejectedExecutionException) {
+            Log.w(
+                MEDIA3_LOG_TAG,
+                "Media3 IO rejected Dash manifest load: " + exception.javaClass.simpleName,
+            )
+            pendingDashManifest = false
+            applyFallbackOrFail(media, startPositionMs, playWhenReady)
         }
+    }
+
+    private fun beginPendingDashLoad(startPositionMs: Long) {
+        fatalError = null
+        reachedReady = false
+        pendingDashManifest = true
+        durationMsValue = 0L
+        player.stop()
+        player.playWhenReady = false
+        player.clearMediaItems()
+        publishPosition(startPositionMs)
+        publishState(PlayerState.Preparing)
+        updateTicker(false)
+    }
+
+    private fun createDashSourceOrNull(media: PlayableMedia.Dash, uri: Uri): MediaSource? {
+        return try {
+            val item = MediaItem.Builder()
+                .setUri(uri)
+                .setMimeType(media.mimeType.ifBlank { PlayableMedia.DASH_MIME_TYPE })
+                .setMediaId(media.cacheKey)
+                .build()
+            runtime.dashSourceFactory.createMediaSource(item)
+        } catch (exception: Exception) {
+            Log.w(
+                MEDIA3_LOG_TAG,
+                "Failed to build Dash MediaSource: ${exception.javaClass.simpleName}",
+            )
+            null
+        }
+    }
+
+    private fun applyFallbackOrFail(
+        media: PlayableMedia.Dash,
+        startPositionMs: Long,
+        playWhenReady: Boolean,
+    ) {
+        val fallback = media.fallback
+        if (fallback != null) {
+            val source = try {
+                createProgressiveSource(fallback)
+            } catch (exception: Exception) {
+                Log.w(
+                    MEDIA3_LOG_TAG,
+                    "Failed to build fallback MediaSource: ${exception.javaClass.simpleName}",
+                )
+                null
+            }
+            if (source != null) {
+                applySource(source, startPositionMs, playWhenReady)
+                return
+            }
+        }
+        failLoad(Media3ErrorMapper.manifestError(), startPositionMs)
     }
 
     override fun play() {
@@ -282,8 +408,9 @@ class Media3PlayerEngine(
     private fun resolveSource(media: PlayableMedia): MediaSource? {
         return try {
             when (media) {
-                is PlayableMedia.Dash -> createDashSource(media)
                 is PlayableMedia.Progressive -> createProgressiveSource(media)
+                is PlayableMedia.Hls -> createHlsSource(media)
+                is PlayableMedia.Dash -> null
                 is PlayableMedia.Unavailable -> null
             }
         } catch (exception: Exception) {
@@ -291,39 +418,31 @@ class Media3PlayerEngine(
                 MEDIA3_LOG_TAG,
                 "Failed to build MediaSource: ${exception.javaClass.simpleName}",
             )
-            val fallback = (media as? PlayableMedia.Dash)?.fallback ?: return null
-            try {
-                createProgressiveSource(fallback)
-            } catch (fallbackException: Exception) {
-                Log.w(
-                    MEDIA3_LOG_TAG,
-                    "Failed to build fallback MediaSource: ${fallbackException.javaClass.simpleName}",
-                )
-                null
-            }
+            null
         }
-    }
-
-    private fun createDashSource(media: PlayableMedia.Dash): MediaSource {
-        val uri = manifestStore.resolveUri(media.manifestXml, media.cacheKey)
-        val item = MediaItem.Builder()
-            .setUri(uri)
-            .setMimeType(media.mimeType.ifBlank { PlayableMedia.DASH_MIME_TYPE })
-            .setMediaId(media.cacheKey)
-            .build()
-        return runtime.dashSourceFactory.createMediaSource(item)
     }
 
     private fun createProgressiveSource(media: PlayableMedia.Progressive): MediaSource {
         require(media.videoUrl.isNotBlank()) { "Progressive videoUrl must not be blank" }
-        val videoSource = runtime.progressiveSourceFactory.createMediaSource(
+        val sourceFactory = runtime.progressiveSourceFactory(media.headers)
+        val videoSource = sourceFactory.createMediaSource(
             MediaItem.Builder().setUri(media.videoUrl).build(),
         )
         val audioUrl = media.audioUrl?.takeIf { it.isNotBlank() } ?: return videoSource
-        val audioSource = runtime.progressiveSourceFactory.createMediaSource(
+        val audioSource = sourceFactory.createMediaSource(
             MediaItem.Builder().setUri(audioUrl).build(),
         )
         return MergingMediaSource(videoSource, audioSource)
+    }
+
+    /**
+     * 外源 HLS 流与 DASH/渐进流共用 OkHttp + 缓存 + 请求头工厂；
+     * [PlayableMedia.Hls.headers] 按媒体隔离，清单与分片失败仍由 [handlePlayerError] 映射。
+     */
+    private fun createHlsSource(media: PlayableMedia.Hls): MediaSource {
+        require(media.url.isNotBlank()) { "HLS url must not be blank" }
+        return runtime.hlsSourceFactory(media.headers)
+            .createMediaSource(MediaItem.fromUri(media.url))
     }
 
     private fun applySource(
@@ -333,6 +452,7 @@ class Media3PlayerEngine(
     ) {
         fatalError = null
         reachedReady = false
+        pendingDashManifest = false
         durationMsValue = 0L
         try {
             player.setMediaSource(source, startPositionMs)
@@ -355,6 +475,7 @@ class Media3PlayerEngine(
     private fun failLoad(error: AppError, positionMs: Long) {
         fatalError = error
         reachedReady = false
+        pendingDashManifest = false
         durationMsValue = 0L
         player.stop()
         player.clearMediaItems()
@@ -366,6 +487,7 @@ class Media3PlayerEngine(
     private fun handlePlayerError(error: PlaybackException) {
         val mapped = Media3ErrorMapper.map(error)
         fatalError = mapped
+        pendingDashManifest = false
         updateTicker(false)
         publishState(PlayerState.Error(mapped))
     }
@@ -373,6 +495,11 @@ class Media3PlayerEngine(
     private fun syncState() {
         if (released) {
             updateTicker(false)
+            return
+        }
+        if (pendingDashManifest) {
+            updateTicker(false)
+            publishState(PlayerState.Preparing)
             return
         }
         val error = fatalError
@@ -483,6 +610,7 @@ class Media3PlayerEngine(
         if (cleanedUp) return
         cleanedUp = true
         attached = false
+        pendingDashManifest = false
         stopTicker()
         player.removeListener(playerListener)
         try {

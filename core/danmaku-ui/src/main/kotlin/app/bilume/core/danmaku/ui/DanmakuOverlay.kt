@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -41,10 +40,11 @@ import kotlinx.coroutines.isActive
  * - 暂停：退出帧循环，每 120ms 轮询位置；位置变化（seek）才写入状态并触发一次重绘。
  * - 尺寸/字幕区：`onSizeChanged` 与 [bottomReservePx] 变化时用
  *   [DanmakuOverlayLayout.computeViewport] 重建视口，由引擎重置轨道并从当前位置重新调度。
- * - 测量：每帧最多新测量 12 条（降级时 8/4 条）；布局缓存上限 1500，键为
- *   `(content, fontSizePx)`，颜色/透明度/阴影只在绘制参数中传入。
- * - 降级：绘制耗时持续超标时依次关闭阴影、降低每帧新测量条数（[DanmakuQualityPolicy]），
- *   不改变时间与速度。
+ * - 测量：会话与绘制共享同一份文本度量缓存（[ComposeDanmakuTextMetrics]），宽度直接取自
+ *   布局测量结果，同一 `(content, fontSizePx)` 每帧只测一次；每帧新测量条数由会话按质量
+ *   级别控制（12/8/4 条），LRU 上限 4096 条；颜色/透明度/阴影只在绘制参数中传入。
+ * - 降级：绘制耗时持续超标时依次关闭阴影、降低每帧新测量条数、生成上限与活跃上限
+ *   （[DanmakuQualityPolicy] 驱动 [DanmakuSession.setQualityLevel]），不改变时间与速度。
  * - 裁剪：只在 Canvas 范围内绘制；换行符在测量前替换为空格，超宽文本由引擎按 `w > W` 调度。
  *
  * @param session 弹幕会话；分段载入、过滤与 pool 规则由会话/引擎处理。
@@ -119,11 +119,9 @@ private fun DanmakuOverlayInternal(
             fontFamily = fontFamily,
         )
     }
-    val layoutCache = remember(measurer) {
-        DanmakuLayoutCache<TextLayoutResult>(
-            measure = { content, fontSizePx -> measurer.measureLayout(content, fontSizePx) },
-        )
-    }
+    val fallbackMetrics = remember(measurer) { ComposeDanmakuTextMetrics(measurer) }
+    val sessionMetrics = session.textMetrics as? ComposeDanmakuTextMetrics
+    val metrics = sessionMetrics ?: fallbackMetrics
     val quality = remember { DanmakuQualityPolicy() }
     val textShadow = remember {
         Shadow(
@@ -199,18 +197,20 @@ private fun DanmakuOverlayInternal(
             session.frameAt(sessionClock, viewport, config)
             return@Canvas
         }
+        session.setQualityLevel(quality.level)
         val effectiveConfig = quality.effectiveConfig(config)
         val frame = session.frameAt(sessionClock, viewport, effectiveConfig)
         val frameStartNanos = System.nanoTime()
         val shadow = if (effectiveConfig.shadow) textShadow else null
+        // 共享会话度量时预算已由 frameAt 在首次测量前重置；回退度量在此重置。
+        if (sessionMetrics == null) metrics.beginFrame(quality.measurementBudget)
         clipRect(left = 0f, top = 0f, right = size.width, bottom = size.height) {
-            layoutCache.beginFrame(quality.measurementBudget)
             val items = frame.items
             var index = 0
             val count = items.size
             while (index < count) {
                 val item = items[index]
-                val layout = layoutCache.getOrMeasure(item.content, item.fontSizePx)
+                val layout = metrics.layoutFor(item.content, item.fontSizePx)
                 if (layout != null) {
                     drawText(
                         textLayoutResult = layout,

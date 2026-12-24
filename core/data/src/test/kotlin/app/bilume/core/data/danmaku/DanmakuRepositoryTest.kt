@@ -2,10 +2,14 @@ package app.bilume.core.data.danmaku
 
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.data.support.TestDispatcherProvider
 import app.bilume.core.data.support.fakeBiliApi
 import app.bilume.core.data.support.testDispatchers
 import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuMode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -150,6 +154,107 @@ class DanmakuRepositoryTest {
         assertNotNull(repository.cached(5L, 8))
         repository.clear(5L)
         assertTrue(repository.cachedSegments(5L).isEmpty())
+    }
+
+    @Test
+    fun cache_expiresSegmentsAfterTtl_andRefetches() = runTest {
+        val dispatchers = testDispatchers()
+        var nowMs = 10_000L
+        var calls = 0
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to {
+                    calls++
+                    AppResult.Success(
+                        encodeSegment(listOf(Triple(calls.toLong(), 100, "v$calls"))),
+                    )
+                },
+            ),
+        )
+        val repository = DanmakuRepository(
+            api = api,
+            scope = backgroundScope,
+            dispatcherProvider = dispatchers,
+            clockMs = { nowMs },
+            segmentTtlMs = 500L,
+        )
+
+        assertTrue(repository.loadSegment(1L, 0) is AppResult.Success)
+        assertEquals(1, calls)
+        nowMs = 10_499L
+        assertNotNull(repository.cached(1L, 0))
+        assertTrue(repository.loadSegment(1L, 0) is AppResult.Success)
+        assertEquals(1, calls)
+
+        nowMs = 10_500L
+        assertNull(repository.cached(1L, 0))
+        val renewed = repository.loadSegment(1L, 0)
+        assertTrue(renewed is AppResult.Success)
+        assertEquals(2, calls)
+        assertEquals(listOf("v2"), repository.cachedSegments(1L)[0]?.map { it.content })
+    }
+
+    @Test
+    fun cache_evictsGlobalLeastRecentlyUsedBeyondTotalLimit() = runTest {
+        val dispatchers = testDispatchers()
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val cid = args[0] as Long
+                    val segIndex = args[1] as Int
+                    AppResult.Success(
+                        encodeSegment(listOf(Triple(cid * 100 + segIndex, 100, "c$cid-s$segIndex"))),
+                    )
+                },
+            ),
+        )
+        val repository = DanmakuRepository(
+            api = api,
+            scope = backgroundScope,
+            dispatcherProvider = dispatchers,
+            maxTotalSegments = 4,
+        )
+
+        for (cid in 1L..4L) {
+            assertTrue(repository.loadSegment(cid, 0) is AppResult.Success)
+        }
+        assertNotNull(repository.cached(1L, 0))
+        assertTrue(repository.loadSegment(5L, 0) is AppResult.Success)
+
+        assertNotNull(repository.cached(1L, 0))
+        assertNull(repository.cached(2L, 0))
+        assertNotNull(repository.cached(3L, 0))
+        assertNotNull(repository.cached(4L, 0))
+        assertNotNull(repository.cached(5L, 0))
+        assertEquals(1, repository.cachedSegments(5L).size)
+    }
+
+    @Test
+    fun loadSegment_coalescesConcurrentRequestsForSameKey() = runTest {
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
+        var calls = 0
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to {
+                    calls++
+                    AppResult.Success(encodeSegment(listOf(Triple(1L, 100, "shared"))))
+                },
+            ),
+        )
+        val repository = DanmakuRepository(
+            api = api,
+            scope = backgroundScope,
+            dispatcherProvider = dispatchers,
+        )
+
+        val requests = (1..4).map {
+            backgroundScope.async { repository.loadSegment(42L, 0) }
+        }
+        advanceUntilIdle()
+
+        val results = requests.awaitAll()
+        assertTrue(results.all { it is AppResult.Success })
+        assertEquals(1, calls)
     }
 
     @Test

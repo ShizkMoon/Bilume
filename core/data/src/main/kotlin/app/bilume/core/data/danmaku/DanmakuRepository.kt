@@ -42,7 +42,9 @@ data class DanmakuSegment(
  * - [loadSegment] 的 `segmentIndex` 是从 0 开始的时间轴桶号（见 [DanmakuProtocolConfig.segmentIndexAt]）；
  *   调用接口时加上 [DanmakuProtocolConfig.SEGMENT_BASE]。该基准来自引擎常量，实际服务端是否从 1 起
  *   仍需 T26 真机抓包校验（docs/danmaku-engine.md §3.1 标注待实网验证）。
- * - 每个 cid 内存 LRU 最多保留 [DanmakuProtocolConfig.SEGMENT_LRU_CAPACITY] 段；
+ * - 每个 cid 内存 LRU 最多保留 [maxSegmentsPerCid] 段（默认 [DanmakuProtocolConfig.SEGMENT_LRU_CAPACITY]）；
+ * - 全局分段缓存最多保留 [maxTotalSegments] 段（默认 [DEFAULT_MAX_TOTAL_SEGMENTS]），超出按全局 LRU 淘汰；
+ * - 缓存条目超过 [segmentTtlMs]（默认 [DEFAULT_SEGMENT_TTL_MS]）后读取视为未命中并触发重新拉取，`<= 0` 表示不启用 TTL；
  * - 同一 `(cid, segmentIndex)` 的并发请求合并为一个，调用方取消只取消自己的等待；
  * - 失败不写缓存，成功后通过 [updates] 通知订阅方，可直接交给 `DanmakuSession.loadSegment`。
  */
@@ -51,9 +53,18 @@ class DanmakuRepository(
     private val scope: CoroutineScope,
     private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val maxSegmentsPerCid: Int = DanmakuProtocolConfig.SEGMENT_LRU_CAPACITY,
+    private val maxTotalSegments: Int = DEFAULT_MAX_TOTAL_SEGMENTS,
+    private val segmentTtlMs: Long = DEFAULT_SEGMENT_TTL_MS,
 ) {
+    private data class CacheKey(
+        val cid: Long,
+        val segmentIndex: Int,
+    )
+
     private val cacheLock = Any()
-    private val cache = HashMap<Long, LinkedHashMap<Int, DanmakuSegment>>()
+    private val cache = LinkedHashMap<CacheKey, DanmakuSegment>(64, 0.75f, true)
+    private val cachedPerCid = HashMap<Long, Int>()
     private val inFlightLock = Any()
     private val inFlight = HashMap<Pair<Long, Int>, Deferred<AppResult<DanmakuSegment>>>()
     private val requestPermits = Semaphore(DanmakuProtocolConfig.MAX_CONCURRENT_REQUESTS)
@@ -62,16 +73,49 @@ class DanmakuRepository(
     val updates: SharedFlow<DanmakuSegment> = _updates.asSharedFlow()
 
     fun cached(cid: Long, segmentIndex: Int): DanmakuSegment? = synchronized(cacheLock) {
-        cache[cid]?.get(segmentIndex)
+        val key = CacheKey(cid, segmentIndex)
+        val segment = cache[key] ?: return@synchronized null
+        if (isExpired(segment, clockMs())) {
+            removeLocked(key)
+            return@synchronized null
+        }
+        segment
     }
 
     fun cachedSegments(cid: Long): Map<Int, List<Danmaku>> = synchronized(cacheLock) {
-        val lru = cache[cid] ?: return emptyMap()
-        lru.entries.associate { (index, segment) -> index to segment.items }
+        val result = LinkedHashMap<Int, List<Danmaku>>()
+        val now = clockMs()
+        val iterator = cache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key.cid != cid) continue
+            if (isExpired(entry.value, now)) {
+                iterator.remove()
+                decrementCidLocked(cid)
+            } else {
+                result[entry.key.segmentIndex] = entry.value.items
+            }
+        }
+        if ((cachedPerCid[cid] ?: 0) <= 0) cachedPerCid.remove(cid)
+        result
     }
 
     fun cachedItemCount(cid: Long): Int = synchronized(cacheLock) {
-        cache[cid]?.values?.sumOf { it.items.size } ?: 0
+        var count = 0
+        val now = clockMs()
+        val iterator = cache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key.cid != cid) continue
+            if (isExpired(entry.value, now)) {
+                iterator.remove()
+                decrementCidLocked(cid)
+            } else {
+                count += entry.value.items.size
+            }
+        }
+        if ((cachedPerCid[cid] ?: 0) <= 0) cachedPerCid.remove(cid)
+        count
     }
 
     /** 可消费流：订阅时先发当前缓存，之后每次分段加载成功推送该 cid 的缓存快照。 */
@@ -157,22 +201,47 @@ class DanmakuRepository(
 
     /** 已缓存分段中模式 1–6 的弹幕时间点，供时间轴本地密度兜底使用。 */
     fun loadedProgressMs(cid: Long): List<Long> = synchronized(cacheLock) {
-        val lru = cache[cid] ?: return emptyList()
-        lru.values.flatMap { segment ->
-            segment.items.asSequence()
-                .filter { it.mode == DanmakuMode.Scroll || it.mode == DanmakuMode.Bottom || it.mode == DanmakuMode.Top || it.mode == DanmakuMode.Reverse }
-                .map { it.progressMs.toLong() }
-                .toList()
+        val progress = ArrayList<Long>()
+        val now = clockMs()
+        val iterator = cache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key.cid != cid) continue
+            if (isExpired(entry.value, now)) {
+                iterator.remove()
+                decrementCidLocked(cid)
+                continue
+            }
+            for (item in entry.value.items) {
+                if (item.mode == DanmakuMode.Scroll ||
+                    item.mode == DanmakuMode.Bottom ||
+                    item.mode == DanmakuMode.Top ||
+                    item.mode == DanmakuMode.Reverse
+                ) {
+                    progress += item.progressMs.toLong()
+                }
+            }
         }
+        if ((cachedPerCid[cid] ?: 0) <= 0) cachedPerCid.remove(cid)
+        progress
     }
 
     fun clear(cid: Long) {
-        synchronized(cacheLock) { cache.remove(cid) }
+        synchronized(cacheLock) {
+            val iterator = cache.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().key.cid == cid) iterator.remove()
+            }
+            cachedPerCid.remove(cid)
+        }
         cancelInFlight { it.first == cid }
     }
 
     fun clearAll() {
-        synchronized(cacheLock) { cache.clear() }
+        synchronized(cacheLock) {
+            cache.clear()
+            cachedPerCid.clear()
+        }
         cancelInFlight { true }
     }
 
@@ -221,13 +290,44 @@ class DanmakuRepository(
 
     private fun putCache(segment: DanmakuSegment) {
         synchronized(cacheLock) {
-            val lru = cache.getOrPut(segment.cid) {
-                object : LinkedHashMap<Int, DanmakuSegment>(DanmakuProtocolConfig.SEGMENT_LRU_CAPACITY, 0.75f, true) {
-                    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, DanmakuSegment>?): Boolean =
-                        size > DanmakuProtocolConfig.SEGMENT_LRU_CAPACITY
-                }
+            val key = CacheKey(segment.cid, segment.segmentIndex)
+            removeLocked(key)
+            cache[key] = segment
+            cachedPerCid[segment.cid] = (cachedPerCid[segment.cid] ?: 0) + 1
+            evictLocked()
+        }
+    }
+
+    private fun isExpired(segment: DanmakuSegment, nowMs: Long): Boolean =
+        segmentTtlMs > 0L && nowMs - segment.fetchedAtMs >= segmentTtlMs
+
+    private fun removeLocked(key: CacheKey): DanmakuSegment? {
+        val removed = cache.remove(key) ?: return null
+        decrementCidLocked(key.cid)
+        return removed
+    }
+
+    private fun decrementCidLocked(cid: Long) {
+        val remaining = (cachedPerCid[cid] ?: 0) - 1
+        if (remaining <= 0) cachedPerCid.remove(cid) else cachedPerCid[cid] = remaining
+    }
+
+    private fun evictLocked() {
+        val perCidLimit = maxSegmentsPerCid.coerceAtLeast(1)
+        val perCidIterator = cache.entries.iterator()
+        while (perCidIterator.hasNext()) {
+            val entry = perCidIterator.next()
+            if ((cachedPerCid[entry.key.cid] ?: 0) > perCidLimit) {
+                perCidIterator.remove()
+                decrementCidLocked(entry.key.cid)
             }
-            lru[segment.segmentIndex] = segment
+        }
+        val totalLimit = maxTotalSegments.coerceAtLeast(1)
+        val totalIterator = cache.entries.iterator()
+        while (cache.size > totalLimit && totalIterator.hasNext()) {
+            val entry = totalIterator.next()
+            totalIterator.remove()
+            decrementCidLocked(entry.key.cid)
         }
     }
 
@@ -246,5 +346,14 @@ class DanmakuRepository(
     companion object {
         /** 单测与调用方可引用的 API 分段基准说明。 */
         const val API_SEGMENT_INDEX_BASE: Int = DanmakuProtocolConfig.SEGMENT_BASE
+
+        /**
+         * 全局分段缓存上限：6 个 cid × 每 cid 8 段，可覆盖约 4.8 小时连续播放；
+         * 单个条目按协议上限 6000 条计，避免长期播放/切集在内存里堆积分段。
+         */
+        const val DEFAULT_MAX_TOTAL_SEGMENTS: Int = 48
+
+        /** 缓存分段有效期 10 分钟；过期后重新拉取，避免长时间停留拿到陈旧弹幕池。 */
+        const val DEFAULT_SEGMENT_TTL_MS: Long = 10 * 60 * 1000L
     }
 }

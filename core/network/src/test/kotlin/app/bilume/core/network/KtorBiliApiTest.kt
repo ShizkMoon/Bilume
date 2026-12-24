@@ -19,6 +19,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.Closeable
 import java.security.KeyPairGenerator
@@ -32,6 +36,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class KtorBiliApiTest {
     private val nowSec = 1_702_204_169L
     private val keys = WbiKeys(
@@ -767,7 +772,122 @@ class KtorBiliApiTest {
         assertIs<AppResult.Success<Unit>>(h.api.exchangeCookie("code-fixture"))
         h.close()
     }
+
+
+    @Test
+    fun `concurrent missing wbi key requests share a single nav refresh`() = runTest {
+        val navStarted = CompletableDeferred<Unit>()
+        val releaseNav = CompletableDeferred<Unit>()
+        var navCalls = 0
+        val h = harness(initialKeys = null) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.NAV -> {
+                    navCalls += 1
+                    navStarted.complete(Unit)
+                    releaseNav.await()
+                    jsonFixture("nav_login.json")
+                }
+                ProtocolConfig.Paths.FEED_RECOMMEND -> jsonFixture("feed_recommend.json")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val jobs = List(5) { async { h.api.feedRecommend() } }
+        navStarted.await()
+        advanceUntilIdle()
+        releaseNav.complete(Unit)
+        val results = jobs.awaitAll()
+
+        assertTrue(results.all { it is AppResult.Success<*> }, "results=$results")
+        assertEquals(1, navCalls)
+        assertEquals(5, h.requests.count { it.url.encodedPath == ProtocolConfig.Paths.FEED_RECOMMEND })
+        assertEquals(keys, h.wbiStore.get())
+        h.close()
+    }
+
+    @Test
+    fun `concurrent signature failures share a single wbi refresh`() = runTest {
+        val staleKeys = WbiKeys(imgKey = "a".repeat(32), subKey = "b".repeat(32), fetchedAtEpochMs = 1L)
+        val allRejected = CompletableDeferred<Unit>()
+        val releaseNav = CompletableDeferred<Unit>()
+        val rejectedKeys = mutableSetOf<String>()
+        var navCalls = 0
+        val h = harness(initialKeys = staleKeys) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.NAV -> {
+                    navCalls += 1
+                    releaseNav.await()
+                    jsonFixture("nav_login.json")
+                }
+                ProtocolConfig.Paths.FEED_RECOMMEND -> {
+                    val key = request.url.parameters["key"].orEmpty()
+                    if (rejectedKeys.add(key)) {
+                        if (rejectedKeys.size == 5) allRejected.complete(Unit)
+                        json("""{"code":-403,"message":"请求被拦截，签名校验失败"}""")
+                    } else {
+                        jsonFixture("feed_recommend.json")
+                    }
+                }
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val jobs = List(5) { index -> async { h.api.feedRecommend(key = "k$index") } }
+        allRejected.await()
+        advanceUntilIdle()
+        releaseNav.complete(Unit)
+        val results = jobs.awaitAll()
+
+        assertTrue(results.all { it is AppResult.Success<*> }, "results=$results")
+        assertEquals(1, navCalls)
+        assertEquals(10, h.requests.count { it.url.encodedPath == ProtocolConfig.Paths.FEED_RECOMMEND })
+        assertEquals(keys, h.wbiStore.get())
+        h.close()
+    }
+
+    @Test
+    fun `concurrent cookie refresh calls share one refresh chain`() = runTest {
+        val infoStarted = CompletableDeferred<Unit>()
+        val releaseInfo = CompletableDeferred<Unit>()
+        var infoCalls = 0
+        val h = harness(
+            initialCookies = listOf(
+                StoredCookie(name = "bili_jct", value = "csrf-fixture", domain = "bilibili.com"),
+                StoredCookie(name = "refresh_csrf", value = "rcsrf-cookie", domain = "bilibili.com"),
+            ),
+        ) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.COOKIE_INFO -> {
+                    infoCalls += 1
+                    infoStarted.complete(Unit)
+                    releaseInfo.await()
+                    json("""{"code":0,"data":{"refresh":true,"timestamp":1700001111,"refresh_csrf":"rcsrf","refresh_token":"rtoken"}}""")
+                }
+                ProtocolConfig.Paths.COOKIE_REFRESH ->
+                    json("""{"code":0,"data":{"refresh":true,"timestamp":1700002222,"refresh_csrf":"rcsrf2","refresh_token":"rtoken2"}}""")
+                ProtocolConfig.Paths.COOKIE_CONFIRM ->
+                    json("""{"code":0,"data":{"refresh":false}}""")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val jobs = List(3) { async { h.api.cookieRefresh() } }
+        infoStarted.await()
+        advanceUntilIdle()
+        releaseInfo.complete(Unit)
+        val results = jobs.awaitAll()
+
+        assertTrue(results.all { it is AppResult.Success<*> }, "results=$results")
+        assertEquals(1, infoCalls)
+        assertEquals(
+            listOf(
+                ProtocolConfig.Paths.COOKIE_INFO,
+                ProtocolConfig.Paths.COOKIE_REFRESH,
+                ProtocolConfig.Paths.COOKIE_CONFIRM,
+            ),
+            h.requests.map { it.url.encodedPath },
+        )
+        h.close()
+    }
 }
+
 
 /** 测试内共享的 RSA 公钥 PEM 生成器（不包含任何真实密钥）。 */
 internal object PasswordCryptoTestSupport {

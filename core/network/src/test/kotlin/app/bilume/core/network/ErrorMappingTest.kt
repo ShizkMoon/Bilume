@@ -95,6 +95,10 @@ class ErrorMappingTest {
             BiliErrorMapper.mapHttpStatus(404),
         )
         assertEquals(
+            AppError.Api(412, "HTTP 412", ApiErrorKind.RiskControl),
+            BiliErrorMapper.mapHttpStatus(412),
+        )
+        assertEquals(
             AppError.Api(429, "HTTP 429", ApiErrorKind.RateLimited),
             BiliErrorMapper.mapHttpStatus(429),
         )
@@ -135,6 +139,7 @@ class ErrorMappingTest {
         assertTrue(AppError.Api(503, "", ApiErrorKind.Server).isRetryableTransportFailure())
         assertFalse(AppError.Api(503, "", ApiErrorKind.Unknown).isRetryableTransportFailure())
         assertFalse(AppError.Api(429, "", ApiErrorKind.RateLimited).isRetryableTransportFailure())
+        assertFalse(AppError.Api(412, "", ApiErrorKind.RiskControl).isRetryableTransportFailure())
         assertFalse(AppError.Api(-352, "", ApiErrorKind.RiskControl).isRetryableTransportFailure())
         assertFalse(AppError.Http(500).isRetryableTransportFailure())
         assertFalse(AppError.Parse("p", "c").isRetryableTransportFailure())

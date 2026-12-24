@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalFocusManager
@@ -152,9 +153,9 @@ fun SearchScreen(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val imeVisible = remember { mutableStateOf(false) }
     val handleBack: () -> Unit = {
-        if (imeVisible) {
+        if (imeVisible.value) {
             focusManager.clearFocus()
             keyboard?.hide()
         } else {
@@ -162,7 +163,11 @@ fun SearchScreen(
         }
     }
 
-    BackHandler { handleBack() }
+    // 仅在软键盘可见时拦截返回键；键盘收起后交给导航处理，避免在 Predictive Back 下无条件拦截。
+    BackHandler(enabled = imeVisible.value) {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
 
     SearchScreenContent(
         state = state,
@@ -192,6 +197,9 @@ fun SearchScreen(
         onVideoClick = onVideoClick,
         onUserClick = onUserClick,
         modifier = modifier,
+        onImeVisibleChanged = { visible ->
+            if (imeVisible.value != visible) imeVisible.value = visible
+        },
     )
 }
 
@@ -216,9 +224,12 @@ internal fun SearchScreenContent(
     onVideoClick: (String) -> Unit,
     onUserClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onImeVisibleChanged: (Boolean) -> Unit = {},
 ) {
     val horizontalPadding = currentBilumeWidthClass.horizontalPadding
     val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
     val focusSearchField: () -> Unit = {
         focusRequester.requestFocus()
         keyboard?.show()
@@ -232,7 +243,8 @@ internal fun SearchScreenContent(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
-                .imePadding(),
+                .imePadding()
+                .onSizeChanged { onImeVisibleChanged(imeInsets.getBottom(density) > 0) },
         ) {
             Box(
                 modifier = Modifier

@@ -18,7 +18,8 @@ package app.bilume.core.danmaku
  * 同步播放/暂停）。[pause] 后会话冻结在暂停位置，`frameAt` 忽略前进的 `nowMs`；[play] 从冻结位置继续。
  */
 class DanmakuSession(
-    private val widthCache: DanmakuWidthCache = DanmakuWidthCache(),
+    /** 文本度量存储；绘制层传入共享实现以复用宽度与布局测量。 */
+    val textMetrics: DanmakuTextMetrics = DanmakuWidthCache(),
 ) {
     private val scheduler = LaneScheduler()
     private val snapshot = FrameSnapshot(scheduler.activeItems)
@@ -37,6 +38,7 @@ class DanmakuSession(
     private var layout: LaneLayout = LaneLayout.EMPTY
 
     private var lastFrameMs: Long = UNSET
+    private var scheduleEpochMs: Long = 0L
     private var paused: Boolean = false
     private var pausedAtMs: Long = 0L
 
@@ -44,9 +46,25 @@ class DanmakuSession(
     var spawnedCount: Long = 0L
         private set
 
-    /** 因过滤、无可用轨道、超上限或降级跳过而丢弃的累计条数。 */
+    /** 因过滤、过期或超出短时间窗而丢弃的累计条数。 */
     var droppedCount: Long = 0L
         private set
+
+    /** 因名额、轨道或测量预算暂满而推迟到后续帧重试的累计次数。 */
+    var deferredCount: Long = 0L
+        private set
+
+    /** 当前质量降级级别（0 正常，最大 [MAX_QUALITY_LEVEL]），由绘制层按帧耗时设置。 */
+    var qualityLevel: Int = 0
+        private set
+
+    /** 当前级别允许的每帧新测量条数。 */
+    val measurementBudget: Int
+        get() = when (qualityLevel) {
+            0 -> MEASUREMENT_BUDGET_LEVEL_0
+            1 -> MEASUREMENT_BUDGET_LEVEL_1
+            else -> MEASUREMENT_BUDGET_LEVEL_2
+        }
 
     /** 最近一次 [loadSegment] 的分段下标；未加载为 [NO_SEGMENT]。 */
     val loadedSegmentIndex: Int
@@ -162,15 +180,26 @@ class DanmakuSession(
         }
         val currentViewport = viewport
         if (currentViewport != null) {
-            layout = LaneLayout.create(currentViewport, sanitized, widthCache)
+            layout = LaneLayout.create(currentViewport, sanitized, textMetrics)
             scheduler.updateLayout(layout)
         }
         if (hasFilterFieldsChanged(previous, sanitized)) {
             scheduler.prune(filter)
         }
-        if (sanitized.maxActive < scheduler.activeCount) {
-            scheduler.trimTo(sanitized.maxActive)
-        }
+        trimActiveToCap()
+    }
+
+    /**
+     * 设置质量降级级别（钳在 0..[MAX_QUALITY_LEVEL]）。
+     *
+     * 级别提高时同步降低每帧新测量预算、生成上限与活跃上限，并立即裁剪超出新上限的活跃条目；
+     * 不改变时间、速度与轨道几何。
+     */
+    fun setQualityLevel(level: Int) {
+        val clamped = level.coerceIn(0, MAX_QUALITY_LEVEL)
+        if (clamped == qualityLevel) return
+        qualityLevel = clamped
+        trimActiveToCap()
     }
 
     /** 跳转到指定媒体位置：清空活跃区与轨道，从新位置重新开始调度。 */
@@ -198,7 +227,7 @@ class DanmakuSession(
         items = emptyList()
         processedIds.clear()
         scheduler.reset()
-        widthCache.clear()
+        textMetrics.clear()
         segmentIndex = NO_SEGMENT
         floorMs = 0L
         nextIndex = 0
@@ -231,15 +260,16 @@ class DanmakuSession(
             if (frameMs < anchorMs - SEEK_BACKWARD_THRESHOLD_MS || frameMs > anchorMs + JUMP_FORWARD_THRESHOLD_MS) {
                 resetScheduling(frameMs)
             }
+            scheduleEpochMs = frameMs
         } else if (frameMs < lastFrameMs - SEEK_BACKWARD_THRESHOLD_MS ||
             frameMs > lastFrameMs + JUMP_FORWARD_THRESHOLD_MS
         ) {
             resetScheduling(frameMs)
         }
 
-        widthCache.beginFrame()
-        spawnDue(frameMs)
+        textMetrics.beginFrame(measurementBudget)
         scheduler.sweep(frameMs)
+        spawnDue(frameMs)
         scheduler.updateFrame(frameMs)
         lastFrameMs = frameMs
         snapshot.update(frameMs)
@@ -288,7 +318,7 @@ class DanmakuSession(
 
     private fun rebuildLayout(reset: Boolean) {
         val currentViewport = viewport ?: return
-        layout = LaneLayout.create(currentViewport, effectiveConfig, widthCache)
+        layout = LaneLayout.create(currentViewport, effectiveConfig, textMetrics)
         scheduler.updateLayout(layout)
         if (reset) resetScheduling(currentPosition())
     }
@@ -301,6 +331,7 @@ class DanmakuSession(
         nextIndex = lowerBound(position)
         anchorMs = position
         lastFrameMs = UNSET
+        scheduleEpochMs = position
     }
 
     private fun lowerBound(progressMs: Long): Int {
@@ -321,15 +352,21 @@ class DanmakuSession(
         return items.size
     }
 
+    /**
+     * 调度到点条目。名额、轨道或测量预算不足时把条目保留在队列头并在后续帧重试；
+     * 超过 [DEFER_GRACE_MS] 仍无法落位才永久丢弃，避免长期积压与同帧死循环。
+     */
     private fun spawnDue(nowMs: Long) {
-        val config = effectiveConfig
+        val maxActive = effectiveMaxActive()
+        val maxSpawn = effectiveMaxSpawnPerFrame()
         var scheduledThisFrame = 0
         val itemCount = items.size
         while (nextIndex < itemCount) {
             val item = items[nextIndex]
-            if (item.progressMs.toLong() > nowMs) break
+            val progress = item.progressMs.toLong()
+            if (progress > nowMs) break
             val id = item.id
-            if (item.progressMs.toLong() < floorMs || id in processedIds) {
+            if (progress < floorMs || id in processedIds) {
                 processedIds.add(id)
                 nextIndex++
                 continue
@@ -340,24 +377,62 @@ class DanmakuSession(
                 droppedCount++
                 continue
             }
-            if (scheduler.activeCount >= config.maxActive || scheduledThisFrame >= config.maxSpawnPerFrame) {
+            if (nowMs - maxOf(progress, scheduleEpochMs) > DEFER_GRACE_MS) {
                 markProcessed(item)
                 nextIndex++
                 droppedCount++
                 continue
             }
+            if (scheduler.activeCount >= maxActive || scheduledThisFrame >= maxSpawn) {
+                deferredCount++
+                break
+            }
             val fontSizePx = layout.fontPxFor(item.fontSizeSp)
-            val widthPx = widthCache.widthPx(item.content, fontSizePx) ?: break
-            val heightPx = widthCache.heightPx(fontSizePx)
+            val widthPx = textMetrics.widthPx(item.content, fontSizePx)
+            if (widthPx == null) {
+                deferredCount++
+                break
+            }
+            val heightPx = textMetrics.heightPx(fontSizePx)
+            if (!scheduler.schedule(item, nowMs, widthPx, heightPx, fontSizePx)) {
+                deferredCount++
+                break
+            }
             markProcessed(item)
             nextIndex++
             scheduledThisFrame++
-            if (scheduler.schedule(item, nowMs, widthPx, heightPx, fontSizePx)) {
-                spawnedCount++
-            } else {
-                droppedCount++
-            }
+            spawnedCount++
         }
+    }
+
+    /** 质量降级与活跃上限共同决定的同时在场条数上限。 */
+    private fun effectiveMaxActive(): Int {
+        val configured = effectiveConfig.maxActive
+        if (configured <= 0) return 0
+        return when (qualityLevel) {
+            0 -> configured
+            1 -> maxOf(1, configured * 3 / 4)
+            else -> maxOf(1, configured / 2)
+        }
+    }
+
+    /** 配置、轨道数与质量级别共同决定的单帧最多调度条数。 */
+    private fun effectiveMaxSpawnPerFrame(): Int {
+        val configured = effectiveConfig.maxSpawnPerFrame
+        if (configured <= 0) return 0
+        val lanes = layout.laneCount
+        if (lanes <= 0) return 0
+        val base = minOf(configured, lanes * MAX_SPAWN_PER_LANE)
+        return when (qualityLevel) {
+            0 -> base
+            1 -> maxOf(1, base * 3 / 4)
+            else -> maxOf(1, base / 2)
+        }
+    }
+
+    private fun trimActiveToCap() {
+        val cap = effectiveMaxActive()
+        if (cap < scheduler.activeCount) scheduler.trimTo(cap)
     }
 
     /** 标记条目已处理，并把已处理进度推进为后续 append 的过期下界。 */
@@ -367,8 +442,15 @@ class DanmakuSession(
         if (progress > floorMs) floorMs = progress
     }
 
+    /**
+     * 规范化条目为按 (progressMs, id) 严格递增且 id 唯一的列表。
+     *
+     * 解码器已按同一顺序输出，常见路径一次 O(n) 扫描即可确认有序且无重复，避免主线程排序；
+     * 乱序输入回退到排序加去重。
+     */
     private fun normalizeItems(input: List<Danmaku>): List<Danmaku> {
         if (input.isEmpty()) return emptyList()
+        if (isOrderedDistinct(input)) return ArrayList(input)
         val sorted = input.sortedWith(DanmakuSegmentDecoder.DANMAKU_ORDER)
         val distinct = ArrayList<Danmaku>(sorted.size)
         val ids = HashSet<Long>(sorted.size * 2)
@@ -377,6 +459,26 @@ class DanmakuSession(
             if (ids.add(item.id)) distinct.add(item)
         }
         return distinct
+    }
+
+    private fun isOrderedDistinct(input: List<Danmaku>): Boolean {
+        val ids = HashSet<Long>(input.size * 2)
+        var previousProgress = Long.MIN_VALUE
+        var previousId = Long.MIN_VALUE
+        var hasPrevious = false
+        for (index in input.indices) {
+            val item = input[index]
+            if (!ids.add(item.id)) return false
+            val progress = item.progressMs.toLong()
+            if (hasPrevious) {
+                if (progress < previousProgress) return false
+                if (progress == previousProgress && item.id <= previousId) return false
+            }
+            previousProgress = progress
+            previousId = item.id
+            hasPrevious = true
+        }
+        return true
     }
 
     private fun hasFilterFieldsChanged(previous: DanmakuConfig, current: DanmakuConfig): Boolean =
@@ -401,6 +503,19 @@ class DanmakuSession(
 
         /** 位置前瞻超过该值视为 seek（ms）。 */
         const val JUMP_FORWARD_THRESHOLD_MS: Long = 1500L
+
+        /** 质量降级最大级别，与绘制层 [DanmakuQualityPolicy.MAX_LEVEL] 一致。 */
+        const val MAX_QUALITY_LEVEL: Int = 2
+
+        /** 条目被推迟后允许等待的最长时间（ms）；超过后视为过期丢弃。 */
+        const val DEFER_GRACE_MS: Long = 250L
+
+        /** 每条轨道单帧最多新调度的条数；轨道少时限制无效测量。 */
+        private const val MAX_SPAWN_PER_LANE: Int = 2
+
+        private const val MEASUREMENT_BUDGET_LEVEL_0: Int = 12
+        private const val MEASUREMENT_BUDGET_LEVEL_1: Int = 8
+        private const val MEASUREMENT_BUDGET_LEVEL_2: Int = 4
 
         private const val UNSET: Long = Long.MIN_VALUE
     }

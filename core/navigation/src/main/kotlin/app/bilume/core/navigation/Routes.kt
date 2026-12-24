@@ -28,6 +28,13 @@ object RouteKeys {
     const val SETTINGS = "settings"
     const val LOGIN = "login"
 
+    const val ANIME_DETAIL = "anime_detail"
+    const val ANIME_BILI_DETAIL = "anime_bili_detail"
+    const val ANIME_PLAYER = "anime_player"
+    const val ANIME_RULES = "anime_rules"
+    const val ANIME_EMBY_DETAIL = "anime_emby_detail"
+    const val ANIME_EMBY_PLAYER = "anime_emby_player"
+
     val ALL: Set<String> = setOf(
         HOME,
         BANGUMI,
@@ -44,6 +51,12 @@ object RouteKeys {
         WATCH_LATER,
         SETTINGS,
         LOGIN,
+        ANIME_DETAIL,
+        ANIME_BILI_DETAIL,
+        ANIME_PLAYER,
+        ANIME_RULES,
+        ANIME_EMBY_DETAIL,
+        ANIME_EMBY_PLAYER,
     )
 }
 
@@ -212,4 +225,87 @@ data class LoginRoute(
     }
 
     override val routeKey: String get() = RouteKeys.LOGIN
+}
+
+// Anime external-source destinations
+
+@Serializable
+@SerialName(RouteKeys.ANIME_DETAIL)
+data class AnimeDetailRoute(
+    val bgmId: Long,
+) : BilumeRoute {
+    override val routeKey: String get() = RouteKeys.ANIME_DETAIL
+}
+
+@Serializable
+@SerialName(RouteKeys.ANIME_BILI_DETAIL)
+data class AnimeBiliDetailRoute(
+    val seasonId: Long,
+) : BilumeRoute {
+    init {
+        require(seasonId > 0L) { "seasonId must be positive" }
+    }
+
+    override val routeKey: String get() = RouteKeys.ANIME_BILI_DETAIL
+}
+
+@Serializable
+@SerialName(RouteKeys.ANIME_PLAYER)
+data class AnimePlayerRoute(
+    val subjectId: Long,
+    val subjectTitle: String,
+    val episodeLabel: String,
+    val episodeSort: Double,
+    val ruleId: String,
+    val ruleName: String,
+    val matchedTitle: String,
+    val chapterTitle: String,
+    val pageUrl: String,
+) : BilumeRoute {
+    override val routeKey: String get() = RouteKeys.ANIME_PLAYER
+}
+
+@Serializable
+@SerialName(RouteKeys.ANIME_RULES)
+data object AnimeRulesRoute : BilumeRoute {
+    override val routeKey: String get() = RouteKeys.ANIME_RULES
+}
+
+@Serializable
+@SerialName(RouteKeys.ANIME_EMBY_DETAIL)
+data class AnimeEmbyDetailRoute(
+    val seriesId: String,
+) : BilumeRoute {
+    init {
+        require(RouteValidation.isValidRouteId(seriesId)) { "seriesId must be a valid route id" }
+    }
+
+    override val routeKey: String get() = RouteKeys.ANIME_EMBY_DETAIL
+}
+
+/**
+ * Emby 直接播放路由。只携带定位剧集所需的非敏感字段；API Key 等请求头由播放层按配置实时构建，
+ * 不写入可持久化的路由参数。
+ */
+@Serializable
+@SerialName(RouteKeys.ANIME_EMBY_PLAYER)
+data class AnimeEmbyPlayerRoute(
+    val subjectId: Long,
+    val subjectTitle: String,
+    val episodeLabel: String,
+    val episodeSort: Double,
+    val seriesId: String,
+    val episodeExternalId: String,
+    val container: String = "",
+) : BilumeRoute {
+    init {
+        require(subjectId >= 0L) { "subjectId must not be negative" }
+        require(RouteValidation.isValidRouteId(seriesId)) { "seriesId must be a valid route id" }
+        require(RouteValidation.isValidRouteId(episodeExternalId)) {
+            "episodeExternalId must be a valid route id"
+        }
+        require(episodeSort.isFinite()) { "episodeSort must be finite" }
+    }
+
+    override val routeKey: String get() = RouteKeys.ANIME_EMBY_PLAYER
 }

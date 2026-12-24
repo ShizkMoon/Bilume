@@ -22,6 +22,9 @@ import app.bilume.core.player.ResolvedPlayback
 import app.bilume.core.player.SubtitleParser
 import app.bilume.core.player.SubtitleTrack
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -51,10 +54,22 @@ class PlaybackRepository(
 
     private data class CachedPlayUrl(val playUrl: PlayUrl, val fetchedAtMs: Long)
 
+    private data class CachePlayerKey(val bvid: String, val cid: Long)
+
+    private data class CachedPlayerInfo(val info: app.bilume.core.network.PlayerV2Info, val fetchedAtMs: Long)
+
     private val playUrlCache = object : LinkedHashMap<CacheKey, CachedPlayUrl>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CachedPlayUrl>?): Boolean =
             size > PLAY_URL_CACHE_CAPACITY
     }
+
+    private val playerInfoCache = object : LinkedHashMap<CachePlayerKey, CachedPlayerInfo>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CachePlayerKey, CachedPlayerInfo>?): Boolean =
+            size > PLAY_URL_CACHE_CAPACITY
+    }
+
+    private val playUrlFlight = SingleFlight<CacheKey, AppResult<PlayUrl>>()
+    private val playerInfoFlight = SingleFlight<CachePlayerKey, Box<app.bilume.core.network.PlayerV2Info?>>()
 
     override suspend fun resolve(request: PlaybackRequest): AppResult<ResolvedPlayback> {
         if (request.bvid.isBlank()) {
@@ -66,10 +81,12 @@ class PlaybackRepository(
             runCatchingApp {
                 val prefs = settingsRepository.currentOrDefault()
                 val isLoggedIn = currentLoginState()
+                val capabilities = capabilitiesProvider()
                 val qn = PlaybackQualityPolicy.requestedQn(
                     requestQn = request.qn,
                     defaultQuality = prefs.playback.defaultQuality,
                     isLoggedIn = isLoggedIn,
+                    capabilities = capabilities,
                 )
                 val playUrl = when (val fetched = fetchPlayUrl(request.bvid, request.cid, qn)) {
                     is AppResult.Success -> fetched.value
@@ -78,7 +95,7 @@ class PlaybackRepository(
                 val build = PlaybackMediaFactory.build(
                     playUrl = playUrl,
                     codecPreference = prefs.playback.codecPreference,
-                    capabilities = capabilitiesProvider(),
+                    capabilities = capabilities,
                     manifestDirectory = manifestDirectory,
                 )
                 val ready = when (build) {
@@ -147,6 +164,7 @@ class PlaybackRepository(
     /** 清除签名 URL 内存缓存（退出登录或切换账号时调用）。 */
     fun clearSignedUrlCache() {
         synchronized(playUrlCache) { playUrlCache.clear() }
+        synchronized(playerInfoCache) { playerInfoCache.clear() }
     }
 
     /** 最近一次解析使用的 CDN 候选（若未缓存返回空）。 */
@@ -168,14 +186,22 @@ class PlaybackRepository(
             requestQn = request.qn,
             defaultQuality = prefs.playback.defaultQuality,
             isLoggedIn = currentLoginState(),
+            capabilities = capabilitiesProvider(),
         )
         return fetchPlayUrl(request.bvid, request.cid, qn)
     }
 
     private suspend fun fetchPlayUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> {
         val key = CacheKey(bvid, cid, qn)
+        cachedPlayUrl(key)?.let { return AppResult.Success(it) }
+        return playUrlFlight.run(key) {
+            cachedPlayUrl(key)?.let { AppResult.Success(it) } ?: fetchPlayUrlFromApi(bvid, cid, qn)
+        }
+    }
+
+    private fun cachedPlayUrl(key: CacheKey): PlayUrl? {
         val now = clockMs()
-        val cached = synchronized(playUrlCache) {
+        return synchronized(playUrlCache) {
             val entry = playUrlCache[key]
             if (entry != null && now - entry.fetchedAtMs < playUrlCacheTtlMs && entry.fetchedAtMs <= now) {
                 entry.playUrl
@@ -184,8 +210,10 @@ class PlaybackRepository(
                 null
             }
         }
-        if (cached != null) return AppResult.Success(cached)
+    }
 
+    private suspend fun fetchPlayUrlFromApi(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> {
+        val key = CacheKey(bvid, cid, qn)
         val first = api.playUrl(bvid, cid, qn)
         if (first is AppResult.Success) {
             synchronized(playUrlCache) {
@@ -210,6 +238,38 @@ class PlaybackRepository(
     }
 
     private suspend fun fetchPlayerInfoBestEffort(bvid: String, cid: Long): app.bilume.core.network.PlayerV2Info? {
+        val key = CachePlayerKey(bvid, cid)
+        cachedPlayerInfo(key)?.let { return it }
+        return playerInfoFlight.run(key) {
+            val cached = cachedPlayerInfo(key)
+            if (cached != null) {
+                Box(cached)
+            } else {
+                val info = fetchPlayerInfoFromApi(bvid, cid)
+                if (info != null) {
+                    synchronized(playerInfoCache) {
+                        playerInfoCache[key] = CachedPlayerInfo(info, clockMs())
+                    }
+                }
+                Box(info)
+            }
+        }.value
+    }
+
+    private fun cachedPlayerInfo(key: CachePlayerKey): app.bilume.core.network.PlayerV2Info? {
+        val now = clockMs()
+        return synchronized(playerInfoCache) {
+            val entry = playerInfoCache[key]
+            if (entry != null && now - entry.fetchedAtMs < playUrlCacheTtlMs && entry.fetchedAtMs <= now) {
+                entry.info
+            } else {
+                if (entry != null) playerInfoCache.remove(key)
+                null
+            }
+        }
+    }
+
+    private suspend fun fetchPlayerInfoFromApi(bvid: String, cid: Long): app.bilume.core.network.PlayerV2Info? {
         return try {
             when (val result = api.playerV2(bvid, cid)) {
                 is AppResult.Success -> result.value
@@ -249,5 +309,57 @@ class PlaybackRepository(
         const val PLAY_URL_CACHE_CAPACITY: Int = 16
 
         private val LOGIN_REQUIRED_CODES = setOf(-101, -111)
+    }
+}
+
+private data class Box<T>(val value: T)
+
+/**
+ * 同 key 并发调用共享一次执行：首个调用执行 [block]，其余调用等待同一结果。
+ * leader 被取消时等待者会重新竞争执行，避免把取消扩散给无关调用方。
+ */
+private class SingleFlight<K, V> {
+    private val lock = Any()
+    private val inFlight = HashMap<K, CompletableDeferred<V>>()
+
+    suspend fun run(key: K, block: suspend () -> V): V {
+        while (true) {
+            val deferred: CompletableDeferred<V>
+            val isLeader: Boolean
+            synchronized(lock) {
+                val existing = inFlight[key]
+                if (existing != null && !existing.isCancelled) {
+                    deferred = existing
+                    isLeader = false
+                } else {
+                    deferred = CompletableDeferred()
+                    inFlight[key] = deferred
+                    isLeader = true
+                }
+            }
+            if (!isLeader) {
+                try {
+                    return deferred.await()
+                } catch (cancellation: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+            return try {
+                val value = block()
+                deferred.complete(value)
+                value
+            } catch (cancellation: CancellationException) {
+                deferred.cancel()
+                throw cancellation
+            } catch (throwable: Throwable) {
+                deferred.completeExceptionally(throwable)
+                throw throwable
+            } finally {
+                synchronized(lock) {
+                    if (inFlight[key] === deferred) inFlight.remove(key)
+                }
+            }
+        }
     }
 }

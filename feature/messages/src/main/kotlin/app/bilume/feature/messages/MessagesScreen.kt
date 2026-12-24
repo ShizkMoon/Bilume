@@ -125,26 +125,56 @@ fun MessagesScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentOnLogin = rememberUpdatedState(onLogin)
+    val currentOnConversationClick = rememberUpdatedState(onConversationClick)
+    val listActions = remember(viewModel) {
+        MessagesActions(
+            onRefresh = viewModel::refresh,
+            onRetry = viewModel::retry,
+            onLogin = { currentOnLogin.value() },
+            onConversationClick = { sessionId -> currentOnConversationClick.value(sessionId) },
+            onSelectConversation = { selectedSessionId = it },
+        )
+    }
+    if (usesTwoPaneMessages(currentBilumeWidthClass)) {
+        MessagesTwoPaneScreen(
+            messagesViewModel = viewModel,
+            state = state,
+            selectedSessionId = selectedSessionId,
+            actions = listActions,
+            modifier = modifier,
+            onOpenSearch = onOpenSearch,
+        )
+    } else {
+        MessagesScreenContent(
+            state = state,
+            modifier = modifier,
+            actions = listActions,
+            selectedSessionId = selectedSessionId,
+            onOpenSearch = onOpenSearch,
+        )
+    }
+}
+
+/** 双栏布局下才创建并收集会话线程 ViewModel，单栏不占用该状态。 */
+@Composable
+private fun MessagesTwoPaneScreen(
+    messagesViewModel: MessagesViewModel,
+    state: MessagesUiState,
+    selectedSessionId: String?,
+    actions: MessagesActions,
+    modifier: Modifier,
+    onOpenSearch: () -> Unit,
+) {
     val conversations = (state.content as? MessagesContent.Conversations)?.items
     val selectedPeerName = conversations
         ?.firstOrNull { it.sessionId == selectedSessionId }
         ?.peerName
     val paneThreadViewModel: MessageThreadViewModel = viewModel(
         key = "messages-pane-thread",
-        factory = viewModel.threadViewModelFactory(),
+        factory = messagesViewModel.threadViewModelFactory(),
     )
     val paneThreadState by paneThreadViewModel.uiState.collectAsStateWithLifecycle()
-    val currentOnLogin by rememberUpdatedState(onLogin)
-    val currentOnConversationClick by rememberUpdatedState(onConversationClick)
-    val listActions = remember(viewModel) {
-        MessagesActions(
-            onRefresh = viewModel::refresh,
-            onRetry = viewModel::retry,
-            onLogin = { currentOnLogin() },
-            onConversationClick = { sessionId -> currentOnConversationClick(sessionId) },
-            onSelectConversation = { selectedSessionId = it },
-        )
-    }
     val threadActions = remember(paneThreadViewModel) {
         MessageThreadActions(
             onDraftChange = paneThreadViewModel::onDraftChange,
@@ -163,13 +193,17 @@ fun MessagesScreen(
     MessagesScreenContent(
         state = state,
         modifier = modifier,
-        actions = listActions,
+        actions = actions,
         threadState = paneThreadState.takeIf { selectedSessionId != null && it.sessionId == selectedSessionId },
         selectedSessionId = selectedSessionId,
         threadActions = threadActions,
         onOpenSearch = onOpenSearch,
     )
 }
+
+/** 私信会话页的双栏断点：Expanded 及以上才并排显示列表与线程。 */
+internal fun usesTwoPaneMessages(widthClass: BilumeWidthClass): Boolean =
+    widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
 
 @Composable
 internal fun MessagesScreenContent(
@@ -263,7 +297,7 @@ private fun ConversationsRoute(
     threadActions: MessageThreadActions,
     onOpenSearch: () -> Unit,
 ) {
-    val twoPane = widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
+    val twoPane = usesTwoPaneMessages(widthClass)
     if (!twoPane) {
         Box(
             modifier = Modifier.fillMaxSize(),

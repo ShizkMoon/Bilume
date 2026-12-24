@@ -44,6 +44,9 @@ class DefaultAuthRepository(
     private val _authState = MutableStateFlow<AuthState>(AuthState.Unknown)
     override val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
+    // 整条刷新链（cookieRefresh、nav、会话写回）按 single-flight 合并，避免并发重复请求与重复写会话。
+    private val refreshFlight = SingleFlight<Unit, AppResult<Unit>>()
+
     // ---- 会话恢复与登出 ----
 
     override suspend fun restore() {
@@ -320,48 +323,57 @@ class DefaultAuthRepository(
 
     // ---- 会话刷新 ----
 
-    override suspend fun refreshCookieIfNeeded(): AppResult<Unit> {
+    override suspend fun refreshCookieIfNeeded(): AppResult<Unit> =
+        refreshFlight.run(Unit) { performCookieRefresh() }
+
+    private suspend fun performCookieRefresh(): AppResult<Unit> {
         val previous = _authState.value
         if (previous !is AuthState.LoggedIn) {
             return AppResult.Failure(AppError.LoginRequired)
         }
         _authState.value = AuthState.Refreshing
-        val refreshed = when (val result = callApi { api.cookieRefresh() }) {
-            is AppResult.Failure -> {
-                if (isLoginRequired(result.error)) clearSession() else _authState.value = previous
-                return result
-            }
+        try {
+            val refreshed = when (val result = callApi { api.cookieRefresh() }) {
+                is AppResult.Failure -> {
+                    if (isLoginRequired(result.error)) clearSession() else _authState.value = previous
+                    return result
+                }
 
-            is AppResult.Success -> result.value
-        }
-        val nav = callApi { api.nav() }
-        return when (nav) {
-            is AppResult.Failure -> {
-                if (isLoginRequired(nav.error)) clearSession() else _authState.value = previous
-                nav
+                is AppResult.Success -> result.value
             }
+            val nav = callApi { api.nav() }
+            return when (nav) {
+                is AppResult.Failure -> {
+                    if (isLoginRequired(nav.error)) clearSession() else _authState.value = previous
+                    nav
+                }
 
-            is AppResult.Success -> {
-                val state = nav.value
-                if (!state.isLogin || state.mid <= 0) {
-                    clearSession()
-                    AppResult.Failure(AppError.LoginRequired)
-                } else {
-                    val existing = sessionManager.load()
-                    sessionManager.save(
-                        SessionData(
-                            mid = state.mid,
-                            uname = state.uname,
-                            avatarUrl = state.face,
-                            accessKey = existing?.accessKey,
-                            refreshToken = refreshed.info.refreshToken ?: existing?.refreshToken,
-                            cookies = cookieStore.readAll().ifEmpty { existing?.cookies.orEmpty() },
-                        ),
-                    )
-                    _authState.value = state.toAuthState()
-                    AppResult.Success(Unit)
+                is AppResult.Success -> {
+                    val state = nav.value
+                    if (!state.isLogin || state.mid <= 0) {
+                        clearSession()
+                        AppResult.Failure(AppError.LoginRequired)
+                    } else {
+                        val existing = sessionManager.load()
+                        sessionManager.save(
+                            SessionData(
+                                mid = state.mid,
+                                uname = state.uname,
+                                avatarUrl = state.face,
+                                accessKey = existing?.accessKey,
+                                refreshToken = refreshed.info.refreshToken ?: existing?.refreshToken,
+                                cookies = cookieStore.readAll().ifEmpty { existing?.cookies.orEmpty() },
+                            ),
+                        )
+                        _authState.value = state.toAuthState()
+                        AppResult.Success(Unit)
+                    }
                 }
             }
+        } catch (cancellation: CancellationException) {
+            // leader 中途被取消时回退 Refreshing，接手的等待者按原登录态重新执行刷新链。
+            if (_authState.value is AuthState.Refreshing) _authState.value = previous
+            throw cancellation
         }
     }
 

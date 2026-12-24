@@ -100,4 +100,32 @@ class Media3DashManifestStoreTest {
             store.resolveUri(" \n\uFEFF ", "blank")
         }
     }
+
+    @Test
+    fun `inspect defers raw mpd disk write until write is called`() {
+        val directory = File(tempFolder.root, "deferred-manifests")
+        val store = Media3DashManifestStore(directory)
+
+        val target = store.inspect("\uFEFF  $xml  ", "deferred-key")
+
+        assertTrue(target is Media3DashManifestStore.Target.WriteFile)
+        assertFalse(directory.exists())
+        val uri = store.write(target as Media3DashManifestStore.Target.WriteFile)
+        val expected = File(directory, "deferred-key.mpd")
+        assertTrue(expected.isFile)
+        assertEquals(xml, expected.readText())
+        assertEquals(Uri.fromFile(expected), uri)
+    }
+
+    @Test
+    fun `inspect remote uri is ready without touching disk`() {
+        val directory = File(tempFolder.root, "remote-manifests")
+        val store = Media3DashManifestStore(directory)
+        val url = "https://example.com/manifest.mpd"
+
+        val target = store.inspect(url, "remote")
+
+        assertEquals(Media3DashManifestStore.Target.Ready(Uri.parse(url)), target)
+        assertFalse(directory.exists())
+    }
 }

@@ -5,6 +5,8 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.common.DispatcherProvider
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CacheClearTarget
+import app.bilume.core.datastore.DandanplayConfig
+import app.bilume.core.datastore.EmbyConfig
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.model.FeedItem
 import app.bilume.core.model.FeedPage
@@ -53,6 +55,12 @@ class FakeSettingsRepository(initial: AppPreferences = AppPreferences()) : Setti
     override val preferences: Flow<AppPreferences> = state
     private val requests = MutableSharedFlow<CacheClearTarget>(extraBufferCapacity = 8)
     override val clearRequests: SharedFlow<CacheClearTarget> = requests
+    private val embyConfigState = MutableStateFlow<EmbyConfig?>(null)
+    private val dandanplayConfigState = MutableStateFlow<DandanplayConfig?>(null)
+    var failSourceConfigSave: Boolean = false
+
+    override val embyConfig: Flow<EmbyConfig?> = embyConfigState
+    override val dandanplayConfig: Flow<DandanplayConfig?> = dandanplayConfigState
 
     override suspend fun update(transform: (AppPreferences) -> AppPreferences) {
         state.value = transform(state.value)
@@ -60,6 +68,18 @@ class FakeSettingsRepository(initial: AppPreferences = AppPreferences()) : Setti
 
     override suspend fun requestCacheClear(target: CacheClearTarget) {
         requests.emit(target)
+    }
+
+    override suspend fun saveEmbyConfig(config: EmbyConfig?): Boolean {
+        if (failSourceConfigSave) return false
+        embyConfigState.value = config
+        return true
+    }
+
+    override suspend fun saveDandanplayConfig(config: DandanplayConfig?): Boolean {
+        if (failSourceConfigSave) return false
+        dandanplayConfigState.value = config
+        return true
     }
 }
 

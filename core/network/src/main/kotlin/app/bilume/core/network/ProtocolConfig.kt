@@ -30,9 +30,18 @@ object ProtocolConfig {
     const val CDN_WRITE_TIMEOUT_MS = 15_000L
     const val CDN_CALL_TIMEOUT_MS = 0L
 
+    /** DNS 缓存：成功 30s、失败负缓存 5s、最多 64 个 hostname（LRU）。 */
+    const val DNS_SUCCESS_TTL_MS = 30_000L
+    const val DNS_FAILURE_TTL_MS = 5_000L
+    const val DNS_MAX_ENTRIES = 64
+
     const val MAX_GET_RETRIES = 2
     val GET_RETRY_BACKOFF_MS: List<Long> = listOf(300L, 900L)
     const val GET_RETRY_JITTER_MAX_MS = 100L
+
+    /** HTTP 412/429 风控冷却：默认退避 1s 起按连续命中翻倍，Retry-After 与退避均封顶 10s。 */
+    const val RISK_CONTROL_BASE_COOLDOWN_MS = 1_000L
+    const val RISK_CONTROL_MAX_COOLDOWN_MS = 10_000L
 
     /** WBI 重排表，64 项，覆盖 0..63。来源于公开文档镜像（2026-01-25 前）。 */
     val WBI_MIXIN_KEY_ENC_TAB: List<Int> = listOf(

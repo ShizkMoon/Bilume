@@ -33,10 +33,12 @@ class Media3PlayerConfigTest {
         assertEquals(45_000, config.loadControl.maxBufferMs)
         assertEquals(1_500, config.loadControl.bufferForPlaybackMs)
         assertEquals(2_500, config.loadControl.bufferForPlaybackAfterRebufferMs)
-        assertEquals(1_920, config.trackSelection.maxVideoWidth)
-        assertEquals(1_080, config.trackSelection.maxVideoHeight)
-        assertEquals(4_000_000, config.trackSelection.maxVideoBitrate)
-        assertEquals(60, config.trackSelection.maxVideoFrameRate)
+        assertEquals(96 * 1024 * 1024, config.loadControl.targetBufferBytes)
+        assertTrue(config.loadControl.prioritizeTimeOverSizeThresholds)
+        assertEquals(7_680, config.trackSelection.maxVideoWidth)
+        assertEquals(4_320, config.trackSelection.maxVideoHeight)
+        assertEquals(120_000_000, config.trackSelection.maxVideoBitrate)
+        assertEquals(120, config.trackSelection.maxVideoFrameRate)
         assertEquals(2, config.trackSelection.maxAudioChannelCount)
         assertEquals(192_000, config.trackSelection.maxAudioBitrate)
         assertEquals("zh", config.trackSelection.preferredAudioLanguage)
@@ -59,6 +61,8 @@ class Media3PlayerConfigTest {
         assertEquals(45_000_000L, readLongField(loadControl, "maxBufferUs"))
         assertEquals(1_500_000L, readLongField(loadControl, "bufferForPlaybackUs"))
         assertEquals(2_500_000L, readLongField(loadControl, "bufferForPlaybackAfterRebufferUs"))
+        assertEquals(96 * 1024 * 1024, readIntField(loadControl, "targetBufferBytesOverwrite"))
+        assertTrue(readBooleanField(loadControl, "prioritizeTimeOverSizeThresholds"))
     }
 
     @Test
@@ -77,6 +81,7 @@ class Media3PlayerConfigTest {
         val selector = Media3PlayerComponents.buildTrackSelector(
             context,
             Media3PlayerConfig().trackSelection,
+            TrackSelectionCapabilities.LEGACY_1080P,
         )
         val parameters = selector.parameters
 
@@ -84,6 +89,25 @@ class Media3PlayerConfigTest {
         assertEquals(1_080, parameters.maxVideoHeight)
         assertEquals(4_000_000, parameters.maxVideoBitrate)
         assertEquals(60, parameters.maxVideoFrameRate)
+        assertEquals(2, parameters.maxAudioChannelCount)
+        assertEquals(192_000, parameters.maxAudioBitrate)
+        assertEquals(listOf("zh"), parameters.preferredAudioLanguages)
+        assertTrue(parameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT))
+    }
+
+    @Test
+    fun `track selector opens 8k hdr capabilities from device caps`() {
+        val selector = Media3PlayerComponents.buildTrackSelector(
+            context,
+            Media3PlayerConfig().trackSelection,
+            TrackSelectionCapabilities.DEVICE_8K_HDR,
+        )
+        val parameters = selector.parameters
+
+        assertEquals(7_680, parameters.maxVideoWidth)
+        assertEquals(4_320, parameters.maxVideoHeight)
+        assertEquals(120_000_000, parameters.maxVideoBitrate)
+        assertEquals(120, parameters.maxVideoFrameRate)
         assertEquals(2, parameters.maxAudioChannelCount)
         assertEquals(192_000, parameters.maxAudioBitrate)
         assertEquals(listOf("zh"), parameters.preferredAudioLanguages)
@@ -102,7 +126,11 @@ class Media3PlayerConfigTest {
             preferredAudioLanguage = null,
             disableTextTracks = false,
         )
-        val selector = Media3PlayerComponents.buildTrackSelector(context, selection)
+        val selector = Media3PlayerComponents.buildTrackSelector(
+            context,
+            selection,
+            TrackSelectionCapabilities.DEVICE_8K_HDR,
+        )
         val parameters = selector.parameters
 
         assertEquals(1_280, parameters.maxVideoWidth)
@@ -134,6 +162,17 @@ class Media3PlayerConfigTest {
         )
         assertEquals("BilumeTest/1.0", custom["User-Agent"])
         assertEquals("https://example.com/", custom["Referer"])
+
+        val withMediaHeaders = Media3PlayerComponents.buildRequestHeaders(
+            Media3PlayerConfig(),
+            mapOf(
+                "Referer" to "https://media.example.com/",
+                "X-Custom" to "1",
+            ),
+        )
+        assertEquals(ProtocolConfig.DEFAULT_USER_AGENT, withMediaHeaders["User-Agent"])
+        assertEquals("https://media.example.com/", withMediaHeaders["Referer"])
+        assertEquals("1", withMediaHeaders["X-Custom"])
     }
 
     @Test
@@ -159,6 +198,9 @@ class Media3PlayerConfigTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             Media3TrackSelectionConfig(maxAudioChannelCount = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Media3LoadControlConfig(targetBufferBytes = 0)
         }
     }
 

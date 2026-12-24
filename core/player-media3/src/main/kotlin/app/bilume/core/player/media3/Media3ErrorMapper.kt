@@ -40,7 +40,8 @@ data class MappedMediaError(
  *
  * - 超时与无网分别映射为 [AppError.Timeout] 与 [AppError.NetworkUnavailable]；
  * - 其余 IO 网络错误、解码错误、清单/容器解析错误、DRM 等映射为携带原始错误码的
- *   [AppError.Media]；
+ *   [AppError.Media]；HLS 清单/分片准备失败由 Media3 报道为清单/容器解析或 IO 错误码，
+ *   同样落入对应分类；
  * - 未知错误保留原始错误码并归入 [MediaErrorKind.Unknown]；若异常类型为
  *   [ExoPlaybackException.TYPE_RENDERER]，按解码失败处理。
  */

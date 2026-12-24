@@ -35,6 +35,8 @@ class KtorBiliApi(
 ) : BiliApi {
 
     private val wbiSigner = WbiSigner(wbiKeyStore)
+    private val wbiRefreshFlight = SingleFlight<Unit, WbiKeys?>()
+    private val cookieRefreshFlight = SingleFlight<Unit, AppResult<CookieRefreshResult>>()
 
     // ---- 账号、启动引导与 Cookie ----
 
@@ -109,7 +111,10 @@ class KtorBiliApi(
         return result
     }
 
-    override suspend fun cookieRefresh(): AppResult<CookieRefreshResult> {
+    override suspend fun cookieRefresh(): AppResult<CookieRefreshResult> =
+        cookieRefreshFlight.run(Unit) { performCookieRefresh() }
+
+    private suspend fun performCookieRefresh(): AppResult<CookieRefreshResult> {
         val csrf = cookieJar.cookieValue("bili_jct").orEmpty()
         val info = when (
             val result = getPayload(
@@ -671,7 +676,10 @@ class KtorBiliApi(
         return fetchEnvelopeRaw(signedUrl)
     }
 
-    private suspend fun refreshWbiKeys(): WbiKeys? {
+    private suspend fun refreshWbiKeys(): WbiKeys? =
+        wbiRefreshFlight.run(Unit) { fetchWbiKeys() }
+
+    private suspend fun fetchWbiKeys(): WbiKeys? {
         val raw = fetchEnvelopeRaw(apiUrl(ProtocolConfig.Paths.NAV))
         val envelope = (raw as? AppResult.Success)?.value ?: return null
         val data = envelope.payloadObject ?: return null

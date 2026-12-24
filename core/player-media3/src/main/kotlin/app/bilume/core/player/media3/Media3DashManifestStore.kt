@@ -21,25 +21,45 @@ import java.security.MessageDigest
 internal class Media3DashManifestStore(
     private val directory: File,
 ) {
-    fun resolveUri(manifestXml: String, cacheKey: String): Uri {
+    /**
+     * 清单解析结果：URI 可直接交给播放器，原始 MPD 文本需要先落盘。
+     */
+    sealed interface Target {
+        data class Ready(val uri: Uri) : Target
+        data class WriteFile(val file: File, val xml: String) : Target
+    }
+
+    fun resolveUri(manifestXml: String, cacheKey: String): Uri =
+        when (val target = inspect(manifestXml, cacheKey)) {
+            is Target.Ready -> target.uri
+            is Target.WriteFile -> write(target)
+        }
+
+    /**
+     * 校验清单并计算落盘目标，不访问磁盘；原始 MPD 文本由调用方在后台执行 [write]。
+     */
+    fun inspect(manifestXml: String, cacheKey: String): Target {
         val normalized = manifestXml.replace("\uFEFF", "").trim()
         require(normalized.isNotEmpty()) { "manifestXml must not be blank" }
         if (!normalized.startsWith("<")) {
             if (!normalized.contains("://")) {
                 val absoluteFile = File(normalized)
                 if (absoluteFile.isAbsolute) {
-                    return Uri.fromFile(absoluteFile)
+                    return Target.Ready(Uri.fromFile(absoluteFile))
                 }
             }
             val parsed = Uri.parse(normalized)
             if (!parsed.scheme.isNullOrBlank()) {
-                return parsed
+                return Target.Ready(parsed)
             }
-            return Uri.fromFile(File(directory, normalized))
+            return Target.Ready(Uri.fromFile(File(directory, normalized)))
         }
-        val file = manifestFile(cacheKey, normalized)
-        writeAtomically(file, normalized.toByteArray(Charsets.UTF_8))
-        return Uri.fromFile(file)
+        return Target.WriteFile(manifestFile(cacheKey, normalized), normalized)
+    }
+
+    fun write(target: Target.WriteFile): Uri {
+        writeAtomically(target.file, target.xml.toByteArray(Charsets.UTF_8))
+        return Uri.fromFile(target.file)
     }
 
     private fun manifestFile(cacheKey: String, manifestXml: String): File {

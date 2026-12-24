@@ -57,8 +57,11 @@ class FakeAuthRepository : AuthRepository {
 
     val passwordCalls = mutableListOf<Pair<String, String>>()
     var passwordGate: CompletableDeferred<Unit>? = null
+    var passwordFailure: Throwable? = null
     var passwordResult: AuthResult<AuthSession> = AuthResult.Success(DEFAULT_SESSION)
 
+    var smsCountriesGate: CompletableDeferred<Unit>? = null
+    var smsCountriesFailure: Throwable? = null
     var smsCountriesResult: AppResult<SmsCountries> = AppResult.Success(
         SmsCountries(
             common = listOf(SmsCountry(1, "中国大陆", "86")),
@@ -68,10 +71,12 @@ class FakeAuthRepository : AuthRepository {
 
     val smsSendCalls = mutableListOf<Pair<String, String>>()
     var smsSendGate: CompletableDeferred<Unit>? = null
+    var smsSendFailure: Throwable? = null
     var smsSendResult: AuthResult<SmsSendResult> = AuthResult.Success(SmsSendResult("captcha-key-1"))
 
     val smsLoginCalls = mutableListOf<SmsLoginCall>()
     var smsLoginGate: CompletableDeferred<Unit>? = null
+    var smsLoginFailure: Throwable? = null
     var smsLoginResult: AuthResult<AuthSession> = AuthResult.Success(DEFAULT_SESSION)
 
     fun qrTicketFor(index: Int): QrLoginTicket = QrLoginTicket(
@@ -147,10 +152,15 @@ class FakeAuthRepository : AuthRepository {
     ): AuthResult<AuthSession> {
         passwordCalls += username to password
         passwordGate?.await()
+        passwordFailure?.let { throw it }
         return passwordResult
     }
 
-    override suspend fun getSmsCountries(): AppResult<SmsCountries> = smsCountriesResult
+    override suspend fun getSmsCountries(): AppResult<SmsCountries> {
+        smsCountriesGate?.await()
+        smsCountriesFailure?.let { throw it }
+        return smsCountriesResult
+    }
 
     override suspend fun sendSmsCode(
         cid: String,
@@ -160,6 +170,7 @@ class FakeAuthRepository : AuthRepository {
     ): AuthResult<SmsSendResult> {
         smsSendCalls += cid to tel
         smsSendGate?.await()
+        smsSendFailure?.let { throw it }
         return smsSendResult
     }
 
@@ -174,6 +185,7 @@ class FakeAuthRepository : AuthRepository {
     ): AuthResult<AuthSession> {
         smsLoginCalls += SmsLoginCall(cid, tel, code, captchaKey)
         smsLoginGate?.await()
+        smsLoginFailure?.let { throw it }
         return smsLoginResult
     }
 

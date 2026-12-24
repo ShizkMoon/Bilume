@@ -305,10 +305,13 @@ class DanmakuSessionTest {
         }
         assertClose(7.5f, frame[0].y)
         assertClose(43.5f, frame[1].y)
-        assertEquals(3L, session.droppedCount)
+        assertEquals(0L, session.droppedCount)
+        assertTrue(session.deferredCount > 0L)
 
         val before = advance(session, 0L, 4480L, smallViewport, config)
         assertEquals(2, before.activeCount)
+        // 无轨道的三条超过停滞窗口后被丢弃
+        assertEquals(3L, session.droppedCount)
         val boundary = advance(session, 4480L, 4500L, smallViewport, config)
         assertEquals(1, boundary.activeCount)
         assertEquals(listOf(6L), boundary.map { it.danmaku.id })
@@ -674,40 +677,90 @@ class DanmakuSessionTest {
     }
 
     @Test
-    fun `spawn budget and active cap drop excess entries`() {
-        val budget = newSession()
-        budget.loadSegment(
+    fun `spawn budget defers excess entries to later frames without loss`() {
+        val session = newSession()
+        session.loadSegment(
             0,
             (1..4).map { index -> testDanmaku(index.toLong(), progressMs = 0, content = "c$index") },
         )
-        val first = budget.frameAt(0L, viewport(), fullConfig.copy(maxSpawnPerFrame = 2))
+        val first = session.frameAt(0L, viewport(), fullConfig.copy(maxSpawnPerFrame = 2))
         assertEquals(2, first.activeCount)
-        assertEquals(2L, budget.spawnedCount)
-        assertEquals(2L, budget.droppedCount)
-        val later = budget.frameAt(16L, viewport(), fullConfig.copy(maxSpawnPerFrame = 2))
-        assertEquals(2, later.activeCount)
-        assertEquals(2L, budget.spawnedCount)
+        assertEquals(2L, session.spawnedCount)
+        assertEquals(0L, session.droppedCount)
+        assertTrue(session.deferredCount > 0L)
 
-        val cap = newSession()
-        cap.loadSegment(
-            0,
-            (1..2).map { index -> testDanmaku(index.toLong(), progressMs = 0, content = "c$index") },
-        )
-        val capped = cap.frameAt(0L, viewport(), fullConfig.copy(maxActive = 1))
-        assertEquals(1, capped.activeCount)
-        assertEquals(1L, cap.spawnedCount)
-        assertEquals(1L, cap.droppedCount)
+        val second = session.frameAt(16L, viewport(), fullConfig.copy(maxSpawnPerFrame = 2))
+        assertEquals(4, second.activeCount)
+        assertEquals(4L, session.spawnedCount)
+        assertEquals(0L, session.droppedCount)
+
+        val third = session.frameAt(32L, viewport(), fullConfig.copy(maxSpawnPerFrame = 2))
+        assertEquals(4, third.activeCount)
+        assertEquals(4L, session.spawnedCount)
+        assertEquals(0L, session.droppedCount)
     }
 
     @Test
-    fun `no lane capacity drops scroll entries`() {
+    fun `active cap defers entries and drops them after the grace window`() {
+        val session = newSession()
+        session.loadSegment(
+            0,
+            (1..2).map { index -> testDanmaku(index.toLong(), progressMs = 0, content = "c$index") },
+        )
+        val capped = session.frameAt(0L, viewport(), fullConfig.copy(maxActive = 1))
+        assertEquals(1, capped.activeCount)
+        assertEquals(1L, session.spawnedCount)
+        assertEquals(0L, session.droppedCount)
+        assertTrue(session.deferredCount > 0L)
+
+        // 宽限期内仍保留在队列中
+        val withinGrace = session.frameAt(100L, viewport(), fullConfig.copy(maxActive = 1))
+        assertEquals(1, withinGrace.activeCount)
+        assertEquals(0L, session.droppedCount)
+
+        // 超过宽限期仍未落位才丢弃
+        val afterGrace = session.frameAt(DanmakuSession.DEFER_GRACE_MS + 100L, viewport(), fullConfig.copy(maxActive = 1))
+        assertEquals(1, afterGrace.activeCount)
+        assertEquals(1L, session.droppedCount)
+    }
+
+    @Test
+    fun `no lane capacity defers scroll entries until the grace window expires`() {
         val session = newSession()
         session.loadSegment(0, listOf(testDanmaku(1, progressMs = 0, content = "a")))
         val tiny = viewport(height = 100)
-        val frame = session.frameAt(0L, tiny, DanmakuConfig(areaFraction = 0.25f))
+        val config = DanmakuConfig(areaFraction = 0.25f)
+        val frame = session.frameAt(0L, tiny, config)
         assertTrue(frame.isEmpty())
         assertEquals(0L, session.spawnedCount)
+        assertEquals(0L, session.droppedCount)
+        assertTrue(session.deferredCount > 0L)
+
+        session.frameAt(16L, tiny, config)
+        assertEquals(0L, session.droppedCount)
+        session.frameAt(DanmakuSession.DEFER_GRACE_MS + 100L, tiny, config)
         assertEquals(1L, session.droppedCount)
+        assertEquals(0L, session.spawnedCount)
+    }
+
+    @Test
+    fun `sweep before spawn frees active slots for same-frame entries`() {
+        val session = newSession()
+        session.loadSegment(
+            0,
+            listOf(
+                testDanmaku(1, progressMs = 0, content = "first"),
+                testDanmaku(2, progressMs = 7000, content = "second"),
+            ),
+        )
+        val config = fullConfig.copy(maxActive = 1, maxSpawnPerFrame = 1)
+        val first = session.frameAt(0L, viewport(), config)
+        assertEquals(listOf(1L), first.map { it.danmaku.id })
+
+        val atExit = session.frameAt(7000L, viewport(), config)
+        assertEquals(listOf(2L), atExit.map { it.danmaku.id })
+        assertEquals(2L, session.spawnedCount)
+        assertEquals(0L, session.droppedCount)
     }
 
     @Test
@@ -840,6 +893,95 @@ class DanmakuSessionTest {
         assertEquals(1500L, session.positionMs)
         val frame = session.frameAt(1500L, viewport(), fullConfig.copy(maxSpawnPerFrame = 64))
         assertTrue(frame.isNotEmpty())
+    }
+
+    @Test
+    fun `quality degradation cuts measurement budget and active cap`() {
+        val measurer = StubTextMeasurer()
+        val session = newSession(measurer)
+        val vp = viewport(height = 1500)
+        val items = (1..20).map { index ->
+            testDanmaku(index.toLong(), progressMs = 0, content = "q$index")
+        }
+        session.loadSegment(0, items)
+        session.setQualityLevel(2)
+        assertEquals(2, session.qualityLevel)
+        assertEquals(4, session.measurementBudget)
+
+        val degradedFrame = session.frameAt(0L, vp, fullConfig)
+        // 帧预算 4：只测量并调度 4 条
+        assertEquals(4, degradedFrame.activeCount)
+        assertEquals(4, measurer.widthCalls)
+        assertEquals(0L, session.droppedCount)
+
+        // 降级后活跃上限减半：配置 10 → 5，超出部分立即裁剪
+        val activeSession = newSession(StubTextMeasurer())
+        activeSession.loadSegment(
+            0,
+            (1..10).map { index -> testDanmaku(index.toLong(), progressMs = 0, content = "a$index") },
+        )
+        val capConfig = fullConfig.copy(maxActive = 10)
+        activeSession.frameAt(0L, vp, capConfig)
+        assertEquals(10, activeSession.activeCount)
+        activeSession.setQualityLevel(2)
+        assertEquals(5, activeSession.activeCount)
+        assertEquals(5, activeSession.frameAt(16L, vp, capConfig).activeCount)
+    }
+
+    @Test
+    fun `deferred burst is drained or dropped without spinning or long starvation`() {
+        val session = newSession()
+        val items = (1..200).map { index -> testDanmaku(index.toLong(), progressMs = 0, content = "b$index") }
+        session.loadSegment(0, items)
+        val config = fullConfig.copy(maxSpawnPerFrame = 4, maxActive = 20)
+        var time = 0L
+        while (time <= DanmakuSession.DEFER_GRACE_MS + 400L) {
+            session.frameAt(time, viewport(), config)
+            time += 16L
+        }
+        // 所有条目要么已调度、要么在宽限期后被丢弃，不会永久沉默
+        assertEquals(200L, session.spawnedCount + session.droppedCount)
+        assertTrue(session.deferredCount > 0L)
+        assertTrue(session.spawnedCount > 0L)
+        assertTrue(session.droppedCount > 0L)
+        // 活跃数不超上限
+        assertTrue(session.activeCount <= 20)
+    }
+
+    @Test
+    fun `large segment load is deterministic with duplicates and out of order input`() {
+        val ordered = List(6000) { index ->
+            testDanmaku(index.toLong() + 1, progressMs = index, content = "c${index % 500}")
+        }
+        val shuffled = ordered.shuffled(kotlin.random.Random(7)) + ordered.take(200)
+
+        val first = newSession()
+        first.loadSegment(0, ordered)
+        val second = newSession()
+        second.loadSegment(0, shuffled)
+
+        assertEquals(6000, first.itemCount)
+        assertEquals(6000, second.itemCount)
+
+        val vp = viewport(height = 1500)
+        var time = 0L
+        while (time <= 6000L) {
+            val a = first.frameAt(time, vp, fullConfig)
+            val b = second.frameAt(time, vp, fullConfig)
+            assertEquals(a.map { it.danmaku.id }, b.map { it.danmaku.id })
+            assertEquals(a.map { it.lane }, b.map { it.lane })
+            time += 100L
+        }
+        // 宽限期内的尾部条目仍可能待调度，推进到宽限期之后应全部有归宿
+        val tail = 6000L + DanmakuSession.DEFER_GRACE_MS + 100L
+        while (time <= tail) {
+            first.frameAt(time, vp, fullConfig)
+            second.frameAt(time, vp, fullConfig)
+            time += 16L
+        }
+        assertEquals(first.spawnedCount, second.spawnedCount)
+        assertEquals(first.droppedCount, second.droppedCount)
+        assertEquals(6000L, first.spawnedCount + first.droppedCount)
     }
 
     private fun assertFrameInvariants(frame: FrameSnapshot, widthPx: Int) {

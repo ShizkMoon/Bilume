@@ -1,14 +1,31 @@
 package app.bilume.navigation
 
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import app.bilume.AppContainer
 import app.bilume.core.auth.AuthState
+import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.designsystem.LocalSharedElementVisibilityScope
+import app.bilume.core.navigation.AnimeBiliDetailRoute
+import app.bilume.core.navigation.AnimeDetailRoute
+import app.bilume.core.navigation.AnimeEmbyDetailRoute
+import app.bilume.core.navigation.AnimeEmbyPlayerRoute
+import app.bilume.core.navigation.AnimePlayerRoute
+import app.bilume.core.navigation.AnimeRulesRoute
 import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
 import app.bilume.core.navigation.BilumeRoute
@@ -25,7 +42,13 @@ import app.bilume.core.navigation.SettingsRoute
 import app.bilume.core.navigation.UserSpaceRoute
 import app.bilume.core.navigation.VideoRoute
 import app.bilume.core.navigation.WatchLaterRoute
+import app.bilume.feature.bangumi.AnimeDetailScreen
+import app.bilume.feature.bangumi.AnimePlayerScreen
+import app.bilume.feature.bangumi.AnimeRulesScreen
 import app.bilume.feature.bangumi.BangumiDetailScreen
+import app.bilume.feature.bangumi.BiliAnimeDetailScreen
+import app.bilume.feature.bangumi.EmbyAnimeDetailScreen
+import app.bilume.feature.bangumi.EmbyAnimePlayerScreen
 import app.bilume.feature.login.LoginScreen
 import app.bilume.feature.messages.MessageThreadScreen
 import app.bilume.feature.search.SearchScreen
@@ -33,6 +56,7 @@ import app.bilume.feature.search.SearchViewModel
 import app.bilume.feature.settings.SettingsScreen
 import app.bilume.feature.settings.SettingsViewModel
 import app.bilume.feature.video.VideoScreen
+import app.bilume.feature.video.toDanmakuConfig
 import app.bilume.screen.FavoritesScreen
 import app.bilume.screen.HistoryScreen
 import app.bilume.screen.UserSpaceScreen
@@ -53,6 +77,7 @@ fun SecondaryScreen(
     onLoggedIn: (LoginRoute) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    isActive: Boolean = true,
 ) {
     val openVideo: (String, Long?, Int) -> Unit = { bvid, cid, page ->
         val videoRoute = safeVideoRoute(bvid, cid, page)
@@ -88,6 +113,7 @@ fun SecondaryScreen(
                         paneModeState?.paneMode = if (twoPane) AppPaneMode.TwoPane else AppPaneMode.SinglePane
                     },
                     onOpenVideo = { bvid -> openVideo(bvid, null, 1) },
+                    isActive = isActive,
                 )
             }
 
@@ -114,6 +140,72 @@ fun SecondaryScreen(
                     },
                     onOpenSearch = { onOpenRoute(SearchRoute) },
                     modifier = modifier,
+                )
+            }
+
+            is AnimeDetailRoute -> AnimeDetailScreen(
+                repository = container.repositories.anime,
+                bgmId = route.bgmId,
+                onBack = onBack,
+                onOpenRules = { onOpenRoute(AnimeRulesRoute) },
+                onPlay = { request -> onOpenRoute(animePlayerRoute(request)) },
+                modifier = modifier,
+            )
+
+            is AnimeBiliDetailRoute -> BiliAnimeDetailScreen(
+                repository = container.repositories.anime,
+                seasonId = route.seasonId,
+                onBack = onBack,
+                onPlay = { bvid, cid -> openVideo(bvid, cid, 1) },
+                modifier = modifier,
+            )
+
+            is AnimeEmbyDetailRoute -> EmbyAnimeDetailScreen(
+                repository = container.repositories.anime,
+                seriesId = route.seriesId,
+                onBack = onBack,
+                onPlay = { target -> onOpenRoute(animeEmbyPlayerRoute(target)) },
+                modifier = modifier,
+            )
+
+            AnimeRulesRoute -> AnimeRulesScreen(
+                repository = container.repositories.anime,
+                onBack = onBack,
+                modifier = modifier,
+            )
+
+            is AnimeEmbyPlayerRoute -> {
+                AnimePlayerImmersiveEffect()
+                EmbyAnimePlayerScreen(
+                    repository = container.repositories.anime,
+                    subjectId = route.subjectId,
+                    subjectTitle = route.subjectTitle,
+                    episodeLabel = route.episodeLabel,
+                    episodeSort = route.episodeSort,
+                    episodeExternalId = route.episodeExternalId,
+                    container = route.container,
+                    onBack = onBack,
+                    danmakuConfig = rememberPlayerDanmakuConfig(container),
+                    modifier = modifier.fillMaxSize(),
+                )
+            }
+
+            is AnimePlayerRoute -> {
+                AnimePlayerImmersiveEffect()
+                AnimePlayerScreen(
+                    repository = container.repositories.anime,
+                    subjectId = route.subjectId,
+                    subjectTitle = route.subjectTitle,
+                    episodeLabel = route.episodeLabel,
+                    episodeSort = route.episodeSort,
+                    ruleId = route.ruleId,
+                    ruleName = route.ruleName,
+                    matchedTitle = route.matchedTitle,
+                    chapterTitle = route.chapterTitle,
+                    pageUrl = route.pageUrl,
+                    onBack = onBack,
+                    danmakuConfig = rememberPlayerDanmakuConfig(container),
+                    modifier = modifier.fillMaxSize(),
                 )
             }
 
@@ -194,6 +286,45 @@ fun SecondaryScreen(
             MessagesRoute,
             ProfileRoute,
             -> Unit
+        }
+    }
+}
+
+@Composable
+private fun rememberPlayerDanmakuConfig(container: AppContainer): DanmakuConfig {
+    val preferences by container.settingsRepository.preferences.collectAsStateWithLifecycle(
+        initialValue = null,
+    )
+    return remember(preferences?.danmaku) {
+        preferences?.danmaku?.toDanmakuConfig() ?: DanmakuConfig()
+    }
+}
+
+/**
+ * Hides the system bars while the full-screen anime player is shown and restores them on exit.
+ *
+ * The hidden bars use white icons so the transient swipe-in bars stay legible over the black
+ * player surface; the previous appearance flags are restored before the bars reappear.
+ */
+@Composable
+private fun AnimePlayerImmersiveEffect() {
+    val activity = LocalActivity.current
+    val view = LocalView.current
+    val window = activity?.window
+    DisposableEffect(window, view) {
+        if (window == null) return@DisposableEffect onDispose { }
+        val controller = WindowCompat.getInsetsController(window, view)
+        val previousLightStatusBars = controller.isAppearanceLightStatusBars
+        val previousLightNavigationBars = controller.isAppearanceLightNavigationBars
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.isAppearanceLightStatusBars = previousLightStatusBars
+            controller.isAppearanceLightNavigationBars = previousLightNavigationBars
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 }

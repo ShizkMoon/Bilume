@@ -83,13 +83,13 @@ internal data class LaneLayout(
         fun create(
             viewport: DanmakuViewport,
             config: DanmakuConfig,
-            widthCache: DanmakuWidthCache,
+            textMetrics: DanmakuTextMetrics,
         ): LaneLayout {
             val density = if (viewport.density.isFinite() && viewport.density > 0f) viewport.density else 1f
             val systemFontScale = if (viewport.fontScale.isFinite() && viewport.fontScale > 0f) viewport.fontScale else 1f
             val baseFontPx = BASE_FONT_SP * density * systemFontScale
             val maxFontPx = baseFontPx * config.fontScale * (MAX_FONT_SIZE_SP / REFERENCE_FONT_SIZE_SP)
-            val maxTextHeightPx = widthCache.heightPx(maxFontPx)
+            val maxTextHeightPx = textMetrics.heightPx(maxFontPx)
             val laneHeightPx = ceil(maxTextHeightPx + LANE_GAP_DP * density)
             val playableHeightPx = floor(
                 (viewport.playableBottomPx - viewport.playableTopPx).coerceAtLeast(0) * config.areaFraction.toDouble(),

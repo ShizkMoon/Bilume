@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeSkeleton
+import app.bilume.core.designsystem.BilumeSkeletonPulseProvider
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.designsystem.rememberSkeletonVisible
@@ -165,22 +166,24 @@ fun SkeletonGrid(
     val visible = rememberSkeletonVisible(loading = true)
     val columnCount = columns.coerceAtLeast(1)
     val layout = if (columnCount == 1) VideoCardLayout.List else VideoCardLayout.Grid
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer { alpha = if (visible) 1f else 0f },
-        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-    ) {
-        repeat(rows.coerceAtLeast(1)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-            ) {
-                repeat(columnCount) {
-                    VideoCardSkeleton(
-                        modifier = Modifier.weight(1f),
-                        layout = layout,
-                    )
+    BilumeSkeletonPulseProvider {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = if (visible) 1f else 0f },
+            verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+        ) {
+            repeat(rows.coerceAtLeast(1)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+                ) {
+                    repeat(columnCount) {
+                        VideoCardSkeleton(
+                            modifier = Modifier.weight(1f),
+                            layout = layout,
+                        )
+                    }
                 }
             }
         }
@@ -195,67 +198,69 @@ fun SkeletonGrid(
 @Composable
 fun VideoDetailSkeleton(modifier: Modifier = Modifier) {
     val horizontalPadding = currentBilumeWidthClass.horizontalPadding
-    Column(modifier = modifier.fillMaxWidth()) {
-        BilumeSkeleton(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f),
-            shape = RectangleShape,
-        )
-        Column(
-            modifier = Modifier.padding(
-                horizontal = horizontalPadding,
-                vertical = BilumeSpacing.ListItemGap,
-            ),
-        ) {
-            BilumeSkeleton(
-                modifier = Modifier
-                    .fillMaxWidth(0.85f)
-                    .height(20.dp),
-                shape = MaterialTheme.shapes.small,
-            )
-            Spacer(Modifier.height(8.dp))
-            BilumeSkeleton(
-                modifier = Modifier
-                    .fillMaxWidth(0.6f)
-                    .height(20.dp),
-                shape = MaterialTheme.shapes.small,
-            )
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-            ) {
-                BilumeSkeleton(modifier = Modifier.size(40.dp), shape = CircleShape)
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .width(96.dp)
-                        .height(14.dp),
-                    shape = MaterialTheme.shapes.extraSmall,
-                )
-                Spacer(Modifier.weight(1f))
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .width(72.dp)
-                        .height(32.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                )
-            }
-            Spacer(Modifier.height(16.dp))
+    BilumeSkeletonPulseProvider {
+        Column(modifier = modifier.fillMaxWidth()) {
             BilumeSkeleton(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(14.dp),
-                shape = MaterialTheme.shapes.extraSmall,
+                    .aspectRatio(16f / 9f),
+                shape = RectangleShape,
             )
-            Spacer(Modifier.height(8.dp))
-            BilumeSkeleton(
-                modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .height(14.dp),
-                shape = MaterialTheme.shapes.extraSmall,
-            )
+            Column(
+                modifier = Modifier.padding(
+                    horizontal = horizontalPadding,
+                    vertical = BilumeSpacing.ListItemGap,
+                ),
+            ) {
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .height(20.dp),
+                    shape = MaterialTheme.shapes.small,
+                )
+                Spacer(Modifier.height(8.dp))
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .fillMaxWidth(0.6f)
+                        .height(20.dp),
+                    shape = MaterialTheme.shapes.small,
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+                ) {
+                    BilumeSkeleton(modifier = Modifier.size(40.dp), shape = CircleShape)
+                    BilumeSkeleton(
+                        modifier = Modifier
+                            .width(96.dp)
+                            .height(14.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    BilumeSkeleton(
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(32.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .fillMaxWidth(0.9f)
+                        .height(14.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
+                )
+            }
         }
     }
 }

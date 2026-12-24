@@ -1,6 +1,7 @@
 package app.bilume.feature.video
 
 import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.util.Rational
 import android.view.WindowManager
@@ -36,6 +37,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +54,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -72,6 +76,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import app.bilume.core.player.media3.DevicePlaybackCapabilities
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -143,6 +148,7 @@ fun VideoScreen(
     onOpenComments: (() -> Unit)? = null,
     onTwoPaneChange: (Boolean) -> Unit = {},
     onOpenVideo: ((String) -> Unit)? = null,
+    isActive: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
@@ -262,6 +268,21 @@ fun VideoScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val screenActive by rememberUpdatedState(isActive)
+    LaunchedEffect(viewModel, isActive) {
+        if (!isActive) viewModel.onLeave()
+    }
+    DisposableEffect(viewModel, activity, lifecycleOwner) {
+        onDispose {
+            if (screenActive &&
+                activity?.isChangingConfigurations != true &&
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) {
+                viewModel.onLeave()
+            }
+        }
+    }
+
     val immersive = inPip || isFullscreen
     val window = (activity as? androidx.activity.ComponentActivity)?.window
     DisposableEffect(window, immersive) {
@@ -279,6 +300,28 @@ fun VideoScreen(
             if (window != null && immersive) {
                 WindowCompat.getInsetsController(window, window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // 进入视频页时在支持 HDR 的显示器上申请 HDR 窗口色彩模式；离开页面/退到后台时恢复。
+    // 不强制刷新率、不改系统全局，系统栏与 edge-to-edge 仍由上面的窗口效果维护。
+    DisposableEffect(window, isActive) {
+        val activityWindow = window
+        if (activityWindow == null || !isActive || Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            !DevicePlaybackCapabilities.resolve(activityWindow.context).hdrSupported
+        ) {
+            return@DisposableEffect onDispose {}
+        }
+        val previousColorMode = activityWindow.colorMode
+        val changed = runCatching {
+            if (previousColorMode != ActivityInfo.COLOR_MODE_HDR) {
+                activityWindow.colorMode = ActivityInfo.COLOR_MODE_HDR
+            }
+        }.isSuccess
+        onDispose {
+            if (changed) {
+                runCatching { activityWindow.colorMode = previousColorMode }
             }
         }
     }
@@ -354,11 +397,15 @@ fun VideoScreen(
             relatedListState = relatedListState,
         )
     }
-    val fullscreenProgress by animateFloatAsState(
+    val fullscreenProgress = animateFloatAsState(
         targetValue = if (immersive) 1f else 0f,
         animationSpec = BilumeMotion.spatialDefault(),
         label = "videoFullscreenProgress",
     )
+    // 仅在进度抵达端点时切换布局基座，避免过渡期间每帧重测 Surface 尺寸。
+    val panelContentVisible by remember(immersive, fullscreenProgress) {
+        derivedStateOf { !immersive || fullscreenProgress.value < 1f }
+    }
     val externalPanelOpen = showDanmakuSettings || showDanmakuSend || showTimeline || commentSheet.visible
 
     Box(
@@ -372,7 +419,11 @@ fun VideoScreen(
             fullscreenProgress = fullscreenProgress,
             modifier = Modifier.fillMaxSize(),
             stage = {
-                Box(modifier = Modifier.graphicsLayer { alpha = 1f - fullscreenProgress }) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        alpha = 1f - fullscreenProgress.value
+                    },
+                ) {
                     VideoStageBackdrop(
                         modifier = Modifier.bilumeSharedBounds(videoCardBoundsKey(route.bvid)),
                     )
@@ -382,7 +433,7 @@ fun VideoScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = 1f - fullscreenProgress }
+                        .graphicsLayer { alpha = 1f - fullscreenProgress.value }
                         .then(
                             if (immersive) {
                                 Modifier
@@ -396,7 +447,7 @@ fun VideoScreen(
                     // Keep the outgoing panel only for the continuity fade. At the resting
                     // fullscreen/PiP state it leaves composition, so no hidden control can retain
                     // keyboard focus; scroll owners and drafts are hoisted in the ViewModel/host.
-                    if (!immersive || fullscreenProgress < 1f) {
+                    if (panelContentVisible) {
                         VideoTabbedPanel(
                             viewModel = viewModel,
                             uiState = uiState,
@@ -511,6 +562,7 @@ fun VideoScreen(
     onOpenComments: (() -> Unit)? = null,
     onTwoPaneChange: (Boolean) -> Unit = {},
     onOpenVideo: ((String) -> Unit)? = null,
+    isActive: Boolean = true,
 ) {
     val viewModel: VideoViewModel = viewModel(
         key = "video:${route.bvid}:${route.cid ?: 0L}:${route.page}",
@@ -526,6 +578,7 @@ fun VideoScreen(
         onOpenComments = onOpenComments,
         onTwoPaneChange = onTwoPaneChange,
         onOpenVideo = onOpenVideo,
+        isActive = isActive,
     )
 }
 
@@ -533,7 +586,7 @@ fun VideoScreen(
 private fun VideoPlayerHostLayout(
     normalMode: VideoNormalLayoutMode,
     immersive: Boolean,
-    fullscreenProgress: Float,
+    fullscreenProgress: State<Float>,
     modifier: Modifier = Modifier,
     stage: @Composable () -> Unit,
     panel: @Composable () -> Unit,
@@ -542,6 +595,13 @@ private fun VideoPlayerHostLayout(
     val density = LocalDensity.current
     val topInsetPx = WindowInsets.statusBars.getTop(density)
     val bottomInsetPx = WindowInsets.navigationBars.getBottom(density)
+    // 只在动画到达端点时切换测量基座：进入时保持常规布局直到全屏完成，退出时保持全屏
+    // 布局直到回到常规位置。过渡中的视觉几何全部由 placement 的 layer 变换完成。
+    val baseFullscreen by remember(immersive, fullscreenProgress) {
+        derivedStateOf {
+            if (immersive) fullscreenProgress.value >= 1f else fullscreenProgress.value > 0f
+        }
+    }
     Layout(
         modifier = modifier,
         content = {
@@ -552,37 +612,51 @@ private fun VideoPlayerHostLayout(
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val progress = fullscreenProgress.coerceIn(0f, 1f)
         val geometry = calculateVideoGeometry(
             mode = normalMode,
             width = width,
             height = height,
-            topInset = if (immersive) 0 else topInsetPx,
-            bottomInset = if (immersive) 0 else bottomInsetPx,
+            topInset = topInsetPx,
+            bottomInset = bottomInsetPx,
             density = this,
         )
         val normalPlayer = geometry.playerRect
-        val playerRect = IntRect(
-            x = lerpInt(normalPlayer.x, 0, progress),
-            y = lerpInt(normalPlayer.y, 0, progress),
-            width = lerpInt(normalPlayer.width, width, progress),
-            height = lerpInt(normalPlayer.height, height, progress),
-        )
+        val fullPlayer = IntRect(0, 0, width, height)
+        val baseRect = if (baseFullscreen) fullPlayer else normalPlayer
         val stagePlaceable = if (normalMode == VideoNormalLayoutMode.TwoPane) {
             measurables[0].measure(fixedConstraints(geometry.stageRect))
         } else {
             measurables[0].measure(Constraints.fixed(0, 0))
         }
         val panelPlaceable = measurables[1].measure(fixedConstraints(geometry.panelRect))
-        val playerPlaceable = measurables[2].measure(fixedConstraints(playerRect))
+        val playerPlaceable = measurables[2].measure(fixedConstraints(baseRect))
         layout(width, height) {
-            if (normalMode == VideoNormalLayoutMode.TwoPane && progress < 1f) {
+            if (normalMode == VideoNormalLayoutMode.TwoPane) {
                 stagePlaceable.place(geometry.stageRect.x, geometry.stageRect.y)
             }
-            if (progress < 1f) {
-                panelPlaceable.place(geometry.panelRect.x, geometry.panelRect.y)
+            panelPlaceable.place(geometry.panelRect.x, geometry.panelRect.y)
+            playerPlaceable.placeWithLayer(baseRect.x, baseRect.y) {
+                val progress = fullscreenProgress.value.coerceIn(0f, 1f)
+                val visual = IntRect(
+                    x = lerpInt(normalPlayer.x, fullPlayer.x, progress),
+                    y = lerpInt(normalPlayer.y, fullPlayer.y, progress),
+                    width = lerpInt(normalPlayer.width, fullPlayer.width, progress),
+                    height = lerpInt(normalPlayer.height, fullPlayer.height, progress),
+                )
+                transformOrigin = TransformOrigin(0f, 0f)
+                translationX = (visual.x - baseRect.x).toFloat()
+                translationY = (visual.y - baseRect.y).toFloat()
+                scaleX = if (baseRect.width > 0) {
+                    visual.width.toFloat() / baseRect.width
+                } else {
+                    1f
+                }
+                scaleY = if (baseRect.height > 0) {
+                    visual.height.toFloat() / baseRect.height
+                } else {
+                    1f
+                }
             }
-            playerPlaceable.place(playerRect.x, playerRect.y)
         }
     }
 }

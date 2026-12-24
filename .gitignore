@@ -12,6 +12,11 @@ local.properties
 # Signing material (never commit)
 *.keystore
 *.jks
+*.p12
+keystore.properties
+.env
+.env.*
+hs_err_pid*.log
 
 # Tool caches
 .pytest_cache/

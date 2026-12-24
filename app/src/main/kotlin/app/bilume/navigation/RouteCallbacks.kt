@@ -3,12 +3,17 @@ package app.bilume.navigation
 import app.bilume.core.common.AppResult
 import app.bilume.core.data.pgc.PgcRepository
 import app.bilume.core.model.PgcSeason
+import app.bilume.core.navigation.AnimeEmbyDetailRoute
+import app.bilume.core.navigation.AnimeEmbyPlayerRoute
+import app.bilume.core.navigation.AnimePlayerRoute
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.LoginRoute
 import app.bilume.core.navigation.MessageThreadRoute
 import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.RouteCodec
 import app.bilume.core.navigation.VideoRoute
+import app.bilume.feature.bangumi.AnimePlayRequest
+import app.bilume.feature.bangumi.EmbyPlayTarget
 
 internal val BVID_PATTERN = Regex("^BV[0-9A-Za-z]{10}$")
 
@@ -35,6 +40,36 @@ internal fun messageThreadRoute(sessionId: String?): MessageThreadRoute? {
     if (trimmed.isEmpty()) return MessageThreadRoute(sessionId = null)
     return runCatching { MessageThreadRoute(sessionId = trimmed) }.getOrNull()
 }
+
+/** Maps the anime detail play request onto the player destination without dropping a field. */
+internal fun animePlayerRoute(request: AnimePlayRequest): AnimePlayerRoute = AnimePlayerRoute(
+    subjectId = request.subjectId,
+    subjectTitle = request.subjectTitle,
+    episodeLabel = request.episodeLabel,
+    episodeSort = request.episodeSort,
+    ruleId = request.ruleId,
+    ruleName = request.ruleName,
+    matchedTitle = request.matchedTitle,
+    chapterTitle = request.chapterTitle,
+    pageUrl = request.pageUrl,
+)
+
+/** 把 Emby 条目回调中的 seriesId 规范化为可编码的路由；无效值时返回 null。 */
+internal fun embyDetailRoute(seriesId: String): AnimeEmbyDetailRoute? {
+    val trimmed = seriesId.trim()
+    if (trimmed.isEmpty()) return null
+    return runCatching { AnimeEmbyDetailRoute(seriesId = trimmed) }.getOrNull()
+}
+
+/** 把 Emby 详情页选中的剧集目标映射为播放路由，不携带请求头或凭证。 */
+internal fun animeEmbyPlayerRoute(target: EmbyPlayTarget): AnimeEmbyPlayerRoute = AnimeEmbyPlayerRoute(
+    subjectId = target.subjectId,
+    subjectTitle = target.subjectTitle,
+    episodeLabel = target.episodeLabel,
+    episodeSort = target.episodeSort,
+    seriesId = target.seriesId,
+    episodeExternalId = target.episodeExternalId,
+)
 
 /** Builds a safe `returnTo` value for [LoginRoute] from the current top route. */
 internal fun loginReturnTo(route: BilumeRoute?): String? = when (route) {

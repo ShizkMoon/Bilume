@@ -14,13 +14,16 @@ import app.bilume.core.auth.QR_LOGIN_TIMEOUT_MS
 import app.bilume.core.auth.QR_POLL_INTERVAL_MS
 import app.bilume.core.auth.QrLoginState
 import app.bilume.core.auth.QrLoginTicket
+import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.network.ProtocolConfig
 import app.bilume.core.ui.UiMessage
 import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -33,6 +36,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 登录页状态机：扫码为主流程，同时维护密码与短信表单（AUTH-01/07/08/10）。
@@ -194,7 +198,10 @@ class LoginViewModel(
         qrTicket = null
         _uiState.update { it.copy(qr = QrCodeState.LoadingQr) }
         qrJob = viewModelScope.launch {
-            val request = authRepository.requestQrLogin()
+            val request = requestWithTimeout(
+                onTimeout = { AppResult.Failure(AppError.Timeout) },
+                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+            ) { authRepository.requestQrLogin() }
             currentCoroutineContext().ensureActive()
             when (request) {
                 is AppResult.Failure -> _uiState.update {
@@ -234,18 +241,30 @@ class LoginViewModel(
     }
 
     private suspend fun runQrPoll(ticket: QrLoginTicket, timeoutMs: Long) {
-        val terminal = authRepository.awaitQrLogin(
-            ticket = ticket,
-            pollIntervalMs = pollIntervalMs,
-            timeoutMs = timeoutMs,
-            onState = { state ->
-                when (state) {
-                    QrLoginState.Waiting -> updateQrStatus(ticket.qrUrl, QrScanStatus.Waiting)
-                    QrLoginState.Scanned -> updateQrStatus(ticket.qrUrl, QrScanStatus.Scanned)
-                    else -> Unit
-                }
-            },
-        )
+        val terminal = try {
+            authRepository.awaitQrLogin(
+                ticket = ticket,
+                pollIntervalMs = pollIntervalMs,
+                timeoutMs = timeoutMs,
+                onState = { state ->
+                    when (state) {
+                        QrLoginState.Waiting -> updateQrStatus(ticket.qrUrl, QrScanStatus.Waiting)
+                        QrLoginState.Scanned -> updateQrStatus(ticket.qrUrl, QrScanStatus.Scanned)
+                        else -> Unit
+                    }
+                },
+            )
+        } catch (timeout: TimeoutCancellationException) {
+            qrTicket = null
+            _uiState.update { it.copy(qr = QrCodeState.Error(AppError.Timeout.toUiMessage())) }
+            return
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            qrTicket = null
+            _uiState.update { it.copy(qr = QrCodeState.Error(AppError.Unknown(null).toUiMessage())) }
+            return
+        }
         currentCoroutineContext().ensureActive()
         when (terminal) {
             QrLoginState.Confirmed -> {
@@ -314,7 +333,10 @@ class LoginViewModel(
         _uiState.update { it.copy(password = it.password.copy(isSubmitting = true, error = null)) }
         passwordJob?.cancel()
         passwordJob = viewModelScope.launch {
-            val result = authRepository.loginByPassword(username = username, password = form.password)
+            val result = requestWithTimeout(
+                onTimeout = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout)) },
+                onFailure = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null))) },
+            ) { authRepository.loginByPassword(username = username, password = form.password) }
             currentCoroutineContext().ensureActive()
             when (result) {
                 is AuthResult.Success -> {
@@ -349,7 +371,12 @@ class LoginViewModel(
         if (!screenActive || countriesLoaded || countriesJob?.isActive == true) return
         _uiState.update { it.copy(sms = it.sms.copy(isLoadingCountries = true, countryLoadFailed = false)) }
         countriesJob = viewModelScope.launch {
-            when (val result = authRepository.getSmsCountries()) {
+            val result = requestWithTimeout(
+                onTimeout = { AppResult.Failure(AppError.Timeout) },
+                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+            ) { authRepository.getSmsCountries() }
+            currentCoroutineContext().ensureActive()
+            when (result) {
                 is AppResult.Success -> {
                     val seen = HashSet<String>()
                     val options = buildList {
@@ -431,7 +458,10 @@ class LoginViewModel(
         }
         smsSendJob?.cancel()
         smsSendJob = viewModelScope.launch {
-            val result = authRepository.sendSmsCode(cid = form.cid, tel = tel)
+            val result = requestWithTimeout(
+                onTimeout = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout)) },
+                onFailure = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null))) },
+            ) { authRepository.sendSmsCode(cid = form.cid, tel = tel) }
             currentCoroutineContext().ensureActive()
             when (result) {
                 is AuthResult.Success -> {
@@ -483,12 +513,17 @@ class LoginViewModel(
         _uiState.update { it.copy(sms = it.sms.copy(isSubmitting = true, error = null)) }
         smsLoginJob?.cancel()
         smsLoginJob = viewModelScope.launch {
-            val result = authRepository.loginBySms(
-                cid = form.cid,
-                tel = tel,
-                code = code,
-                captchaKey = captchaKey.orEmpty(),
-            )
+            val result = requestWithTimeout(
+                onTimeout = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout)) },
+                onFailure = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null))) },
+            ) {
+                authRepository.loginBySms(
+                    cid = form.cid,
+                    tel = tel,
+                    code = code,
+                    captchaKey = captchaKey.orEmpty(),
+                )
+            }
             currentCoroutineContext().ensureActive()
             when (result) {
                 is AuthResult.Success -> {
@@ -529,6 +564,24 @@ class LoginViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * 登录请求统一超时与异常边界：超时与业务异常分别映射到调用方提供的失败结果，
+     * 协程取消原样抛出，避免把页面离开等取消当成请求失败。
+     */
+    private suspend fun <T : Any> requestWithTimeout(
+        onTimeout: () -> T,
+        onFailure: () -> T,
+        block: suspend () -> T,
+    ): T = try {
+        withTimeoutOrNull(ProtocolConfig.REQUEST_TIMEOUT_MS) { block() } ?: onTimeout()
+    } catch (timeout: TimeoutCancellationException) {
+        onTimeout()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        onFailure()
     }
 
     private fun startCountdown(seconds: Int) {

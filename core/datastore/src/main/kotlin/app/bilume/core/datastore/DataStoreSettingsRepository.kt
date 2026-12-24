@@ -14,13 +14,18 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -42,10 +47,18 @@ val Context.appSettingsDataStore: DataStore<Preferences> by preferencesDataStore
  */
 class DataStoreSettingsRepository(
     private val dataStore: DataStore<Preferences>,
+    private val animeSourceConfigStore: AnimeSourceConfigStore? = null,
 ) : SettingsRepository {
     private val clearRequestFlow = MutableSharedFlow<CacheClearTarget>(extraBufferCapacity = 16)
+    private val configMutex = Mutex()
+    private val embyConfigState by lazy { MutableStateFlow(loadEmbyConfig()) }
+    private val dandanplayConfigState by lazy { MutableStateFlow(loadDandanplayConfig()) }
 
     override val clearRequests: SharedFlow<CacheClearTarget> = clearRequestFlow.asSharedFlow()
+
+    override val embyConfig: Flow<EmbyConfig?> get() = embyConfigState
+
+    override val dandanplayConfig: Flow<DandanplayConfig?> get() = dandanplayConfigState
 
     override val preferences: Flow<AppPreferences> = dataStore.data
         .catch { throwable ->
@@ -82,6 +95,48 @@ class DataStoreSettingsRepository(
         }
         clearRequestFlow.emit(target)
     }
+
+    override suspend fun saveEmbyConfig(config: EmbyConfig?): Boolean = configMutex.withLock {
+        val store = animeSourceConfigStore ?: return@withLock false
+        val normalized = if (config == null) {
+            null
+        } else {
+            val baseUrl = AnimeSourceConfigRules.normalizeBaseUrl(config.baseUrl) ?: return@withLock false
+            val apiKey = config.apiKey.trim()
+            if (apiKey.isEmpty()) return@withLock false
+            config.copy(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                userId = config.userId.trim(),
+                userName = config.userName.trim(),
+                serverName = config.serverName.trim(),
+            )
+        }
+        val written = withContext(Dispatchers.IO) { store.writeEmby(normalized) }
+        if (written) embyConfigState.value = normalized
+        written
+    }
+
+    override suspend fun saveDandanplayConfig(config: DandanplayConfig?): Boolean = configMutex.withLock {
+        val store = animeSourceConfigStore ?: return@withLock false
+        val normalized = if (config == null) {
+            null
+        } else {
+            val appId = config.appId.trim()
+            val appSecret = config.appSecret.trim()
+            if (appId.isEmpty() || appSecret.isEmpty()) return@withLock false
+            config.copy(appId = appId, appSecret = appSecret)
+        }
+        val written = withContext(Dispatchers.IO) { store.writeDandanplay(normalized) }
+        if (written) dandanplayConfigState.value = normalized
+        written
+    }
+
+    private fun loadEmbyConfig(): EmbyConfig? =
+        runCatching { animeSourceConfigStore?.readEmby() }.getOrNull()
+
+    private fun loadDandanplayConfig(): DandanplayConfig? =
+        runCatching { animeSourceConfigStore?.readDandanplay() }.getOrNull()
 
     private fun decode(prefs: Preferences): AppPreferences = AppPreferences(
         appearance = AppearancePreferences(
@@ -228,12 +283,20 @@ class DataStoreSettingsRepository(
         const val SETTINGS_FILE_NAME = "bilume_settings"
 
         /** 注入已有 DataStore（测试或由上层管理生命周期时使用）。 */
-        fun create(dataStore: DataStore<Preferences>): DataStoreSettingsRepository =
-            DataStoreSettingsRepository(dataStore)
+        fun create(
+            dataStore: DataStore<Preferences>,
+            animeSourceConfigStore: AnimeSourceConfigStore? = null,
+        ): DataStoreSettingsRepository =
+            DataStoreSettingsRepository(dataStore, animeSourceConfigStore)
 
-        /** 使用应用级单例 [appSettingsDataStore] 创建仓库，不依赖 Hilt。 */
-        fun create(context: Context): DataStoreSettingsRepository =
-            DataStoreSettingsRepository(context.applicationContext.appSettingsDataStore)
+        /** 使用应用级单例 [appSettingsDataStore] 与加密源配置存储创建仓库，不依赖 Hilt。 */
+        fun create(context: Context): DataStoreSettingsRepository {
+            val app = context.applicationContext
+            return DataStoreSettingsRepository(
+                dataStore = app.appSettingsDataStore,
+                animeSourceConfigStore = EncryptedAnimeSourceConfigStore.create(app),
+            )
+        }
     }
 }
 

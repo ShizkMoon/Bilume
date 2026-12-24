@@ -18,12 +18,14 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import app.bilume.core.network.CdnClient
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.RejectedExecutionException
 
 internal const val MEDIA3_LOG_TAG: String = "BilumeMedia3"
 
@@ -39,6 +41,8 @@ internal object Media3PlayerComponents {
                 config.bufferForPlaybackMs,
                 config.bufferForPlaybackAfterRebufferMs,
             )
+            .setTargetBufferBytes(config.targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(config.prioritizeTimeOverSizeThresholds)
             .build()
 
     fun buildTrackSelectionParameters(
@@ -60,10 +64,13 @@ internal object Media3PlayerComponents {
     fun buildTrackSelector(
         context: Context,
         config: Media3TrackSelectionConfig,
-    ): DefaultTrackSelector = DefaultTrackSelector(
-        context,
-        buildTrackSelectionParameters(config),
-    )
+        capabilities: TrackSelectionCapabilities? = null,
+    ): DefaultTrackSelector {
+        val effective = config.limitedBy(
+            capabilities ?: DevicePlaybackCapabilities.resolve(context.applicationContext),
+        )
+        return DefaultTrackSelector(context, buildTrackSelectionParameters(effective))
+    }
 
     fun buildAudioAttributes(config: Media3AudioConfig): AudioAttributes =
         AudioAttributes.Builder()
@@ -77,16 +84,25 @@ internal object Media3PlayerComponents {
     ): DefaultRenderersFactory =
         DefaultRenderersFactory(context).setEnableDecoderFallback(config.enableDecoderFallback)
 
-    fun buildRequestHeaders(config: Media3PlayerConfig): Map<String, String> = mapOf(
+    fun buildRequestHeaders(
+        config: Media3PlayerConfig,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Map<String, String> = mapOf(
         "User-Agent" to config.userAgent,
         "Referer" to config.referer,
-    )
+    ) + extraHeaders
 
     fun buildHttpDataSourceFactory(
         cdnClient: CdnClient,
         config: Media3PlayerConfig,
+        headers: Map<String, String> = emptyMap(),
     ): OkHttpDataSource.Factory = OkHttpDataSource.Factory(cdnClient.okHttpClient)
-        .setDefaultRequestProperties(buildRequestHeaders(config))
+        .setDefaultRequestProperties(buildRequestHeaders(config, headers))
+
+    fun buildHlsMediaSourceFactory(
+        dataSourceFactory: DataSource.Factory,
+    ): HlsMediaSource.Factory = HlsMediaSource.Factory(dataSourceFactory)
+        .setAllowChunklessPreparation(true)
 }
 
 /**
@@ -161,14 +177,202 @@ internal class Media3CacheHandle private constructor(
 }
 
 /**
+ * 共享的 [SimpleCache] 槽位：后台初始化，初始化失败后允许后续获取重试。
+ *
+ * 启动后立即可并发读取 [cacheOrNull]：缓存就绪前返回 null，播放器回退到直连网络；
+ * 就绪后后续请求自动走缓存。关闭时若初始化仍在进行，初始化线程完成后自行释放；
+ * 初始化失败时下次 start 重新提交，成功前不会留下半初始化状态。
+ */
+internal class Media3CacheSlot(
+    private val createHandle: () -> Media3CacheHandle?,
+) {
+    private val lock = Any()
+
+    @Volatile
+    private var handle: Media3CacheHandle? = null
+    private var initializing = false
+    private var closeRequested = false
+    private var closed = false
+    private var onClosedCallback: (() -> Unit)? = null
+
+    fun start(io: Media3Io) {
+        synchronized(lock) {
+            if (closed || closeRequested || initializing || handle != null) return
+            initializing = true
+        }
+        try {
+            io.submit { initialize() }
+        } catch (exception: RejectedExecutionException) {
+            synchronized(lock) { initializing = false }
+            Log.w(
+                MEDIA3_LOG_TAG,
+                "Media3 cache init rejected: ${exception.javaClass.simpleName}",
+            )
+        }
+    }
+
+    private fun initialize() {
+        val skip = synchronized(lock) { closeRequested }
+        val created = if (skip) {
+            null
+        } else {
+            try {
+                createHandle()
+            } catch (exception: Exception) {
+                Log.w(
+                    MEDIA3_LOG_TAG,
+                    "Media3 cache init failed: ${exception.javaClass.simpleName}",
+                )
+                null
+            }
+        }
+        var releaseNow: Media3CacheHandle? = null
+        var callback: (() -> Unit)? = null
+        synchronized(lock) {
+            initializing = false
+            when {
+                created == null -> {
+                    if (closeRequested) {
+                        closed = true
+                        callback = onClosedCallback
+                        onClosedCallback = null
+                    }
+                    // 否则保持未初始化：后续 acquire 调 start 时重试。
+                }
+                closeRequested -> {
+                    releaseNow = created
+                    closed = true
+                    callback = onClosedCallback
+                    onClosedCallback = null
+                }
+                else -> {
+                    handle = created
+                }
+            }
+        }
+        releaseNow?.close()
+        callback?.invoke()
+    }
+
+    fun cacheOrNull(): SimpleCache? = handle?.cache
+
+    /**
+     * 释放缓存；若初始化仍在进行，等初始化线程完成后释放并回调 [onClosed]。
+     *
+     * 回调在资源释放完成后触发，调用方可在回调中启动等待同一目录的下一个槽位。
+     */
+    fun requestClose(io: Media3Io, onClosed: () -> Unit) {
+        val handleToRelease: Media3CacheHandle?
+        synchronized(lock) {
+            if (closeRequested) return
+            closeRequested = true
+            if (initializing) {
+                onClosedCallback = onClosed
+                return
+            }
+            handleToRelease = handle
+            handle = null
+            closed = true
+        }
+        if (handleToRelease == null) {
+            onClosed()
+            return
+        }
+        val release = Runnable {
+            try {
+                handleToRelease.close()
+            } finally {
+                onClosed()
+            }
+        }
+        try {
+            io.submit(release)
+        } catch (exception: RejectedExecutionException) {
+            Log.w(
+                MEDIA3_LOG_TAG,
+                "Media3 cache release rejected: ${exception.javaClass.simpleName}",
+            )
+            release.run()
+        }
+    }
+}
+
+/**
+ * 每次创建数据源时解析缓存：缓存未就绪或初始化失败时直连 [upstreamFactory]。
+ *
+ * [createDataSource] 可能在 ExoPlayer 加载线程调用，不能在此触发磁盘初始化。
+ */
+internal class Media3CacheAwareDataSourceFactory(
+    private val cacheSlot: Media3CacheSlot,
+    private val upstreamFactory: DataSource.Factory,
+) : DataSource.Factory {
+    override fun createDataSource(): DataSource {
+        val cache = cacheSlot.cacheOrNull() ?: return upstreamFactory.createDataSource()
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .createDataSource()
+    }
+}
+
+/**
  * 一个引擎实例独占的播放运行时：ExoPlayer、MediaSource 工厂与磁盘缓存。
  */
 internal class Media3PlaybackRuntime(
     val player: ExoPlayer,
-    val dashSourceFactory: DashMediaSource.Factory,
-    val progressiveSourceFactory: ProgressiveMediaSource.Factory,
-    private val cacheHandle: Media3CacheHandle?,
+    private val appContext: Context,
+    private val cdnClient: CdnClient,
+    private val config: Media3PlayerConfig,
+    private val cacheLease: Media3CacheLease,
+    val io: Media3Io,
 ) : Closeable {
+    private val extractorsFactory = DefaultExtractorsFactory()
+
+    internal val cacheOrNull: SimpleCache?
+        get() = cacheLease.cacheOrNull()
+
+    val dashSourceFactory: DashMediaSource.Factory =
+        DashMediaSource.Factory(dataSourceFactory(emptyMap()))
+
+    private val defaultProgressiveSourceFactory: ProgressiveMediaSource.Factory =
+        ProgressiveMediaSource.Factory(dataSourceFactory(emptyMap()), extractorsFactory)
+
+    private val defaultHlsSourceFactory: HlsMediaSource.Factory =
+        Media3PlayerComponents.buildHlsMediaSourceFactory(dataSourceFactory(emptyMap()))
+
+    /**
+     * 返回适用于渐进流的工厂：无自定义请求头时复用默认工厂；
+     * 否则按 [headers] 单独构建，仍走同一缓存与 OkHttp 传输。
+     */
+    fun progressiveSourceFactory(headers: Map<String, String>): ProgressiveMediaSource.Factory =
+        if (headers.isEmpty()) {
+            defaultProgressiveSourceFactory
+        } else {
+            ProgressiveMediaSource.Factory(dataSourceFactory(headers), extractorsFactory)
+        }
+
+    /**
+     * 返回外源 HLS 工厂，与 DASH/渐进流共用 OkHttp + 缓存 + 请求头装配。
+     */
+    fun hlsSourceFactory(headers: Map<String, String>): HlsMediaSource.Factory =
+        if (headers.isEmpty()) {
+            defaultHlsSourceFactory
+        } else {
+            Media3PlayerComponents.buildHlsMediaSourceFactory(dataSourceFactory(headers))
+        }
+
+    /**
+     * 构建无 [DefaultDataSource] 包装的缓存感知传输层，供测试与上层工厂复用。
+     */
+    internal fun baseDataSourceFactory(headers: Map<String, String>): DataSource.Factory {
+        val httpFactory = Media3PlayerComponents.buildHttpDataSourceFactory(cdnClient, config, headers)
+        return Media3CacheAwareDataSourceFactory(cacheLease.slot, httpFactory)
+    }
+
+    private fun dataSourceFactory(headers: Map<String, String>): DataSource.Factory =
+        DefaultDataSource.Factory(appContext, baseDataSourceFactory(headers))
+
     @Volatile
     private var closed = false
 
@@ -178,7 +382,8 @@ internal class Media3PlaybackRuntime(
         try {
             player.release()
         } finally {
-            cacheHandle?.close()
+            cacheLease.release(io)
+            io.shutdown()
         }
     }
 }
@@ -189,47 +394,44 @@ internal object Media3PlayerFactory {
         config: Media3PlayerConfig,
         cdnClient: CdnClient,
         cacheDirectory: File = defaultCacheDirectory(context),
+        io: Media3Io = Media3Io.create(),
+        capabilities: TrackSelectionCapabilities? = null,
     ): Media3PlaybackRuntime {
         val appContext = context.applicationContext
-        val cacheHandle = Media3CacheHandle.create(
-            appContext,
-            cacheDirectory,
-            config.cacheMaxBytes,
-        )
-        val httpFactory = Media3PlayerComponents.buildHttpDataSourceFactory(cdnClient, config)
-        val baseDataSourceFactory: DataSource.Factory = if (cacheHandle != null) {
-            CacheDataSource.Factory()
-                .setCache(cacheHandle.cache)
-                .setUpstreamDataSourceFactory(httpFactory)
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        } else {
-            httpFactory
-        }
-        val dataSourceFactory = DefaultDataSource.Factory(appContext, baseDataSourceFactory)
-        val dashSourceFactory = DashMediaSource.Factory(dataSourceFactory)
-        val progressiveSourceFactory = ProgressiveMediaSource.Factory(
-            dataSourceFactory,
-            DefaultExtractorsFactory(),
-        )
         val trackSelector = Media3PlayerComponents.buildTrackSelector(
             appContext,
             config.trackSelection,
+            capabilities,
         )
         val loadControl = Media3PlayerComponents.buildLoadControl(config.loadControl)
         val renderersFactory = Media3PlayerComponents.buildRenderersFactory(appContext, config.audio)
         val audioAttributes = Media3PlayerComponents.buildAudioAttributes(config.audio)
-        val player = ExoPlayer.Builder(appContext)
-            .setRenderersFactory(renderersFactory)
-            .setTrackSelector(trackSelector)
-            .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttributes, config.audio.handleAudioFocus)
-            .setHandleAudioBecomingNoisy(config.audio.handleAudioBecomingNoisy)
-            .build()
+        val player = try {
+            ExoPlayer.Builder(appContext)
+                .setRenderersFactory(renderersFactory)
+                .setTrackSelector(trackSelector)
+                .setLoadControl(loadControl)
+                .setAudioAttributes(audioAttributes, config.audio.handleAudioFocus)
+                .setHandleAudioBecomingNoisy(config.audio.handleAudioBecomingNoisy)
+                .build()
+        } catch (exception: Exception) {
+            io.shutdown()
+            throw exception
+        }
+        val cacheLease = Media3CacheRegistry.acquire(
+            directory = cacheDirectory,
+            io = io,
+            createHandle = {
+                Media3CacheHandle.create(appContext, cacheDirectory, config.cacheMaxBytes)
+            },
+        )
         return Media3PlaybackRuntime(
             player = player,
-            dashSourceFactory = dashSourceFactory,
-            progressiveSourceFactory = progressiveSourceFactory,
-            cacheHandle = cacheHandle,
+            appContext = appContext,
+            cdnClient = cdnClient,
+            config = config,
+            cacheLease = cacheLease,
+            io = io,
         )
     }
 

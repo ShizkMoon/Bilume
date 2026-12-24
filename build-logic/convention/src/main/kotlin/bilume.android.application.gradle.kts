@@ -1,6 +1,14 @@
+import java.util.Properties
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
+
+val releaseKeystoreProperties = rootProject.file("keystore.properties")
+val releaseKeystore = if (releaseKeystoreProperties.exists()) {
+    Properties().apply { releaseKeystoreProperties.inputStream().use { load(it) } }
+} else {
+    null
+}
 
 plugins {
     id("com.android.application")
@@ -31,6 +39,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystore.getProperty("storeFile"))
+                storePassword = releaseKeystore.getProperty("storePassword")
+                keyAlias = releaseKeystore.getProperty("keyAlias")
+                keyPassword = releaseKeystore.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             isMinifyEnabled = false
@@ -43,6 +62,9 @@ android {
             matchingFallbacks += listOf("debug")
         }
         getByName("release") {
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false

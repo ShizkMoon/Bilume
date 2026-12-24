@@ -7,8 +7,10 @@ import app.bilume.core.common.DispatcherProvider
 import io.ktor.client.engine.HttpClientEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.io.Closeable
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hilt-free 网络装配入口，供 :app 绑定与 core:auth 使用。
@@ -27,10 +29,14 @@ class BiliNetwork private constructor(
     val apiClient: ApiClient,
     val cdnClient: CdnClient,
     val api: BiliApi,
+    val networkResources: NetworkResources,
+    internal val shortLinkClient: OkHttpClient,
     private val shortLinkResolver: ShortLinkResolver,
-    private val shortLinkClient: OkHttpClient,
     private val dispatcherProvider: DispatcherProvider,
+    private val ownsNetworkResources: Boolean,
+    private val ownsShortLinkClient: Boolean,
 ) : Closeable {
+    private val closed = AtomicBoolean(false)
     /**
      * 解析 `https://b23.tv/` 或 `https://www.b23.tv/` 短链为最终 B 站 URL。
      *
@@ -41,10 +47,14 @@ class BiliNetwork private constructor(
         withContext(dispatcherProvider.io) { shortLinkResolver.resolve(url) }
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         apiClient.close()
         cdnClient.close()
-        shortLinkClient.dispatcher.executorService.shutdown()
-        shortLinkClient.connectionPool.evictAll()
+        if (ownsShortLinkClient) {
+            shortLinkClient.dispatcher.executorService.shutdown()
+            shortLinkClient.connectionPool.evictAll()
+        }
+        if (ownsNetworkResources) networkResources.close()
     }
 
     companion object {
@@ -53,25 +63,30 @@ class BiliNetwork private constructor(
             wbiKeyStore: WbiKeyStore = InMemoryWbiKeyStore(),
             dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
             engine: HttpClientEngine? = null,
-            cdnClient: CdnClient = CdnClient(),
+            cdnClient: CdnClient? = null,
             timeouts: HttpTimeouts = HttpTimeouts(),
             retryPolicy: RetryPolicy = RetryPolicy(),
             sleeper: suspend (Long) -> Unit = { delay(it) },
             clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
             clockMillis: () -> Long = { System.currentTimeMillis() },
             onAuthRequired: (AppError) -> Unit = {},
-            shortLinkClient: OkHttpClient = ShortLinkResolver.createOkHttpClient(),
+            shortLinkClient: OkHttpClient? = null,
+            networkResources: NetworkResources? = null,
+            dns: Dns? = null,
         ): BiliNetwork {
+            val resources = networkResources ?: NetworkResources(dns = dns ?: CachingDns())
             val cookieJar = BiliCookieJar(cookieStore, nowMs = clockMillis)
             val httpClient = ApiClientFactory.createHttpClient(
                 cookieJar = cookieJar,
                 engine = engine,
                 timeouts = timeouts,
+                resources = resources,
             )
             val apiClient = ApiClient(
                 httpClient = httpClient,
                 retryPolicy = retryPolicy,
                 sleeper = sleeper,
+                clockMs = clockMillis,
                 ownsHttpClient = true,
             )
             val api = KtorBiliApi(
@@ -83,15 +98,23 @@ class BiliNetwork private constructor(
                 clockMillis = clockMillis,
                 onAuthRequired = onAuthRequired,
             )
+            val resolvedCdn = cdnClient ?: CdnClient.shared(resources)
+            val resolvedShortLinkClient = shortLinkClient ?: ShortLinkResolver.createOkHttpClient(resources = resources)
+            val ownsShortLink = shortLinkClient != null &&
+                resolvedShortLinkClient.dispatcher !== resources.dispatcher &&
+                resolvedShortLinkClient.connectionPool !== resources.connectionPool
             return BiliNetwork(
                 cookieJar = cookieJar,
                 wbiKeyStore = wbiKeyStore,
                 apiClient = apiClient,
-                cdnClient = cdnClient,
+                cdnClient = resolvedCdn,
                 api = api,
-                shortLinkResolver = ShortLinkResolver(shortLinkClient),
-                shortLinkClient = shortLinkClient,
+                networkResources = resources,
+                shortLinkClient = resolvedShortLinkClient,
+                shortLinkResolver = ShortLinkResolver(resolvedShortLinkClient),
                 dispatcherProvider = dispatcherProvider,
+                ownsNetworkResources = networkResources == null,
+                ownsShortLinkClient = ownsShortLink,
             )
         }
     }

@@ -22,11 +22,26 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/** 设备硬解能力；由 Android 层查询 MediaCodecList 后注入，data 层不依赖 android.*。 */
+/**
+ * 设备解码与显示能力；由 Android 层查询 MediaCodecList / Display 后注入，data 层不依赖 android.*。
+ *
+ * 可空的分辨率/帧率/HDR 字段为 null 表示未探测（保持旧版行为，不做画质档位裁剪）；
+ * 实际设备注入时由 [DevicePlaybackCapabilities] 的有效上限填充。
+ */
 data class DecoderCapabilities(
     val avcHardware: Boolean = true,
     val hevcHardware: Boolean = false,
     val av1Hardware: Boolean = false,
+    val vp9Hardware: Boolean = false,
+    val avcDecodeSupported: Boolean = true,
+    val hevcDecodeSupported: Boolean = false,
+    val vp9DecodeSupported: Boolean = false,
+    val av1DecodeSupported: Boolean = false,
+    val maxVideoWidth: Int? = null,
+    val maxVideoHeight: Int? = null,
+    val maxVideoBitrate: Int? = null,
+    val maxVideoFrameRate: Int? = null,
+    val hdrSupported: Boolean? = null,
 )
 
 enum class VideoCodec(val codecid: Int, val mimeType: String) {
@@ -65,16 +80,35 @@ object CodecPolicy {
         }
         val auto = tracks.filter { codec ->
             val known = VideoCodec.fromCodecid(codec.codecid)
-            known == null || isHardwareSupported(known, capabilities)
+            known == null || isDecodeSupported(known, capabilities)
         }
         val supported = if (auto.isNotEmpty()) auto else tracks
-        return supported.sortedWith(compareBy({ autoPriority(it.codecid) }, { -it.height }, { -it.bandwidth }))
+        return supported.sortedWith(
+            compareBy(
+                { codec ->
+                    val known = VideoCodec.fromCodecid(codec.codecid)
+                    if (known != null && isHardwareSupported(known, capabilities)) 0 else 1
+                },
+                { autoPriority(it.codecid) },
+                { -it.height },
+                { -it.bandwidth },
+            ),
+        )
     }
 
     fun isHardwareSupported(codec: VideoCodec, capabilities: DecoderCapabilities): Boolean = when (codec) {
         VideoCodec.Avc -> capabilities.avcHardware
         VideoCodec.Hevc -> capabilities.hevcHardware
         VideoCodec.Av1 -> capabilities.av1Hardware
+    }
+
+    /**
+     * 设备可解码即保留（硬解或软解），仅排除设备完全无法解码的编码；过滤为空仍回退原始列表。
+     */
+    fun isDecodeSupported(codec: VideoCodec, capabilities: DecoderCapabilities): Boolean = when (codec) {
+        VideoCodec.Avc -> capabilities.avcHardware || capabilities.avcDecodeSupported
+        VideoCodec.Hevc -> capabilities.hevcHardware || capabilities.hevcDecodeSupported
+        VideoCodec.Av1 -> capabilities.av1Hardware || capabilities.av1DecodeSupported
     }
 
     private fun autoPriority(codecid: Int): Int = when (codecid) {
@@ -92,11 +126,18 @@ object CodecPolicy {
 object PlaybackQualityPolicy {
     const val DEFAULT_QN: Int = 80
     const val LOGIN_REQUIRED_QN_THRESHOLD: Int = 80
+    const val QN_1080P: Int = 80
+    const val QN_1080P60: Int = 116
+    const val QN_4K: Int = 120
+    const val QN_HDR: Int = 125
+    const val QN_DOLBY_VISION: Int = 126
+    const val QN_8K: Int = 127
 
     fun requestedQn(
         requestQn: Int,
         defaultQuality: VideoQuality,
         isLoggedIn: Boolean?,
+        capabilities: DecoderCapabilities = DecoderCapabilities(),
     ): Int {
         val base = if (requestQn > 0) {
             requestQn
@@ -109,10 +150,47 @@ object PlaybackQualityPolicy {
         if (base > LOGIN_REQUIRED_QN_THRESHOLD && isLoggedIn == false) {
             return DEFAULT_QN
         }
-        return base
+        return capabilityLimitedQn(base, capabilities)
     }
 
     fun isLoginRequiredQn(qn: Int): Boolean = qn > LOGIN_REQUIRED_QN_THRESHOLD
+
+    /**
+     * 按设备解码器与显示求交后的有效能力裁剪高画质请求：
+     * 仅 8K 能力允许 127，仅 4K 能力允许 120，HDR/Dolby 档位需要 HDR 能力，
+     * 1080P60 需要 60fps 能力；能力未知（null）时不裁剪以兼容旧行为。
+     */
+    fun capabilityLimitedQn(qn: Int, capabilities: DecoderCapabilities): Int {
+        if (qn <= DEFAULT_QN) return qn
+        val width = capabilities.maxVideoWidth
+        val height = capabilities.maxVideoHeight
+        val frameRate = capabilities.maxVideoFrameRate
+        val hdr = capabilities.hdrSupported
+        if (width == null && height == null && frameRate == null && hdr == null) {
+            return qn
+        }
+        val can4k = width != null && height != null && width >= 3_840 && height >= 2_160
+        val can8k = width != null && height != null && width >= 7_680 && height >= 4_320
+        val can60 = frameRate == null || frameRate >= 60
+        val canHdr = hdr == true
+        return when {
+            qn >= QN_8K -> when {
+                can8k -> qn
+                can4k -> QN_4K
+                else -> DEFAULT_QN
+            }
+
+            qn == QN_DOLBY_VISION || qn == QN_HDR -> when {
+                canHdr && can4k -> qn
+                can4k -> QN_4K
+                else -> DEFAULT_QN
+            }
+
+            qn >= QN_4K -> if (can4k) qn else DEFAULT_QN
+            qn == QN_1080P60 -> if (can60) qn else DEFAULT_QN
+            else -> qn
+        }
+    }
 }
 
 /** 清单构建结果：成功时携带媒体与已映射轨，失败时携带媒体错误。 */

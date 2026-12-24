@@ -8,7 +8,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -22,9 +21,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bilume.core.auth.AuthState
 import app.bilume.core.common.AppResult
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.navigation.AnimeEmbyPlayerRoute
+import app.bilume.core.navigation.AnimePlayerRoute
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.navigate
@@ -66,7 +68,7 @@ fun BilumeApp(
     themeState: BilumeAppThemeState? = null,
     paneModeState: AppPaneModeState = rememberAppPaneModeState(),
 ) {
-    val ready by container.ready.collectAsState()
+    val ready by container.ready.collectAsStateWithLifecycle()
     if (ready) {
         BilumeReadyApp(
             container = container,
@@ -106,10 +108,10 @@ private fun BilumeReadyApp(
     val settingsRepository = container.settingsRepository
     val storedThemeState by remember(settingsRepository) {
         settingsRepository.themeStateFlow()
-    }.collectAsState(initial = BilumeAppThemeState())
+    }.collectAsStateWithLifecycle(initialValue = BilumeAppThemeState())
     val resolvedThemeState = themeState ?: storedThemeState
     BilumeAppTheme(state = resolvedThemeState) {
-        val authState by container.authState.collectAsState()
+        val authState by container.authState.collectAsStateWithLifecycle()
         var unreadMessages by remember { mutableIntStateOf(0) }
         LaunchedEffect(authState) {
             unreadMessages = if (authState is AuthState.LoggedIn) {
@@ -151,6 +153,8 @@ private fun BilumeReadyApp(
         val selectedDestination = NavigationDestination.fromRoute(
             backStack.firstOrNull() as? BilumeRoute,
         ) ?: NavigationDestination.DEFAULT
+        val lastRoute = backStack.lastOrNull()
+        val isFullBleedRoute = lastRoute is AnimePlayerRoute || lastRoute is AnimeEmbyPlayerRoute
 
         CompositionLocalProvider(LocalAppPaneModeState provides paneModeState) {
             AppScaffold(
@@ -161,10 +165,11 @@ private fun BilumeReadyApp(
                 },
                 snackbarHostState = snackbarHostState,
                 unreadMessages = unreadMessages,
-                showNavigationChrome = shouldShowNavigationChrome(
+                showNavigationChrome = !isFullBleedRoute && shouldShowNavigationChrome(
                     backStackSize = backStack.size,
                     hasPendingShortLink = pendingShortLink != null,
                 ),
+                fullBleedContent = isFullBleedRoute,
             ) {
                 val shortLinkCode = pendingShortLink
                 PredictiveBackHandler(enabled = shortLinkCode != null) { progress ->

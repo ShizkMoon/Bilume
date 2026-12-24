@@ -1,5 +1,7 @@
 package app.bilume.core.data.library
 
+import app.bilume.core.common.ApiErrorKind
+import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.common.DefaultDispatcherProvider
 import app.bilume.core.common.DispatcherProvider
@@ -27,7 +29,8 @@ import kotlinx.coroutines.withContext
  * 观看进度存储与心跳上报（docs/technical-design.md §5.8、docs/player-engine.md §2）。
  *
  * - 本地 Room `playback_progress` 为单一数据源；`reportProgress` 先落库，再异步上报心跳；
- * - 心跳不阻塞播放：同一视频的新进度覆盖旧上报任务；失败最多重试 [MAX_HEARTBEAT_RETRIES] 次；
+ * - 心跳不阻塞播放：同一视频的新进度覆盖旧上报任务；仅瞬时错误（网络/超时/5xx/未知）
+ *   最多重试 [MAX_HEARTBEAT_RETRIES] 次，4xx、风控、鉴权与解析错误直接返回失败；
  * - 播放中 15s 心跳与暂停/退出/切视频的即时补报由 `PlaybackController` 驱动；
  * - 隐私设置 `playbackHistoryEnabled=false` 时不写历史、不上报心跳，仅保留本地续播进度。
  */
@@ -127,27 +130,35 @@ class PlaybackProgressReporter(
     ): AppResult<Unit> {
         val aid = resolveAid(bvid) ?: return AppResult.Success(Unit)
         val playedTimeSec = (positionMs.coerceAtLeast(0L) / 1000L)
-        var lastError: app.bilume.core.common.AppError? = null
+        var lastError: AppError? = null
         for (attempt in 0..MAX_HEARTBEAT_RETRIES) {
-            try {
+            val error = try {
                 when (val result = api.heartbeat(aid = aid, bvid = bvid, cid = cid, playedTimeSec = playedTimeSec)) {
                     is AppResult.Success -> return result
-                    is AppResult.Failure -> lastError = result.error
+                    is AppResult.Failure -> result.error
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (throwable: Throwable) {
-                lastError = app.bilume.core.common.AppError.Unknown(throwable)
+                AppError.Unknown(throwable)
             }
-            if (attempt < MAX_HEARTBEAT_RETRIES) {
-                try {
-                    delay(retryDelayMs)
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                }
-            }
+            lastError = error
+            if (!error.isRetryableHeartbeatFailure()) return AppResult.Failure(error)
+            if (attempt < MAX_HEARTBEAT_RETRIES) delay(retryDelayMs)
         }
-        return AppResult.Failure(lastError ?: app.bilume.core.common.AppError.Unknown(null))
+        return AppResult.Failure(lastError ?: AppError.Unknown(null))
+    }
+
+    /**
+     * 仅瞬时错误值得重试：网络不可用、超时、HTTP/业务 5xx 与未知异常。
+     * 4xx（含 429）、风控、鉴权、业务未知码与解析错误重试无意义，直接返回失败。
+     */
+    private fun AppError.isRetryableHeartbeatFailure(): Boolean = when (this) {
+        is AppError.NetworkUnavailable, is AppError.Timeout -> true
+        is AppError.Http -> status in 500..599
+        is AppError.Api -> kind == ApiErrorKind.Server
+        is AppError.Unknown -> true
+        is AppError.Parse, is AppError.Media, is AppError.LoginRequired -> false
     }
 
     /** 等待所有在途心跳任务完成（测试/退出时使用）。 */
@@ -242,8 +253,10 @@ class PlaybackProgressReporter(
                 } catch (_: Exception) {
                     // 心跳失败静默降级，下一次心跳覆盖。
                 } finally {
+                    // 只清理自己登记的任务：旧任务被覆盖/取消后，不能误删新任务。
+                    val self = coroutineContext[Job]
                     synchronized(jobLock) {
-                        if (heartbeatJobs[bvid]?.isActive != true) heartbeatJobs.remove(bvid)
+                        if (self != null && heartbeatJobs[bvid] === self) heartbeatJobs.remove(bvid)
                     }
                 }
             }

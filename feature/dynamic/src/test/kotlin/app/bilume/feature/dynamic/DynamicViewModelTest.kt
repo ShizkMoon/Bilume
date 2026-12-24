@@ -9,6 +9,7 @@ import app.bilume.core.model.VideoSummary
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,12 @@ class DynamicViewModelTest {
         }
     }
 
+    private fun TestScope.observeUiState(viewModel: DynamicViewModel) {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { }
+        }
+    }
+
     @Test
     fun `initial load publishes the first page`() = runTest(dispatcher) {
         feedSource.enqueuePage(
@@ -61,6 +68,7 @@ class DynamicViewModelTest {
             end = false,
         )
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
 
         advanceUntilIdle()
 
@@ -86,6 +94,7 @@ class DynamicViewModelTest {
             end = true,
         )
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
 
         viewModel.onVisibleIndexChanged(0)
@@ -107,6 +116,7 @@ class DynamicViewModelTest {
         )
         feedSource.enqueueFailure(AppError.Timeout)
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
 
         viewModel.onVisibleIndexChanged(0)
@@ -131,6 +141,7 @@ class DynamicViewModelTest {
     fun `refresh replaces items and failure keeps them`() = runTest(dispatcher) {
         feedSource.enqueuePage(items = listOf(videoItem("a")), nextKey = "cursor-1", end = false)
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
 
         feedSource.enqueuePage(items = listOf(textItem("b")), nextKey = null, end = true)
@@ -155,6 +166,7 @@ class DynamicViewModelTest {
     fun `like succeeds with optimistic state merged into the card`() = runTest(dispatcher) {
         feedSource.enqueuePage(items = listOf(videoItem("v1")), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
         val before = viewModel.uiState.value.items.single()
         assertEquals(10, before.stats.likeCount)
@@ -175,6 +187,7 @@ class DynamicViewModelTest {
     fun `like failure rolls back and emits a snackbar message`() = runTest(dispatcher) {
         feedSource.enqueuePage(items = listOf(videoItem("v1")), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
         collectEffects(viewModel)
         actionSource.likeResult = AppResult.Failure(AppError.NetworkUnavailable)
@@ -200,6 +213,7 @@ class DynamicViewModelTest {
         actionSource.likeGate = gate
         feedSource.enqueuePage(items = listOf(videoItem("v1")), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
         val item = viewModel.uiState.value.items.single().item
 
@@ -226,6 +240,7 @@ class DynamicViewModelTest {
     fun `like on non-video item is ignored`() = runTest(dispatcher) {
         feedSource.enqueuePage(items = listOf(textItem("t1")), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
 
         viewModel.onLikeClick(viewModel.uiState.value.items.single().item)
@@ -239,6 +254,7 @@ class DynamicViewModelTest {
     fun `follow success updates author state and failure rolls back`() = runTest(dispatcher) {
         feedSource.enqueuePage(items = listOf(textItem("t1", authorMid = 42L)), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
         collectEffects(viewModel)
         val initial = viewModel.uiState.value.items.single()
@@ -272,6 +288,7 @@ class DynamicViewModelTest {
         var loggedIn = false
         feedSource.enqueuePage(items = listOf(textItem("a")), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource, isLoggedIn = { loggedIn })
+        observeUiState(viewModel)
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value.loginRequired)
@@ -293,6 +310,7 @@ class DynamicViewModelTest {
         var loggedIn = true
         feedSource.enqueuePage(items = listOf(textItem("a")), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource, isLoggedIn = { loggedIn })
+        observeUiState(viewModel)
         advanceUntilIdle()
         assertEquals(1, viewModel.uiState.value.items.size)
 
@@ -311,6 +329,7 @@ class DynamicViewModelTest {
     fun `login required action failure emits RequireLogin`() = runTest(dispatcher) {
         feedSource.enqueuePage(items = listOf(videoItem("v1")), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
         advanceUntilIdle()
         collectEffects(viewModel)
         actionSource.likeResult = AppResult.Failure(AppError.LoginRequired)
@@ -319,6 +338,49 @@ class DynamicViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf<DynamicEffect>(DynamicEffect.RequireLogin), effects)
+    }
+
+    @Test
+    fun `ui state stays cold until observed`() = runTest(dispatcher) {
+        feedSource.enqueuePage(items = listOf(videoItem("v1")), end = true)
+        val viewModel = DynamicViewModel(feedSource, actionSource)
+
+        advanceUntilIdle()
+
+        val cold = viewModel.uiState.value
+        assertTrue(cold.items.isEmpty())
+        assertFalse(cold.initialized)
+
+        observeUiState(viewModel)
+        advanceUntilIdle()
+
+        val observed = viewModel.uiState.value
+        assertEquals(listOf("v1"), observed.items.map { it.item.id })
+        assertTrue(observed.initialized)
+    }
+
+    @Test
+    fun `like on one card reuses unchanged card instances`() = runTest(dispatcher) {
+        feedSource.enqueuePage(
+            items = listOf(
+                videoItem("v1", bvid = "BV1"),
+                videoItem("v2", bvid = "BV2"),
+                textItem("t3"),
+            ),
+            end = true,
+        )
+        val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
+        advanceUntilIdle()
+        val before = viewModel.uiState.value.items
+
+        viewModel.onLikeClick(before.first().item)
+        advanceUntilIdle()
+
+        val after = viewModel.uiState.value.items
+        assertTrue(after.first().stats.liked)
+        assertSame(before[1], after[1])
+        assertSame(before[2], after[2])
     }
 
     private fun user(mid: Long = 1L, name: String = "测试 UP"): UserSummary = UserSummary(

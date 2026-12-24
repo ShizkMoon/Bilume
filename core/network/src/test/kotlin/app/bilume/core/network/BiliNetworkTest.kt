@@ -9,9 +9,12 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import okhttp3.CookieJar
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class BiliNetworkTest {
@@ -76,5 +79,85 @@ class BiliNetworkTest {
         } finally {
             network.close()
         }
+    }
+
+    @Test
+    fun `network owns one shared resource set for api cdn and short link`() {
+        val engine = MockEngine { respond("ok", HttpStatusCode.OK) }
+        val network = BiliNetwork.create(engine = engine)
+        val resources = network.networkResources
+        try {
+            assertSame(resources.dispatcher, network.cdnClient.okHttpClient.dispatcher)
+            assertSame(resources.connectionPool, network.cdnClient.okHttpClient.connectionPool)
+            assertSame(resources.dns, network.cdnClient.okHttpClient.dns)
+            assertTrue(network.cdnClient.okHttpClient.cookieJar === CookieJar.NO_COOKIES)
+            assertSame(resources.dispatcher, network.shortLinkClient.dispatcher)
+            assertSame(resources.connectionPool, network.shortLinkClient.connectionPool)
+            assertSame(resources.dns, network.shortLinkClient.dns)
+            assertTrue(network.shortLinkClient.cookieJar === CookieJar.NO_COOKIES)
+            assertFalse(resources.dispatcher.executorService.isShutdown)
+        } finally {
+            network.close()
+        }
+        assertTrue(resources.dispatcher.executorService.isShutdown)
+        network.close()
+    }
+
+    @Test
+    fun `injected network resources are borrowed and survive network close`() {
+        val resources = NetworkResources()
+        val engine = MockEngine { respond("ok", HttpStatusCode.OK) }
+        val network = BiliNetwork.create(engine = engine, networkResources = resources)
+        try {
+            assertSame(resources, network.networkResources)
+        } finally {
+            network.close()
+        }
+        assertFalse(resources.dispatcher.executorService.isShutdown)
+        resources.close()
+        assertTrue(resources.dispatcher.executorService.isShutdown)
+    }
+
+    @Test
+    fun `create accepts custom dns for owned resources`() {
+        val customDns = CachingDns(clockMs = { 0L })
+        val engine = MockEngine { respond("ok", HttpStatusCode.OK) }
+        val network = BiliNetwork.create(engine = engine, dns = customDns)
+        try {
+            assertSame(customDns, network.networkResources.dns)
+        } finally {
+            network.close()
+        }
+    }
+
+    @Test
+    fun `legacy explicit cdn and short link clients are still closed with the network`() {
+        val engine = MockEngine { respond("ok", HttpStatusCode.OK) }
+        val cdn = CdnClient()
+        val shortLink = ShortLinkResolver.createOkHttpClient()
+        val network = BiliNetwork.create(
+            engine = engine,
+            cdnClient = cdn,
+            shortLinkClient = shortLink,
+        )
+        network.close()
+        assertTrue(cdn.okHttpClient.dispatcher.executorService.isShutdown)
+        assertTrue(shortLink.dispatcher.executorService.isShutdown)
+    }
+
+    @Test
+    fun `short link client sharing borrowed resources does not shut the shared dispatcher`() {
+        val resources = NetworkResources()
+        val shortLink = ShortLinkResolver.createOkHttpClient(resources = resources)
+        val engine = MockEngine { respond("ok", HttpStatusCode.OK) }
+        val network = BiliNetwork.create(
+            engine = engine,
+            networkResources = resources,
+            shortLinkClient = shortLink,
+        )
+        network.close()
+        assertFalse(resources.dispatcher.executorService.isShutdown)
+        resources.close()
+        assertTrue(resources.dispatcher.executorService.isShutdown)
     }
 }

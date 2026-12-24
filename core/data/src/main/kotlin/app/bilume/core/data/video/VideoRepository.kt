@@ -13,12 +13,16 @@ import app.bilume.core.network.BiliApi
 import app.bilume.core.player.PlaybackQueueItem
 import app.bilume.core.player.PlaybackQueueSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
  * 视频详情与连播队列仓库。
  *
- * - 详情内存 LRU 保存最近 [DETAIL_LRU_CAPACITY] 个 bvid；
+ * - 详情内存 LRU 保存最近 [DETAIL_LRU_CAPACITY] 个 bvid，成功结果在 [DETAIL_CACHE_TTL_SEC] 内有效；
+ * - 同一 bvid 的并发详情请求合并为一次（SingleFlight），失败不写缓存；
  * - 注入 [VideoDetailDao] 时把详情 JSON 写入 Room（失败不阻断主流程）；
  * - 实现 [PlaybackQueueSource]：分P 依次成队列，随后追加相关推荐中带 cid 的条目。
  *
@@ -31,16 +35,35 @@ class VideoRepository(
     private val clockSec: () -> Long = { System.currentTimeMillis() / 1000L },
 ) : PlaybackQueueSource {
 
-    private val detailCache = object : LinkedHashMap<String, VideoDetail>(
+    private data class DetailCacheEntry(
+        val detail: VideoDetail,
+        val fetchedAtSec: Long,
+    )
+
+    private val detailCache = object : LinkedHashMap<String, DetailCacheEntry>(
         DETAIL_LRU_CAPACITY,
         0.75f,
         true,
     ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, VideoDetail>?): Boolean =
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DetailCacheEntry>?): Boolean =
             size > DETAIL_LRU_CAPACITY
     }
 
-    fun cachedDetail(bvid: String): VideoDetail? = synchronized(detailCache) { detailCache[bvid] }
+    /** 由 [detailCache] 的锁保护；[clearMemory] 递增，阻止旧请求回来后再写入已清空的缓存。 */
+    private var memoryGeneration: Long = 0L
+    private val detailFlight = SingleFlight<String, VideoDetail>()
+
+    fun cachedDetail(bvid: String): VideoDetail? = synchronized(detailCache) {
+        val entry = detailCache[bvid]
+        when {
+            entry == null -> null
+            clockSec() - entry.fetchedAtSec < DETAIL_CACHE_TTL_SEC -> entry.detail
+            else -> {
+                detailCache.remove(bvid)
+                null
+            }
+        }
+    }
 
     fun cachedAid(bvid: String): Long? = cachedDetail(bvid)?.aid?.takeIf { it > 0L }
 
@@ -49,20 +72,30 @@ class VideoRepository(
             return AppResult.Failure(app.bilume.core.data.support.unsupportedEndpoint("bvid 不能为空"))
         }
         if (!forceRefresh) {
-            synchronized(detailCache) { detailCache[bvid] }?.let { return AppResult.Success(it) }
+            cachedDetail(bvid)?.let { return AppResult.Success(it) }
         }
+        val generation = synchronized(detailCache) { memoryGeneration }
         return withContext(dispatcherProvider.io) {
             runCatchingApp {
-                val result = api.videoView(bvid)
-                val detail = when (result) {
-                    is AppResult.Success -> result.value
-                    is AppResult.Failure -> throw app.bilume.core.common.AppException(result.error)
+                detailFlight.run(bvid) {
+                    if (!forceRefresh) {
+                        cachedDetail(bvid)?.let { return@run it }
+                    }
+                    fetchAndCache(bvid, generation)
                 }
-                putMemory(detail)
-                persistBestEffort(detail)
-                detail
             }
         }
+    }
+
+    private suspend fun fetchAndCache(bvid: String, generation: Long): VideoDetail {
+        val result = api.videoView(bvid)
+        val detail = when (result) {
+            is AppResult.Success -> result.value
+            is AppResult.Failure -> throw app.bilume.core.common.AppException(result.error)
+        }
+        putMemory(detail, generation)
+        persistBestEffort(detail)
+        return detail
     }
 
     suspend fun related(bvid: String, forceRefresh: Boolean = false): AppResult<List<VideoSummary>> =
@@ -104,7 +137,11 @@ class VideoRepository(
     }
 
     fun clearMemory() {
-        synchronized(detailCache) { detailCache.clear() }
+        synchronized(detailCache) {
+            memoryGeneration++
+            detailCache.clear()
+        }
+        detailFlight.clear()
     }
 
     suspend fun clearRoomCache() {
@@ -156,9 +193,12 @@ class VideoRepository(
         return items
     }
 
-    private fun putMemory(detail: VideoDetail) {
+    private fun putMemory(detail: VideoDetail, generation: Long) {
         if (detail.bvid.isBlank()) return
-        synchronized(detailCache) { detailCache[detail.bvid] = detail }
+        synchronized(detailCache) {
+            if (generation != memoryGeneration) return
+            detailCache[detail.bvid] = DetailCacheEntry(detail, clockSec())
+        }
     }
 
     private suspend fun persistBestEffort(detail: VideoDetail) {
@@ -181,5 +221,66 @@ class VideoRepository(
 
     companion object {
         const val DETAIL_LRU_CAPACITY: Int = 8
+
+        /**
+         * 详情内存缓存 TTL：5 分钟。详情（标题、统计、分P）变化慢，
+         * 5 分钟在减少重复请求与避免展示过期数据之间折中；到期后重新请求并刷新缓存。
+         */
+        const val DETAIL_CACHE_TTL_SEC: Long = 5 * 60L
+    }
+}
+
+/**
+ * 同 key 并发调用共享一次执行：首个调用执行 [block]，其余调用等待同一结果。
+ * leader 被取消时等待者重新竞争执行，避免把取消扩散给无关调用方。
+ * [clear] 只丢弃在途索引，已有等待者仍拿到原结果，新调用开启新的执行。
+ */
+private class SingleFlight<K, V> {
+    private val lock = Any()
+    private val inFlight = HashMap<K, CompletableDeferred<V>>()
+
+    suspend fun run(key: K, block: suspend () -> V): V {
+        while (true) {
+            val deferred: CompletableDeferred<V>
+            val isLeader: Boolean
+            synchronized(lock) {
+                val existing = inFlight[key]
+                if (existing != null && !existing.isCancelled) {
+                    deferred = existing
+                    isLeader = false
+                } else {
+                    deferred = CompletableDeferred()
+                    inFlight[key] = deferred
+                    isLeader = true
+                }
+            }
+            if (!isLeader) {
+                try {
+                    return deferred.await()
+                } catch (cancellation: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+            return try {
+                val value = block()
+                deferred.complete(value)
+                value
+            } catch (cancellation: CancellationException) {
+                deferred.cancel()
+                throw cancellation
+            } catch (throwable: Throwable) {
+                deferred.completeExceptionally(throwable)
+                throw throwable
+            } finally {
+                synchronized(lock) {
+                    if (inFlight[key] === deferred) inFlight.remove(key)
+                }
+            }
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) { inFlight.clear() }
     }
 }

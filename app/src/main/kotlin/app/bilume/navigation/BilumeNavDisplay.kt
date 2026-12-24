@@ -29,6 +29,12 @@ import app.bilume.core.auth.AuthState
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSharedTransitionLayout
 import app.bilume.core.designsystem.rememberReduceMotion
+import app.bilume.core.navigation.AnimeBiliDetailRoute
+import app.bilume.core.navigation.AnimeDetailRoute
+import app.bilume.core.navigation.AnimeEmbyDetailRoute
+import app.bilume.core.navigation.AnimeEmbyPlayerRoute
+import app.bilume.core.navigation.AnimePlayerRoute
+import app.bilume.core.navigation.AnimeRulesRoute
 import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
 import app.bilume.core.navigation.BilumeRoute
@@ -186,9 +192,82 @@ fun BilumeNavDisplay(
                     onOpenLogin = onOpenLogin,
                     onLoggedIn = onLoggedIn,
                     onShowMessage = currentOnShowMessage,
+                    isActive = backStack.lastOrNull() == route,
                 )
             }
             entry<BangumiDetailRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                )
+            }
+            entry<AnimeDetailRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                )
+            }
+            entry<AnimeBiliDetailRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                )
+            }
+            entry<AnimeRulesRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                )
+            }
+            entry<AnimeEmbyDetailRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                )
+            }
+            entry<AnimeEmbyPlayerRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                )
+            }
+            entry<AnimePlayerRoute> { route ->
                 SecondaryScreen(
                     route = route,
                     container = container,

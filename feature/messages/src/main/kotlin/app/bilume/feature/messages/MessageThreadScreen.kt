@@ -79,6 +79,9 @@ import app.bilume.core.ui.UiMessage
 import app.bilume.core.ui.UiNextAction
 import kotlinx.coroutines.flow.StateFlow
 
+/** 列表不在底部时（用户正在看历史消息）不自动跟随新消息。 */
+internal fun shouldFollowLatestBubble(canScrollForward: Boolean): Boolean = !canScrollForward
+
 /** 会话详情交互回调集合。 */
 @Stable
 internal class MessageThreadActions(
@@ -447,7 +450,7 @@ private fun MessageBubbleList(
     val reduceMotion = rememberReduceMotion()
     val lastBubble = bubbles.lastOrNull()
     LaunchedEffect(bubbles.size, lastBubble?.key, lastBubble?.state) {
-        if (bubbles.isNotEmpty()) {
+        if (bubbles.isNotEmpty() && shouldFollowLatestBubble(listState.canScrollForward)) {
             if (reduceMotion) {
                 listState.scrollToItem(bubbles.lastIndex)
             } else {

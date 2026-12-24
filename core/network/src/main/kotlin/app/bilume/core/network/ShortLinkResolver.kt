@@ -4,6 +4,7 @@ import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import kotlinx.coroutines.CancellationException
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -93,7 +94,10 @@ internal class ShortLinkResolver(
             readTimeoutMs: Long = ProtocolConfig.SOCKET_TIMEOUT_MS,
             writeTimeoutMs: Long = ProtocolConfig.SOCKET_TIMEOUT_MS,
             callTimeoutMs: Long = ProtocolConfig.REQUEST_TIMEOUT_MS,
-        ): OkHttpClient = OkHttpClient.Builder()
+            resources: NetworkResources? = null,
+            dns: Dns? = null,
+        ): OkHttpClient = (resources?.okHttpClientBuilder() ?: OkHttpClient.Builder())
+            .apply { dns?.let { this.dns(it) } }
             .cookieJar(CookieJar.NO_COOKIES)
             .cache(null)
             .followRedirects(true)

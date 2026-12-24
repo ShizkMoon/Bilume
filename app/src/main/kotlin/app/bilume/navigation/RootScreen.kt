@@ -3,20 +3,22 @@ package app.bilume.navigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import app.bilume.AppContainer
 import app.bilume.core.designsystem.LocalSharedElementVisibilityScope
-import app.bilume.core.navigation.BangumiDetailRoute
+import app.bilume.core.navigation.AnimeBiliDetailRoute
+import app.bilume.core.navigation.AnimeDetailRoute
+import app.bilume.core.navigation.AnimeRulesRoute
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.SearchRoute
 import app.bilume.core.navigation.SettingsRoute
 import app.bilume.core.navigation.UserSpaceRoute
-import app.bilume.feature.bangumi.BangumiScreen
+import app.bilume.feature.bangumi.AnimeHomeScreen
 import app.bilume.feature.dynamic.DynamicScreen
 import app.bilume.feature.dynamic.DynamicViewModel
 import app.bilume.feature.home.HomeScreen
@@ -52,12 +54,20 @@ fun RootScreen(
                 libraryRepository = container.repositories.library,
             )
 
-            NavigationDestination.BANGUMI -> BangumiScreen(
-                repository = container.repositories.pgc,
-                onBangumiClick = { seasonId ->
-                    if (seasonId > 0L) onOpenRoute(BangumiDetailRoute(seasonId = seasonId))
+            NavigationDestination.BANGUMI -> AnimeHomeScreen(
+                repository = container.repositories.anime,
+                onOpenDetail = { bgmId ->
+                    if (bgmId > 0L) onOpenRoute(AnimeDetailRoute(bgmId = bgmId))
                 },
-                onOpenSearch = { onOpenRoute(SearchRoute) },
+                onOpenRules = { onOpenRoute(AnimeRulesRoute) },
+                onOpenBiliDetail = { seasonId ->
+                    if (seasonId > 0L) onOpenRoute(AnimeBiliDetailRoute(seasonId = seasonId))
+                },
+                onOpenEmbyDetail = { seriesId ->
+                    val route = embyDetailRoute(seriesId)
+                    if (route != null) onOpenRoute(route) else onShowMessage("无法打开该番剧")
+                },
+                onOpenSources = { onOpenRoute(AnimeRulesRoute) },
                 modifier = modifier,
             )
 
@@ -70,7 +80,7 @@ fun RootScreen(
                         isLoggedIn = { container.isLoggedIn.value },
                     ),
                 )
-                val loggedIn by container.isLoggedIn.collectAsState()
+                val loggedIn by container.isLoggedIn.collectAsStateWithLifecycle()
                 LaunchedEffect(loggedIn) {
                     viewModel.onLoginStateChanged(loggedIn)
                 }

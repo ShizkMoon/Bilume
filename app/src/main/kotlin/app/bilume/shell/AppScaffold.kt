@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -128,6 +130,10 @@ internal fun snackbarChromeOffsetPx(chromeHeightPx: Int, insetBottomPx: Int): In
  * for it. The content area pads and consumes all safe-drawing insets so its controls stay
  * clear of the system gesture bars.
  *
+ * When [fullBleedContent] is true, the content area applies no safe-drawing inset padding and
+ * spans the whole window, including the status bar, cutout and navigation bar regions. Chrome
+ * visibility and the snackbar host keep their own inset handling.
+ *
  * The root snackbar is hosted here, outside the inset-consuming content area, so it can avoid the
  * navigation bars and IME directly. Its bottom offset follows the measured bottom chrome height
  * and it is horizontally centered in the content region beside the rail.
@@ -141,6 +147,7 @@ fun AppScaffold(
     widthClass: BilumeWidthClass = currentBilumeWidthClass,
     unreadMessages: Int = 0,
     showNavigationChrome: Boolean = true,
+    fullBleedContent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val shell = appNavigationShell(widthClass)
@@ -148,6 +155,7 @@ fun AppScaffold(
         (shell == AppNavigationShell.RailCollapsed || shell == AppNavigationShell.RailExpanded)
     val showBottomBar = showNavigationChrome && !showRail
     val contentInsets = when {
+        fullBleedContent -> Modifier
         !showNavigationChrome -> Modifier
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(
@@ -221,20 +229,26 @@ fun AppScaffold(
         }
 
         val density = LocalDensity.current
-        val insetBottomPx = maxOf(
-            WindowInsets.navigationBars.getBottom(density),
-            WindowInsets.ime.getBottom(density),
-        )
-        val chromeHeightPx = if (showBottomBar) bottomChromeHeightPx else 0
         val railWidth = if (showRail) with(density) { railWidthPx.toDp() } else 0.dp
-        val bottomOffset = with(density) {
-            snackbarChromeOffsetPx(chromeHeightPx, insetBottomPx).toDp()
-        }
+        val navigationBarInsets = WindowInsets.navigationBars
+        val imeInsets = WindowInsets.ime
         Box(modifier = Modifier.fillMaxSize().padding(start = railWidth)) {
             BilumeSnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                bottomOffset = bottomOffset,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset {
+                        // 无 snackbar 时不读取 IME/导航栏 insets，避免输入法动画驱动无谓的 layout。
+                        if (snackbarHostState.currentSnackbarData == null) {
+                            return@offset IntOffset.Zero
+                        }
+                        val insetBottomPx = maxOf(
+                            navigationBarInsets.getBottom(this),
+                            imeInsets.getBottom(this),
+                        )
+                        val chromeHeightPx = if (showBottomBar) bottomChromeHeightPx else 0
+                        IntOffset(0, -snackbarChromeOffsetPx(chromeHeightPx, insetBottomPx))
+                    },
             )
         }
     }

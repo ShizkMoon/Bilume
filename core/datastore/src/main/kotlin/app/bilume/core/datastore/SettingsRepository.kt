@@ -3,6 +3,7 @@ package app.bilume.core.datastore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * 设置读写契约（SET-01..SET-08）。实现见 [DataStoreSettingsRepository]，测试可提供内存 fake。
@@ -59,4 +60,16 @@ interface SettingsRepository {
     suspend fun resetToDefaults() {
         update { AppPreferences() }
     }
+
+    /** 已保存的 Emby 源配置；未配置或未提供实现时为 null。 */
+    val embyConfig: Flow<EmbyConfig?> get() = flowOf(null)
+
+    /** 弹弹play 凭证配置；未配置或未提供实现时为 null。 */
+    val dandanplayConfig: Flow<DandanplayConfig?> get() = flowOf(null)
+
+    /** 保存或清除（传 null）Emby 配置；返回是否落盘成功。 */
+    suspend fun saveEmbyConfig(config: EmbyConfig?): Boolean = false
+
+    /** 保存或清除（传 null）弹弹play 配置；返回是否落盘成功。 */
+    suspend fun saveDandanplayConfig(config: DandanplayConfig?): Boolean = false
 }

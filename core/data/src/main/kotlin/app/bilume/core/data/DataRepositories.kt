@@ -8,6 +8,9 @@ import app.bilume.core.common.runCatchingApp
 import app.bilume.core.data.action.ActionApi
 import app.bilume.core.data.action.ActionRepository
 import app.bilume.core.data.action.UnsupportedActionApi
+import app.bilume.core.data.anime.AnimeRepository
+import app.bilume.core.data.anime.AnimeRuleEngineAdapter
+import app.bilume.core.data.anime.RepositoryAnimeDanmakuPort
 import app.bilume.core.data.comment.CommentRepository
 import app.bilume.core.data.comment.CommentWriteApi
 import app.bilume.core.data.comment.UnsupportedCommentWriteApi
@@ -40,10 +43,33 @@ import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.network.BiliApi
 import app.bilume.core.network.CookieStore
 import app.bilume.core.network.T26Pending
+import app.bilume.core.network.anime.AnimeRuleFetcher
+import app.bilume.core.network.anime.BangumiEndpoint
+import app.bilume.core.network.anime.BiliAnimeEndpoint
+import app.bilume.core.network.anime.DandanplayEndpoint
+import app.bilume.core.network.anime.EmbyEndpoint
+import app.bilume.core.network.anime.HttpAnimeRuleFetcher
+import app.bilume.core.network.anime.HttpBangumiEndpoint
+import app.bilume.core.network.anime.HttpBiliAnimeEndpoint
+import app.bilume.core.network.anime.HttpDandanplayEndpoint
+import app.bilume.core.network.anime.HttpEmbyEndpoint
+import app.bilume.core.network.anime.HttpKazumiPageLoader
+import app.bilume.core.network.anime.KazumiPageLoader
+import app.bilume.core.network.anime.KazumiXPathEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.TimeUnit
+
+private val defaultAnimeHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .build()
+}
 
 /**
  * 数据层仓库聚合入口：统一构造全部仓库，并集中处理缓存清理与退出登录清理。
@@ -65,6 +91,7 @@ class DataRepositories(
     val timeline: TimelineMarkRepository,
     val pgc: PgcRepository,
     val message: MessageRepository,
+    val anime: AnimeRepository,
     private val settingsRepository: SettingsRepository? = null,
     private val onClearImageCache: suspend () -> Unit = {},
 ) {
@@ -170,6 +197,12 @@ object DataRepositoryFactory {
         pgcEndpoint: PgcEndpoint = T26PendingPgcEndpoint(),
         messageEndpoint: MessageEndpoint = T26PendingMessageEndpoint(),
         danmakuSendEndpoint: DanmakuSendEndpoint = T26PendingDanmakuSendEndpoint(),
+        bangumiEndpoint: BangumiEndpoint = HttpBangumiEndpoint(defaultAnimeHttpClient),
+        biliAnimeEndpoint: BiliAnimeEndpoint = HttpBiliAnimeEndpoint(defaultAnimeHttpClient),
+        embyEndpoint: EmbyEndpoint = HttpEmbyEndpoint(defaultAnimeHttpClient),
+        dandanplayEndpoint: DandanplayEndpoint = HttpDandanplayEndpoint(defaultAnimeHttpClient),
+        animeRuleFetcher: AnimeRuleFetcher = HttpAnimeRuleFetcher(defaultAnimeHttpClient),
+        kazumiPageLoader: KazumiPageLoader = HttpKazumiPageLoader(defaultAnimeHttpClient),
         isLoggedIn: () -> Boolean = {
             cookieStore?.readAll()?.any { cookie -> !cookie.isExpired(clockMs()) } == true
         },
@@ -190,6 +223,20 @@ object DataRepositoryFactory {
             scope = scope,
             dispatcherProvider = dispatcherProvider,
             clockMs = clockMs,
+        )
+        val anime = AnimeRepository(
+            bangumiEndpoint = bangumiEndpoint,
+            ruleEngine = AnimeRuleEngineAdapter(KazumiXPathEngine(kazumiPageLoader)),
+            ruleFetcher = animeRuleFetcher,
+            danmaku = RepositoryAnimeDanmakuPort(biliApi = api, danmakuRepository = danmaku),
+            database = database,
+            dispatchers = dispatcherProvider,
+            clockMs = clockMs,
+            biliAnimeEndpoint = biliAnimeEndpoint,
+            settingsRepository = settingsRepository,
+            embyEndpoint = embyEndpoint,
+            dandanplayEndpoint = dandanplayEndpoint,
+            danmakuScope = scope,
         )
         val video = VideoRepository(
             api = api,
@@ -266,6 +313,7 @@ object DataRepositoryFactory {
                 dispatcherProvider = dispatcherProvider,
                 clockSec = clockSec,
             ),
+            anime = anime,
             settingsRepository = settingsRepository,
             onClearImageCache = onClearImageCache,
         )

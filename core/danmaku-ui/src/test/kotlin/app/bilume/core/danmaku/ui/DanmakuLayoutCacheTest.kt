@@ -109,6 +109,33 @@ class DanmakuLayoutCacheTest {
     }
 
     @Test
+    fun `default capacity covers a full segment window`() {
+        assertTrue(DanmakuLayoutCache.DEFAULT_MAX_ENTRIES >= 4096)
+        val measurer = FakeMeasurer()
+        val cache = DanmakuLayoutCache(measure = measurer::measure)
+        for (batch in 0 until 20) {
+            cache.beginFrame()
+            for (slot in 0 until 10) {
+                val index = batch * 10 + slot
+                assertNotNull(cache.getOrMeasure("t$index", 16f))
+            }
+        }
+        assertEquals(200, cache.size)
+        assertEquals(200, measurer.calls)
+    }
+
+    @Test
+    fun `beginFrame caps a larger requested budget at the configured limit`() {
+        val measurer = FakeMeasurer()
+        val cache = DanmakuLayoutCache(defaultMaxNewPerFrame = 2, measure = measurer::measure)
+        cache.beginFrame(maxNewPerFrame = 100)
+        assertNotNull(cache.getOrMeasure("a", 16f))
+        assertNotNull(cache.getOrMeasure("b", 16f))
+        assertNull(cache.getOrMeasure("c", 16f))
+        assertEquals(2, measurer.calls)
+    }
+
+    @Test
     fun `invalid font sizes are normalized`() {
         val measurer = FakeMeasurer()
         val cache = DanmakuLayoutCache(measure = measurer::measure)

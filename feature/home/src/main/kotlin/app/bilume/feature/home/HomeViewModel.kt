@@ -20,6 +20,7 @@ import app.bilume.core.ui.toVideoCardData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,12 +59,11 @@ class HomeViewModel internal constructor(
     /** 用户是否手动选过 Tab；未选过时跟随设置里的首个 Tab。 */
     private var userSelectedTab: Boolean = false
 
+    /** 当前正在收集分页器状态的 Tab；未激活的 Tab 不占用收集协程。 */
+    private var activeTab: FeedTab? = null
+    private var activeCollector: Job? = null
+
     init {
-        runtimes.values.forEach { runtime ->
-            viewModelScope.launch {
-                runtime.pager.state.collect { paging -> onPagerState(runtime, paging) }
-            }
-        }
         observeContinueWatching()
         if (settingsRepository == null) {
             startTab(_uiState.value.selectedTab)
@@ -107,6 +107,7 @@ class HomeViewModel internal constructor(
 
     private fun startTab(tab: FeedTab) {
         val runtime = runtimes[tab] ?: return
+        activateTab(tab)
         if (runtime.started) return
         runtime.started = true
         viewModelScope.launch {
@@ -119,6 +120,21 @@ class HomeViewModel internal constructor(
             if (!paging.refreshing && !paging.initialized) {
                 runtime.pager.refresh()
             }
+        }
+    }
+
+    /**
+     * 只保留当前 Tab 的分页器 collector：切换时取消旧收集，重新进入时立即收到当前状态。
+     * 已加载 Tab 的列表状态保存在 [HomeUiState.feeds] 与各 [TabRuntime] 中，不随取消丢失。
+     */
+    private fun activateTab(tab: FeedTab) {
+        if (activeTab == tab && activeCollector?.isActive == true) return
+        activeCollector?.cancel()
+        activeCollector = null
+        activeTab = tab
+        val runtime = runtimes[tab] ?: return
+        activeCollector = viewModelScope.launch {
+            runtime.pager.state.collect { paging -> onPagerState(runtime, paging) }
         }
     }
 

@@ -2,6 +2,7 @@ package app.bilume.core.network
 
 import okhttp3.Call
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,6 +19,7 @@ import java.util.concurrent.TimeUnit
  */
 class CdnClient(
     private val client: OkHttpClient = createOkHttpClient(),
+    private val ownsResources: Boolean = true,
 ) : Closeable {
     val okHttpClient: OkHttpClient
         get() = client
@@ -27,6 +29,7 @@ class CdnClient(
     fun get(url: String): Response = newCall(Request.Builder().url(url.toHttpUrl()).build()).execute()
 
     override fun close() {
+        if (!ownsResources) return
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
     }
@@ -39,7 +42,10 @@ class CdnClient(
             callTimeoutMs: Long = ProtocolConfig.CDN_CALL_TIMEOUT_MS,
             userAgent: String = ProtocolConfig.DEFAULT_USER_AGENT,
             referer: String = ProtocolConfig.DEFAULT_REFERER,
-        ): OkHttpClient = OkHttpClient.Builder()
+            resources: NetworkResources? = null,
+            dns: Dns? = null,
+        ): OkHttpClient = (resources?.okHttpClientBuilder() ?: OkHttpClient.Builder())
+            .apply { dns?.let { this.dns(it) } }
             .cookieJar(CookieJar.NO_COOKIES)
             .cache(null)
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
@@ -58,5 +64,27 @@ class CdnClient(
                 chain.proceed(builder.build())
             }
             .build()
+
+        /** 共享 [resources] 连接池/Dispatcher/DNS，但保持 CDN 超时与无 Cookie 策略；[CdnClient.close] 不释放共享资源。 */
+        fun shared(
+            resources: NetworkResources,
+            connectTimeoutMs: Long = ProtocolConfig.CDN_CONNECT_TIMEOUT_MS,
+            readTimeoutMs: Long = ProtocolConfig.CDN_READ_TIMEOUT_MS,
+            writeTimeoutMs: Long = ProtocolConfig.CDN_WRITE_TIMEOUT_MS,
+            callTimeoutMs: Long = ProtocolConfig.CDN_CALL_TIMEOUT_MS,
+            userAgent: String = ProtocolConfig.DEFAULT_USER_AGENT,
+            referer: String = ProtocolConfig.DEFAULT_REFERER,
+        ): CdnClient = CdnClient(
+            client = createOkHttpClient(
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+                writeTimeoutMs = writeTimeoutMs,
+                callTimeoutMs = callTimeoutMs,
+                userAgent = userAgent,
+                referer = referer,
+                resources = resources,
+            ),
+            ownsResources = false,
+        )
     }
 }

@@ -16,7 +16,6 @@ import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.danmaku.DanmakuMode
 import app.bilume.core.danmaku.DanmakuSession
-import app.bilume.core.danmaku.DanmakuWidthCache
 import app.bilume.core.danmaku.ManualDanmakuClock
 import app.bilume.core.designsystem.BilumeTheme
 
@@ -70,7 +69,7 @@ private fun createPrewarmedSession(
     density: Density,
     positionMs: Long,
 ): DanmakuSession {
-    val session = DanmakuSession(DanmakuWidthCache(measurer))
+    val session = DanmakuSession(ComposeDanmakuTextMetrics(measurer))
     session.loadSegment(0, previewDanmaku())
     val viewport = DanmakuOverlayLayout.computeViewport(
         widthPx = with(density) { PREVIEW_WIDTH_DP.dp.roundToPx() },

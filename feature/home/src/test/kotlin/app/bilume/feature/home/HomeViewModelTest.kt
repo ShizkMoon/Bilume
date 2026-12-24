@@ -356,6 +356,57 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun `unselected tab pager is not collected until tab becomes active`() = runTest(dispatcher) {
+        feedSource.loadHandler = { tab, _ ->
+            when (tab) {
+                FeedTab.Recommend -> PageResult(items = listOf(sampleVideo("BVrec")), end = true)
+                FeedTab.Popular -> PageResult(items = listOf(sampleVideo("BVpop")), end = true)
+            }
+        }
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertEquals(setOf(FeedTab.Recommend), viewModel.uiState.value.feeds.keys)
+
+        feedSource.pagers.getValue(FeedTab.Popular).refresh()
+        advanceUntilIdle()
+        assertEquals(1, feedSource.loadCount(FeedTab.Popular))
+        assertEquals(setOf(FeedTab.Recommend), viewModel.uiState.value.feeds.keys)
+        assertTrue(viewModel.uiState.value.feed(FeedTab.Popular).items.isEmpty())
+
+        viewModel.onTabSelected(FeedTab.Popular)
+        advanceUntilIdle()
+        assertEquals(listOf("BVpop"), viewModel.uiState.value.feed(FeedTab.Popular).items.map { it.id })
+        assertEquals(1, feedSource.loadCount(FeedTab.Popular))
+    }
+
+    @Test
+    fun `switching tabs stops collecting previous pager and resumes with current state`() = runTest(dispatcher) {
+        var recommendItems = listOf(sampleVideo("BVrec1"))
+        feedSource.loadHandler = { tab, _ ->
+            when (tab) {
+                FeedTab.Recommend -> PageResult(items = recommendItems, end = true)
+                FeedTab.Popular -> PageResult(items = listOf(sampleVideo("BVpop")), end = true)
+            }
+        }
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertEquals(listOf("BVrec1"), viewModel.uiState.value.feed(FeedTab.Recommend).items.map { it.id })
+
+        viewModel.onTabSelected(FeedTab.Popular)
+        advanceUntilIdle()
+        assertEquals(listOf("BVpop"), viewModel.uiState.value.feed(FeedTab.Popular).items.map { it.id })
+
+        recommendItems = listOf(sampleVideo("BVrec2"))
+        feedSource.pagers.getValue(FeedTab.Recommend).refresh()
+        advanceUntilIdle()
+        assertEquals(listOf("BVrec1"), viewModel.uiState.value.feed(FeedTab.Recommend).items.map { it.id })
+
+        viewModel.onTabSelected(FeedTab.Recommend)
+        advanceUntilIdle()
+        assertEquals(listOf("BVrec2"), viewModel.uiState.value.feed(FeedTab.Recommend).items.map { it.id })
+    }
+
+    @Test
     fun `settings tab order selects first tab and updates tab list`() = runTest(dispatcher) {
         settings.publish(
             AppPreferences(

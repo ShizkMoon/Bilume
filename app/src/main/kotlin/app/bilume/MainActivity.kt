@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.bilume.core.designsystem.BilumeSkeletonPulseProvider
 import app.bilume.navigation.DeepLinkEntry
 
 class MainActivity : ComponentActivity() {
@@ -23,11 +24,13 @@ class MainActivity : ComponentActivity() {
         deepLink = DeepLinkEntry.parse(intent?.dataString)
         val container = (application as BilumeApplication).container
         setContent {
-            BilumeApp(
-                container = container,
-                deepLink = deepLink,
-                deepLinkEventId = deepLinkEventId,
-            )
+            BilumeSkeletonPulseProvider {
+                BilumeApp(
+                    container = container,
+                    deepLink = deepLink,
+                    deepLinkEventId = deepLinkEventId,
+                )
+            }
         }
     }
 

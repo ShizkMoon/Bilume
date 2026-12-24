@@ -574,6 +574,34 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `onLeave keeps position and paused state so returning can resume without reload`() =
+        runTest(mainRule.dispatcher) {
+            val h = VideoTestHarness()
+            val vm = createViewModel(h)
+            advanceUntilIdle()
+            h.engine.emitReady()
+            h.engine.emitPosition(42_000L)
+            advanceUntilIdle()
+            val loadsBefore = h.engine.loaded.size
+            val pausesBefore = h.engine.pauseCalls
+
+            vm.onLeave()
+            advanceUntilIdle()
+
+            assertTrue(h.engine.pauseCalls > pausesBefore)
+            assertFalse(vm.playerState.value.isPlayingState())
+            assertEquals(42_000L, vm.positionMs.value)
+            assertEquals(loadsBefore, h.engine.loaded.size)
+
+            vm.play()
+            advanceUntilIdle()
+
+            assertTrue(vm.playerState.value.isPlayingState())
+            assertEquals(loadsBefore, h.engine.loaded.size)
+            assertEquals(42_000L, vm.positionMs.value)
+        }
+
+    @Test
     fun `ended auto next loads related video when enabled`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
         val related = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "下一个")

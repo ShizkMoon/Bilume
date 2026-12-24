@@ -16,6 +16,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +34,8 @@ class ApiClientTest {
     private fun client(
         calls: MutableList<String>,
         delays: MutableList<Long>,
+        clockMs: () -> Long = { 0L },
+        sleeper: (suspend (Long) -> Unit)? = null,
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ): ApiClient {
         val engine = MockEngine { request ->
@@ -44,11 +49,20 @@ class ApiClientTest {
         return ApiClient(
             httpClient = httpClient,
             retryPolicy = RetryPolicy(),
-            sleeper = { delays.add(it) },
+            sleeper = sleeper ?: { waitMs ->
+                delays.add(waitMs)
+                Unit
+            },
             jitter = { 0L },
+            clockMs = clockMs,
             ownsHttpClient = true,
         )
     }
+
+    private fun retryAfterHeaders(retryAfter: String) = headersOf(
+        HttpHeaders.ContentType to listOf("application/json"),
+        HttpHeaders.RetryAfter to listOf(retryAfter),
+    )
 
     @Test
     fun `retry policy adds jitter bounded by max`() {
@@ -125,6 +139,7 @@ class ApiClientTest {
             HttpStatusCode.Unauthorized to ApiErrorKind.Unauthorized,
             HttpStatusCode.Forbidden to ApiErrorKind.Forbidden,
             HttpStatusCode.NotFound to ApiErrorKind.NotFound,
+            HttpStatusCode(412, "Precondition Failed") to ApiErrorKind.RiskControl,
             HttpStatusCode.TooManyRequests to ApiErrorKind.RateLimited,
         )) {
             val calls = mutableListOf<String>()
@@ -260,5 +275,170 @@ class ApiClientTest {
         assertTrue(sleepStarted)
         assertEquals(1, calls.size)
         api.close()
+    }
+
+    @Test
+    fun `429 shared cooldown honors retry-after and delays next request across methods`() = runTest {
+        val calls = mutableListOf<String>()
+        val delays = mutableListOf<Long>()
+        var now = 1_000L
+        val api = client(
+            calls = calls,
+            delays = delays,
+            clockMs = { now },
+            sleeper = { waitMs ->
+                delays.add(waitMs)
+                now += waitMs
+            },
+        ) { request ->
+            if (calls.size == 1) {
+                respond("slow down", HttpStatusCode.TooManyRequests, retryAfterHeaders("2"))
+            } else {
+                respond("ok", HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val first = assertIs<AppResult.Failure>(api.get(url))
+        assertEquals(
+            AppError.Api(429, "HTTP 429: slow down", ApiErrorKind.RateLimited),
+            first.error,
+        )
+        assertEquals(1, calls.size)
+        assertTrue(delays.isEmpty(), "429 must not auto-retry")
+
+        val second = assertIs<AppResult.Success<RawResponse>>(
+            api.postForm(url, form = listOf("a" to "b")),
+        )
+        assertEquals("ok", second.value.bodyText())
+        assertEquals(2, calls.size)
+        assertEquals(listOf(2_000L), delays)
+        api.close()
+    }
+
+    @Test
+    fun `412 maps to risk control caps retry-after at ten seconds and does not retry`() = runTest {
+        val calls = mutableListOf<String>()
+        val delays = mutableListOf<Long>()
+        var now = 1_000L
+        val api = client(
+            calls = calls,
+            delays = delays,
+            clockMs = { now },
+            sleeper = { waitMs ->
+                delays.add(waitMs)
+                now += waitMs
+            },
+        ) { request ->
+            if (calls.size == 1) {
+                respond("blocked", HttpStatusCode(412, "Precondition Failed"), retryAfterHeaders("120"))
+            } else {
+                respond("ok", HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val first = assertIs<AppResult.Failure>(api.get(url))
+        val error = assertIs<AppError.Api>(first.error)
+        assertEquals(412, error.code)
+        assertEquals(ApiErrorKind.RiskControl, error.kind)
+        assertEquals(1, calls.size)
+        assertTrue(delays.isEmpty(), "412 must not auto-retry")
+
+        val second = assertIs<AppResult.Success<RawResponse>>(api.get(url))
+        assertEquals("ok", second.value.bodyText())
+        assertEquals(listOf(10_000L), delays)
+        assertEquals(2, calls.size)
+        api.close()
+    }
+
+    @Test
+    fun `repeated 429 without retry-after backs off exponentially from one second`() = runTest {
+        val calls = mutableListOf<String>()
+        val delays = mutableListOf<Long>()
+        var now = 5_000L
+        val api = client(
+            calls = calls,
+            delays = delays,
+            clockMs = { now },
+            sleeper = { waitMs ->
+                delays.add(waitMs)
+                now += waitMs
+            },
+        ) { request ->
+            if (calls.size <= 2) {
+                respond("slow down", HttpStatusCode.TooManyRequests, jsonHeaders())
+            } else {
+                respond("ok", HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        assertIs<AppResult.Failure>(api.get(url))
+        assertIs<AppResult.Failure>(api.get(url))
+        assertIs<AppResult.Success<RawResponse>>(api.get(url))
+        assertEquals(3, calls.size)
+        assertEquals(listOf(1_000L, 2_000L), delays)
+        api.close()
+    }
+
+    @Test
+    fun `retry-after http date is converted to remaining cooldown`() = runTest {
+        val calls = mutableListOf<String>()
+        val delays = mutableListOf<Long>()
+        val now = 1_700_000_000_000L
+        var clock = now
+        val retryAt = DateTimeFormatter.RFC_1123_DATE_TIME.format(
+            Instant.ofEpochMilli(now + 4_000L).atZone(ZoneOffset.UTC),
+        )
+        val api = client(
+            calls = calls,
+            delays = delays,
+            clockMs = { clock },
+            sleeper = { waitMs ->
+                delays.add(waitMs)
+                clock += waitMs
+            },
+        ) { request ->
+            if (calls.size == 1) {
+                respond("slow down", HttpStatusCode.TooManyRequests, retryAfterHeaders(retryAt))
+            } else {
+                respond("ok", HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        assertIs<AppResult.Failure>(api.get(url))
+        assertIs<AppResult.Success<RawResponse>>(api.get(url))
+        assertEquals(listOf(4_000L), delays)
+        api.close()
+    }
+
+    @Test
+    fun `cancellation while waiting in cooldown propagates without firing request`() = runTest {
+        val calls = mutableListOf<String>()
+        val delays = mutableListOf<Long>()
+        var now = 0L
+        var throwOnWait = false
+        val api = client(
+            calls = calls,
+            delays = delays,
+            clockMs = { now },
+            sleeper = { waitMs ->
+                if (throwOnWait) throw CancellationException("cancelled in cooldown")
+                delays.add(waitMs)
+                now += waitMs
+            },
+        ) { request ->
+            respond("slow down", HttpStatusCode.TooManyRequests, retryAfterHeaders("5"))
+        }
+        assertIs<AppResult.Failure>(api.get(url))
+        assertEquals(1, calls.size)
+
+        throwOnWait = true
+        assertFailsWith<CancellationException> { api.get(url) }
+        assertEquals(1, calls.size)
+        api.close()
+    }
+
+    @Test
+    fun `raw response body snippet decodes bounded prefix only`() {
+        val body = ("风控" + "x".repeat(500)).toByteArray()
+        val snippet = RawResponse(status = 500, body = body).bodySnippet(maxChars = 10)
+        assertEquals(10, snippet.length)
+        assertTrue(snippet.startsWith("风控"))
+        assertEquals("", RawResponse(status = 500, body = ByteArray(0)).bodySnippet())
     }
 }

@@ -14,7 +14,7 @@ object BilumeDatabaseFactory {
         context.applicationContext,
         BilumeDatabase::class.java,
         name,
-    ).build()
+    ).addMigrations(BilumeDatabase.MIGRATION_1_2).build()
 
     fun createInMemory(context: Context): BilumeDatabase = Room.inMemoryDatabaseBuilder(
         context.applicationContext,

@@ -94,6 +94,8 @@ internal class FakeBiliApi : BiliApi {
     val exchangeCookieCodes = mutableListOf<String>()
     var navCalls = 0
         private set
+    var cookieRefreshCalls = 0
+        private set
     var passwordKeyCalls = 0
         private set
     var captchaCalls = 0
@@ -108,7 +110,10 @@ internal class FakeBiliApi : BiliApi {
 
     override suspend fun genWebTicket(csrf: String?): AppResult<BiliTicketResult> = genWebTicketResult
 
-    override suspend fun cookieRefresh(): AppResult<CookieRefreshResult> = cookieRefreshHandler()
+    override suspend fun cookieRefresh(): AppResult<CookieRefreshResult> {
+        cookieRefreshCalls++
+        return cookieRefreshHandler()
+    }
 
     override suspend fun qrGenerate(): AppResult<QrGenerate> = qrGenerateResult
 

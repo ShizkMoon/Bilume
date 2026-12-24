@@ -44,6 +44,7 @@ data class BiliApiErrorInfo(
  * | -352/-412/-799 | `AppError.Api(RiskControl)` |
  * | -403 | `AppError.Api(Forbidden)` |
  * | -404/62002/62004 | `AppError.Api(NotFound)` |
+ * | 412 | `AppError.Api(RiskControl)` |
  * | 429 | `AppError.Api(RateLimited)` |
  * | 5xx / HTTP 5xx | `AppError.Api(Server)` |
  * | 其余非 0 | `AppError.Api(Unknown)` |
@@ -105,6 +106,7 @@ object BiliErrorMapper {
             401 -> ApiErrorKind.Unauthorized
             403 -> ApiErrorKind.Forbidden
             404 -> ApiErrorKind.NotFound
+            412 -> ApiErrorKind.RiskControl
             429 -> ApiErrorKind.RateLimited
             in 500..599 -> ApiErrorKind.Server
             else -> return AppError.Http(status)

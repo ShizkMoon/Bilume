@@ -1,6 +1,8 @@
 package app.bilume.feature.dynamic
 
+import app.bilume.core.model.DynamicItem
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import org.junit.Test
 
 class DynamicListTest {
@@ -43,6 +45,15 @@ class DynamicListTest {
                 headerCount = 0,
             ),
         )
+    }
+
+    @Test
+    fun `blank ids fall back to unique indexed keys`() {
+        val first = DynamicItem.Text(id = "", content = "同一条内容")
+        val second = DynamicItem.Text(id = "", content = "同一条内容")
+
+        assertNotEquals(dynamicItemKey(0, first), dynamicItemKey(1, second))
+        assertEquals("d1", dynamicItemKey(0, DynamicItem.Text(id = "d1")))
     }
 
     @Test

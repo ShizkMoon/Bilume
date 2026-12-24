@@ -5,6 +5,7 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.common.MediaErrorKind
 import app.bilume.core.data.support.fakeBiliApi
 import app.bilume.core.data.support.testDispatchers
+import app.bilume.core.network.BiliApi
 import app.bilume.core.network.DashInfo
 import app.bilume.core.network.DashMediaTrack
 import app.bilume.core.network.InMemoryCookieStore
@@ -16,11 +17,16 @@ import app.bilume.core.network.SubtitleTrack
 import app.bilume.core.network.ViewPoint
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlaybackRequest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PlaybackRepositoryTest {
     private fun dashPlayUrl(): PlayUrl = PlayUrl(
         quality = 80,
@@ -250,5 +256,95 @@ class PlaybackRepositoryTest {
         val media = (build as PlaybackMediaBuild.Ready).media
         assertTrue(media is PlayableMedia.Progressive)
         assertEquals("https://upos.example/progressive.mp4", (media as PlayableMedia.Progressive).videoUrl)
+    }
+
+    @Test
+    fun resolve_reusesPlayerV2WithinTtlAndRefreshesWithPlayUrlAfterExpiry() = runTest {
+        val dispatchers = testDispatchers()
+        var nowMs = 1_000_000L
+        var playUrlCalls = 0
+        var playerV2Calls = 0
+        val api = fakeBiliApi(
+            mapOf(
+                "playUrl" to {
+                    playUrlCalls++
+                    AppResult.Success(dashPlayUrl())
+                },
+                "playerV2" to {
+                    playerV2Calls++
+                    AppResult.Success(
+                        PlayerV2Info(
+                            viewPoints = listOf(ViewPoint(type = 1, fromSec = 0L, toSec = 30L, content = "开头")),
+                        ),
+                    )
+                },
+            ),
+        )
+        val repository = PlaybackRepository(
+            api = api,
+            dispatcherProvider = dispatchers,
+            clockMs = { nowMs },
+        )
+        val request = PlaybackRequest(bvid = "BV1", cid = 2000L, qn = 80)
+
+        repeat(2) { assertTrue(repository.resolve(request) is AppResult.Success) }
+        assertEquals(1, playUrlCalls)
+        assertEquals(1, playerV2Calls)
+
+        nowMs += 60_000L
+        assertTrue(repository.resolve(request) is AppResult.Success)
+        assertEquals(1, playUrlCalls)
+        assertEquals(1, playerV2Calls)
+
+        nowMs += 60_000L
+        assertTrue(repository.resolve(request) is AppResult.Success)
+        assertEquals(2, playUrlCalls)
+        assertEquals(2, playerV2Calls)
+
+        repository.clearSignedUrlCache()
+        assertTrue(repository.resolve(request) is AppResult.Success)
+        assertEquals(3, playUrlCalls)
+        assertEquals(3, playerV2Calls)
+    }
+
+    @Test
+    fun resolve_concurrentSameRequest_sharesSinglePlayUrlAndPlayerV2Fetch() = runTest {
+        val dispatchers = testDispatchers()
+        val playUrlStarted = CompletableDeferred<Unit>()
+        val releasePlayUrl = CompletableDeferred<Unit>()
+        val playerStarted = CompletableDeferred<Unit>()
+        val releasePlayer = CompletableDeferred<Unit>()
+        var playUrlCalls = 0
+        var playerV2Calls = 0
+        val api = object : BiliApi by fakeBiliApi(emptyMap()) {
+            override suspend fun playUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> {
+                playUrlCalls++
+                playUrlStarted.complete(Unit)
+                releasePlayUrl.await()
+                return AppResult.Success(dashPlayUrl())
+            }
+
+            override suspend fun playerV2(bvid: String, cid: Long): AppResult<PlayerV2Info> {
+                playerV2Calls++
+                playerStarted.complete(Unit)
+                releasePlayer.await()
+                return AppResult.Success(PlayerV2Info())
+            }
+        }
+        val repository = PlaybackRepository(api = api, dispatcherProvider = dispatchers)
+        val request = PlaybackRequest(bvid = "BV1", cid = 2000L, qn = 80)
+
+        val jobs = List(5) { async { repository.resolve(request) } }
+        playUrlStarted.await()
+        advanceUntilIdle()
+        releasePlayUrl.complete(Unit)
+        playerStarted.await()
+        advanceUntilIdle()
+        releasePlayer.complete(Unit)
+        val results = jobs.awaitAll()
+
+        assertTrue("results=$results", results.all { it is AppResult.Success<*> })
+        assertEquals(1, playUrlCalls)
+        assertEquals(1, playerV2Calls)
     }
 }

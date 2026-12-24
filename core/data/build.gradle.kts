@@ -2,6 +2,12 @@ plugins {
     id("bilume.android.library")
 }
 
+android {
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+
 dependencies {
     api(project(":core:model"))
     api(project(":core:common"))

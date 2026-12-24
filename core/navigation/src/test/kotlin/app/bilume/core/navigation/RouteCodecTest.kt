@@ -37,6 +37,38 @@ class RouteCodecTest {
         LoginRoute(),
         LoginRoute(returnTo = RouteKeys.VIDEO),
         LoginRoute(returnTo = RouteCodec.encode(VideoRoute(bv, cid = 7L, page = 2))),
+        AnimeDetailRoute(bgmId = 123_456L),
+        AnimeBiliDetailRoute(seasonId = 654_321L),
+        AnimePlayerRoute(
+            subjectId = 123_456L,
+            subjectTitle = "葬送的芙莉莲 \"S1\"",
+            episodeLabel = "第3话",
+            episodeSort = 3.5,
+            ruleId = "rule_01",
+            ruleName = "主站\\规则",
+            matchedTitle = "第3话 标题",
+            chapterTitle = "第三幕",
+            pageUrl = "https://www.bilibili.com/bangumi/play/ep123?from=search&p=2",
+        ),
+        AnimeRulesRoute,
+        AnimeEmbyDetailRoute(seriesId = "emby-series-01"),
+        AnimeEmbyPlayerRoute(
+            subjectId = 123_456L,
+            subjectTitle = "葬送的芙莉莲",
+            episodeLabel = "第1话",
+            episodeSort = 1.0,
+            seriesId = "emby-series-01",
+            episodeExternalId = "emby-episode-01",
+        ),
+        AnimeEmbyPlayerRoute(
+            subjectId = 7L,
+            subjectTitle = "Test Anime",
+            episodeLabel = "第2话",
+            episodeSort = 2.5,
+            seriesId = "series-2",
+            episodeExternalId = "episode-2",
+            container = "m3u8",
+        ),
     )
 
     @Test
@@ -69,12 +101,71 @@ class RouteCodecTest {
             """{"type":"login","returnTo":"video"}""",
             RouteCodec.encode(LoginRoute(RouteKeys.VIDEO)),
         )
+        assertEquals(
+            """{"type":"anime_detail","bgmId":123456}""",
+            RouteCodec.encode(AnimeDetailRoute(bgmId = 123_456L)),
+        )
+        assertEquals(
+            """{"type":"anime_bili_detail","seasonId":654321}""",
+            RouteCodec.encode(AnimeBiliDetailRoute(seasonId = 654_321L)),
+        )
+        assertEquals(
+            """{"type":"anime_player","subjectId":42,"subjectTitle":"葬送的芙莉莲","episodeLabel":"第3话","episodeSort":3.5,"ruleId":"r1","ruleName":"主站\\规则","matchedTitle":"第3话 标题","chapterTitle":"第三幕","pageUrl":"https://www.bilibili.com/bangumi/play/ep123"}""",
+            RouteCodec.encode(
+                AnimePlayerRoute(
+                    subjectId = 42L,
+                    subjectTitle = "葬送的芙莉莲",
+                    episodeLabel = "第3话",
+                    episodeSort = 3.5,
+                    ruleId = "r1",
+                    ruleName = "主站\\规则",
+                    matchedTitle = "第3话 标题",
+                    chapterTitle = "第三幕",
+                    pageUrl = "https://www.bilibili.com/bangumi/play/ep123",
+                ),
+            ),
+        )
+        assertEquals(
+            """{"type":"anime_rules"}""",
+            RouteCodec.encode(AnimeRulesRoute),
+        )
+        assertEquals(
+            """{"type":"anime_emby_detail","seriesId":"emby-series-01"}""",
+            RouteCodec.encode(AnimeEmbyDetailRoute(seriesId = "emby-series-01")),
+        )
+        assertEquals(
+            """{"type":"anime_emby_player","subjectId":42,"subjectTitle":"葬送的芙莉莲","episodeLabel":"第1话","episodeSort":1.0,"seriesId":"emby-series-01","episodeExternalId":"emby-episode-01"}""",
+            RouteCodec.encode(
+                AnimeEmbyPlayerRoute(
+                    subjectId = 42L,
+                    subjectTitle = "葬送的芙莉莲",
+                    episodeLabel = "第1话",
+                    episodeSort = 1.0,
+                    seriesId = "emby-series-01",
+                    episodeExternalId = "emby-episode-01",
+                ),
+            ),
+        )
+        assertEquals(
+            """{"type":"anime_emby_player","subjectId":42,"subjectTitle":"葬送的芙莉莲","episodeLabel":"第1话","episodeSort":1.0,"seriesId":"emby-series-01","episodeExternalId":"emby-episode-01","container":"m3u8"}""",
+            RouteCodec.encode(
+                AnimeEmbyPlayerRoute(
+                    subjectId = 42L,
+                    subjectTitle = "葬送的芙莉莲",
+                    episodeLabel = "第1话",
+                    episodeSort = 1.0,
+                    seriesId = "emby-series-01",
+                    episodeExternalId = "emby-episode-01",
+                    container = "m3u8",
+                ),
+            ),
+        )
         assertFalse(RouteCodec.encode(HomeRoute).contains("app.bilume"))
     }
 
     @Test
     fun `route keys are unique and stable`() {
-        assertEquals(15, RouteKeys.ALL.size)
+        assertEquals(21, RouteKeys.ALL.size)
         assertEquals(
             setOf(
                 RouteKeys.HOME,
@@ -92,6 +183,12 @@ class RouteCodecTest {
                 RouteKeys.WATCH_LATER,
                 RouteKeys.SETTINGS,
                 RouteKeys.LOGIN,
+                RouteKeys.ANIME_DETAIL,
+                RouteKeys.ANIME_BILI_DETAIL,
+                RouteKeys.ANIME_PLAYER,
+                RouteKeys.ANIME_RULES,
+                RouteKeys.ANIME_EMBY_DETAIL,
+                RouteKeys.ANIME_EMBY_PLAYER,
             ),
             RouteKeys.ALL,
         )
@@ -140,6 +237,10 @@ class RouteCodecTest {
             """{"type":"login","returnTo":"bogus"}""",
             """{"type":"login","returnTo":"login"}""",
             """{"type":"login","returnTo":"{\"type\":\"login\"}"}""",
+            """{"type":"anime_emby_detail"}""",
+            """{"type":"anime_emby_detail","seriesId":""}""",
+            """{"type":"anime_emby_detail","seriesId":" series"}""",
+            """{"type":"anime_emby_player","subjectId":1,"subjectTitle":"t","episodeLabel":"e","episodeSort":1.0,"seriesId":"s","episodeExternalId":""}""",
             """{"type":"home"}""".repeat(300),
         )
         invalidPayloads.forEach { payload ->
@@ -168,6 +269,28 @@ class RouteCodecTest {
         assertFailsWith<IllegalArgumentException> { LoginRoute("") }
         assertFailsWith<IllegalArgumentException> { LoginRoute("https://evil.example") }
         assertFailsWith<IllegalArgumentException> { LoginRoute("login") }
+        assertFailsWith<IllegalArgumentException> { AnimeEmbyDetailRoute("") }
+        assertFailsWith<IllegalArgumentException> { AnimeEmbyDetailRoute(" series") }
+        assertFailsWith<IllegalArgumentException> {
+            AnimeEmbyPlayerRoute(
+                subjectId = 1L,
+                subjectTitle = "t",
+                episodeLabel = "e",
+                episodeSort = 1.0,
+                seriesId = "s",
+                episodeExternalId = " bad",
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            AnimeEmbyPlayerRoute(
+                subjectId = 1L,
+                subjectTitle = "t",
+                episodeLabel = "e",
+                episodeSort = 1.0,
+                seriesId = "",
+                episodeExternalId = "ep",
+            )
+        }
     }
 
     @Test

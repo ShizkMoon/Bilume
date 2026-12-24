@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -102,19 +103,18 @@ class DynamicViewModel(
         pendingActions,
         loginRequired,
     ) { paging, videoStates, userStates, pending, login ->
-        DynamicUiState(
-            items = paging.items.map { item -> item.toCardUi(videoStates, userStates, pending) },
-            initialized = paging.initialized,
-            refreshing = paging.refreshing,
-            loadingMore = paging.loadingMore,
-            endReached = paging.end,
-            refreshError = paging.refreshError,
-            loadMoreError = paging.loadMoreError,
+        DynamicFeedSnapshot(
+            paging = paging,
+            videoStates = videoStates,
+            userStates = userStates,
+            pending = pending,
             loginRequired = login,
         )
+    }.scan(DynamicUiState(loginRequired = loginRequired.value)) { previous, snapshot ->
+        previous.merge(snapshot)
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.Eagerly,
+        started = SharingStarted.WhileSubscribed(5_000),
         initialValue = DynamicUiState(loginRequired = loginRequired.value),
     )
 
@@ -282,6 +282,63 @@ class DynamicViewModel(
     private fun DynamicItem.supportedVideo(): DynamicItem.Video? =
         (this as? DynamicItem.Video)?.takeIf { it.video.bvid.isNotBlank() }
 
+    private fun DynamicUiState.merge(snapshot: DynamicFeedSnapshot): DynamicUiState = DynamicUiState(
+        items = mergeCards(items, snapshot),
+        initialized = snapshot.paging.initialized,
+        refreshing = snapshot.paging.refreshing,
+        loadingMore = snapshot.paging.loadingMore,
+        endReached = snapshot.paging.end,
+        refreshError = snapshot.paging.refreshError,
+        loadMoreError = snapshot.paging.loadMoreError,
+        loginRequired = snapshot.loginRequired,
+    )
+
+    private fun mergeCards(
+        previous: List<DynamicCardUi>,
+        snapshot: DynamicFeedSnapshot,
+    ): List<DynamicCardUi> {
+        val items = snapshot.paging.items
+        if (items.isEmpty()) return emptyList()
+        return items.mapIndexed { index, item ->
+            val existing = previous.getOrNull(index)?.takeIf { it.item == item }
+            if (existing != null && existing.matches(item, snapshot)) {
+                existing
+            } else {
+                item.toCardUi(snapshot.videoStates, snapshot.userStates, snapshot.pending)
+            }
+        }
+    }
+
+    private fun DynamicCardUi.matches(
+        item: DynamicItem,
+        snapshot: DynamicFeedSnapshot,
+    ): Boolean {
+        val bvid = (item as? DynamicItem.Video)?.video?.bvid.orEmpty()
+        val hasVideo = bvid.isNotBlank()
+        val videoState = if (hasVideo) snapshot.videoStates[bvid] else null
+        if (videoState == null) {
+            if (stats != item.stats) return false
+        } else {
+            if (stats.liked != videoState.liked ||
+                stats.likeCount != videoState.likeCount ||
+                stats.forwarded != videoState.forwarded ||
+                stats.forwardCount != videoState.forwardCount ||
+                stats.commentCount != item.stats.commentCount
+            ) {
+                return false
+            }
+        }
+        val mid = item.author.mid
+        val followed = snapshot.userStates[mid]?.followed ?: false
+        if (authorFollowed != followed) return false
+        val likePending = hasVideo && likeActionKey(bvid) in snapshot.pending
+        val forwardPending = hasVideo && forwardActionKey(bvid) in snapshot.pending
+        val followPending = mid > 0L && followActionKey(mid) in snapshot.pending
+        return this.likePending == likePending &&
+            this.forwardPending == forwardPending &&
+            this.followPending == followPending
+    }
+
     private fun DynamicItem.toCardUi(
         videoStates: Map<String, ActionState>,
         userStates: Map<Long, ActionState>,
@@ -311,6 +368,14 @@ class DynamicViewModel(
             followPending = mid > 0L && followActionKey(mid) in pending,
         )
     }
+
+    private data class DynamicFeedSnapshot(
+        val paging: PagingState<DynamicItem>,
+        val videoStates: Map<String, ActionState>,
+        val userStates: Map<Long, ActionState>,
+        val pending: Set<String>,
+        val loginRequired: Boolean,
+    )
 
     companion object {
         /** Creates the production factory wiring [DynamicRepository] and [ActionRepository]. */

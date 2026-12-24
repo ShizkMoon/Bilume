@@ -13,7 +13,9 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class CdnClientTest {
@@ -137,6 +139,64 @@ class CdnClientTest {
         }
         val cdnClient = CdnClient.createOkHttpClient()
         assertTrue(cdnClient.cookieJar === CookieJar.NO_COOKIES)
+    }
+
+    @Test
+    fun `cdn factory accepts shared resources without changing timeouts or cookie policy`() {
+        val resources = NetworkResources()
+        try {
+            val client = CdnClient.createOkHttpClient(
+                connectTimeoutMs = 1_111L,
+                readTimeoutMs = 2_222L,
+                writeTimeoutMs = 3_333L,
+                callTimeoutMs = 4_444L,
+                resources = resources,
+            )
+            assertSame(resources.dispatcher, client.dispatcher)
+            assertSame(resources.connectionPool, client.connectionPool)
+            assertSame(resources.dns, client.dns)
+            assertTrue(client.cookieJar === CookieJar.NO_COOKIES)
+            assertEquals(1_111, client.connectTimeoutMillis)
+            assertEquals(2_222, client.readTimeoutMillis)
+            assertEquals(3_333, client.writeTimeoutMillis)
+            assertEquals(4_444, client.callTimeoutMillis)
+            assertNull(client.cache)
+        } finally {
+            resources.close()
+        }
+    }
+
+    @Test
+    fun `shared cdn client close leaves shared dispatcher and pool running`() {
+        val server = MockWebServer()
+        server.start()
+        val resources = NetworkResources()
+        try {
+            val cdn = CdnClient.shared(resources)
+            assertSame(resources.dispatcher, cdn.okHttpClient.dispatcher)
+            assertSame(resources.connectionPool, cdn.okHttpClient.connectionPool)
+            assertSame(resources.dns, cdn.okHttpClient.dns)
+            assertTrue(cdn.okHttpClient.cookieJar === CookieJar.NO_COOKIES)
+
+            cdn.close()
+            assertFalse(resources.dispatcher.executorService.isShutdown)
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("still-ok"))
+            cdn.get(server.url("/after-close").toString()).use {
+                assertEquals("still-ok", it.body.string())
+            }
+        } finally {
+            resources.close()
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `standalone cdn client closes its own dispatcher`() {
+        val cdn = CdnClient()
+        val executor = cdn.okHttpClient.dispatcher.executorService
+        cdn.close()
+        assertTrue(executor.isShutdown)
     }
 
     private fun assertSameNoCookies(jar: CookieJar) {

@@ -3,7 +3,7 @@ package app.bilume.core.danmaku
 /**
  * 文本尺寸测量抽象：绘制层用 Compose 文本测量实现，纯 JVM 测试用 [DefaultDanmakuTextMeasurer]。
  *
- * 单位均为 px。实现必须无副作用且线程安全，结果会被 [DanmakuWidthCache] 缓存。
+ * 单位均为 px。实现必须无副作用且线程安全，结果会被 [DanmakuTextMetrics] 缓存。
  */
 interface DanmakuTextMeasurer {
     /** 单行文本在 [fontSizePx] 下的宽度。 */
@@ -55,56 +55,85 @@ object DefaultDanmakuTextMeasurer : DanmakuTextMeasurer {
 }
 
 /**
- * 宽度/行高缓存与每帧测量预算（docs/danmaku-engine.md §7、§8）。
+ * 会话使用的文本度量存储：宽度、行高与每帧新测量预算（docs/danmaku-engine.md §7、§8）。
  *
- * - 宽度键为 `(content, fontSizePx)`，LRU 上限 [maxEntries]（默认 1500）。
- * - 每帧由 [beginFrame] 重置预算；未命中且预算耗尽时 [widthPx] 返回 null，
- *   调度器把该条目推迟到下一帧，避免密集帧集中测量。
+ * 绘制层（core:danmaku-ui）提供一个实现，把宽度与 `TextLayoutResult` 布局合并到同一份
+ * 缓存：会话查宽度时测得的布局直接供绘制复用，同一 `(content, fontSizePx)` 每帧只测一次。
+ * 纯 JVM 环境使用 [DanmakuWidthCache]。
+ *
+ * 实现只在会话所属的绘制线程调用，无需线程安全。
+ */
+interface DanmakuTextMetrics {
+    /**
+     * 每帧开始时调用，重置本帧新测量预算。[maxNewPerFrame] 是上限，实现可再按自身构造
+     * 配置取更小值；预算耗尽后 [widthPx] 返回 null，调用方应把条目推迟到下一帧。
+     */
+    fun beginFrame(maxNewPerFrame: Int = DEFAULT_MAX_NEW_PER_FRAME)
+
+    /** 查询宽度：命中直接返回；未命中且预算未用完时测量；预算耗尽返回 null。 */
+    fun widthPx(content: String, fontSizePx: Float): Float?
+
+    /** 查询行高；按字号缓存，不消耗每帧预算。 */
+    fun heightPx(fontSizePx: Float): Float
+
+    /** 清空全部缓存（离开页面或样式体系改变时调用）。 */
+    fun clear()
+
+    companion object {
+        /** 正常质量下每帧最多新测量的文本数。 */
+        const val DEFAULT_MAX_NEW_PER_FRAME = 12
+    }
+}
+
+/**
+ * 纯 JVM 宽度/行高缓存与每帧测量预算（docs/danmaku-engine.md §7、§8）。
+ *
+ * - 键为 `(content, fontSizePx)`，按 content 分桶（桶内顺序比较字号），命中路径不分配
+ *   键对象；LRU 上限 [maxEntries]（默认 4096，单段 6000 条时覆盖活跃窗口与整段预热）。
+ * - 每帧由 [beginFrame] 重置预算，实际预算 = min(构造值 [maxNewPerFrame], 传入上限)；
+ *   未命中且预算耗尽时 [widthPx] 返回 null，调度器把该条目推迟到下一帧。
  * - 行高按字号缓存，字号取值很少，不计入预算。
  */
 class DanmakuWidthCache(
     private val measurer: DanmakuTextMeasurer = DefaultDanmakuTextMeasurer,
     maxEntries: Int = DEFAULT_MAX_ENTRIES,
-    maxNewPerFrame: Int = DEFAULT_MAX_NEW_PER_FRAME,
-) {
+    maxNewPerFrame: Int = DanmakuTextMetrics.DEFAULT_MAX_NEW_PER_FRAME,
+) : DanmakuTextMetrics {
     private val capacity: Int = maxEntries.coerceAtLeast(0)
-    private val frameBudget: Int = maxNewPerFrame.coerceAtLeast(0)
+    private val configuredBudget: Int = maxNewPerFrame.coerceAtLeast(0)
+    private var frameBudget: Int = configuredBudget
 
-    private val entries = object : LinkedHashMap<WidthKey, Float>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<WidthKey, Float>?): Boolean =
-            size > capacity
-    }
+    private val buckets = LinkedHashMap<String, Bucket>(64, 0.75f, true)
+    private var entryCount = 0
     private val heights = HashMap<Int, Float>(8)
     private var measuredThisFrame = 0
 
     /** 当前缓存条目数（含本帧新增）。 */
     val size: Int
-        get() = entries.size
+        get() = entryCount
 
-    /** 每帧开始时调用，重置本帧新测量预算。 */
-    fun beginFrame() {
+    override fun beginFrame(maxNewPerFrame: Int) {
         measuredThisFrame = 0
+        frameBudget = minOf(configuredBudget, maxNewPerFrame.coerceAtLeast(0))
     }
 
-    /**
-     * 查询宽度：命中直接返回；未命中且本帧预算未用完时测量并缓存；
-     * 预算已用完返回 null，调用方应推迟到下一帧。
-     */
-    fun widthPx(content: String, fontSizePx: Float): Float? {
-        val key = WidthKey(content, fontSizePx)
-        val cached = entries[key]
-        if (cached != null) return cached
+    override fun widthPx(content: String, fontSizePx: Float): Float? {
+        val safeSize = if (fontSizePx.isFinite() && fontSizePx > 0f) fontSizePx else MIN_FONT_SIZE_PX
+        val bucket = buckets[content]
+        if (bucket != null) {
+            val cached = bucket.get(safeSize)
+            if (cached >= 0f) return cached
+        }
         if (measuredThisFrame >= frameBudget) return null
         measuredThisFrame++
-        val measured = measurer.measureWidthPx(content, fontSizePx)
+        val measured = measurer.measureWidthPx(content, safeSize)
         val width = if (measured.isFinite() && measured > 0f) measured else MIN_MEASURED_PX
-        entries[key] = width
+        store(content, safeSize, width)
         return width
     }
 
-    /** 查询行高；按字号缓存，不消耗每帧预算。 */
-    fun heightPx(fontSizePx: Float): Float {
-        val safeSize = if (fontSizePx.isFinite() && fontSizePx > 0f) fontSizePx else 1f
+    override fun heightPx(fontSizePx: Float): Float {
+        val safeSize = if (fontSizePx.isFinite() && fontSizePx > 0f) fontSizePx else MIN_FONT_SIZE_PX
         val key = safeSize.toRawBits()
         val cached = heights[key]
         if (cached != null) return cached
@@ -114,18 +143,74 @@ class DanmakuWidthCache(
         return height
     }
 
-    /** 清空缓存（离开页面或字号体系改变时调用）。 */
-    fun clear() {
-        entries.clear()
+    override fun clear() {
+        buckets.clear()
+        entryCount = 0
         heights.clear()
         measuredThisFrame = 0
+        frameBudget = configuredBudget
     }
 
-    private data class WidthKey(val content: String, val fontSizePx: Float)
+    private fun store(content: String, fontSizePx: Float, width: Float) {
+        val bucket = buckets[content] ?: Bucket().also { buckets[content] = it }
+        if (bucket.put(fontSizePx, width)) entryCount++
+        evictIfNeeded()
+    }
+
+    private fun evictIfNeeded() {
+        if (entryCount <= capacity) return
+        val iterator = buckets.entries.iterator()
+        while (entryCount > capacity && iterator.hasNext()) {
+            val entry = iterator.next()
+            entryCount -= entry.value.size
+            iterator.remove()
+        }
+        if (entryCount < 0) entryCount = 0
+    }
+
+    private class Bucket {
+        private var sizes = FloatArray(1)
+        private var widths = FloatArray(1)
+
+        var size: Int = 0
+            private set
+
+        /** 返回缓存的宽度；未命中返回 -1（宽度恒为正）。 */
+        fun get(fontSizePx: Float): Float {
+            var index = 0
+            while (index < size) {
+                if (sizes[index] == fontSizePx) return widths[index]
+                index++
+            }
+            return -1f
+        }
+
+        /** 写入条目；新增返回 true，覆盖已有字号返回 false。 */
+        fun put(fontSizePx: Float, width: Float): Boolean {
+            var index = 0
+            while (index < size) {
+                if (sizes[index] == fontSizePx) {
+                    widths[index] = width
+                    return false
+                }
+                index++
+            }
+            if (size == sizes.size) {
+                val newCapacity = size + 1
+                sizes = sizes.copyOf(newCapacity)
+                widths = widths.copyOf(newCapacity)
+            }
+            sizes[size] = fontSizePx
+            widths[size] = width
+            size++
+            return true
+        }
+    }
 
     companion object {
-        const val DEFAULT_MAX_ENTRIES = 1500
-        const val DEFAULT_MAX_NEW_PER_FRAME = 12
+        /** 默认容量：900 活跃窗口（3 × 300 上限）加换场余量，覆盖 6000 条单段的大部分内容。 */
+        const val DEFAULT_MAX_ENTRIES = 4096
+        private const val MIN_FONT_SIZE_PX = 1f
         private const val MIN_MEASURED_PX = 1f
     }
 }

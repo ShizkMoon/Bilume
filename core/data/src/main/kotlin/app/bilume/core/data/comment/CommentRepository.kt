@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -81,6 +82,20 @@ class CommentRepository(
     private val inFlightDislikes = HashSet<Long>()
     private val inFlightSends = HashSet<String>()
     private val pendingIdGenerator = AtomicLong(0L)
+
+    /**
+     * 本地点赞/点踩覆盖表，按访问顺序淘汰最久未用的条目，最多保留 [INTERACTION_CACHE_CAPACITY] 条。
+     * 由 [lock] 保护；每次变更后把不可变快照发布到 [_interactions]，避免跨视频浏览时无界增长。
+     */
+    private val interactionCache = object : LinkedHashMap<Long, CommentInteraction>(
+        INTERACTION_CACHE_CAPACITY,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Long, CommentInteraction>?,
+        ): Boolean = size > INTERACTION_CACHE_CAPACITY
+    }
 
     private val _interactions = MutableStateFlow<Map<Long, CommentInteraction>>(emptyMap())
     val interactions: StateFlow<Map<Long, CommentInteraction>> = _interactions.asStateFlow()
@@ -148,12 +163,12 @@ class CommentRepository(
 
     /** 把本地乐观互动状态合并到评论模型；无覆盖时原样返回。 */
     fun effectiveComment(comment: Comment): Comment {
-        val interaction = _interactions.value[comment.rpid] ?: return comment
+        val interaction = interactionFor(comment.rpid) ?: return comment
         return comment.copy(liked = interaction.liked, likeCount = interaction.likeCount)
     }
 
     fun effectiveReply(reply: Reply): Reply {
-        val interaction = _interactions.value[reply.rpid] ?: return reply
+        val interaction = interactionFor(reply.rpid) ?: return reply
         return reply.copy(liked = interaction.liked, likeCount = interaction.likeCount)
     }
 
@@ -171,9 +186,9 @@ class CommentRepository(
         val target: CommentInteraction
         synchronized(lock) {
             if (!inFlightLikes.add(rpid)) {
-                return AppResult.Success(currentInteraction(rpid, currentLiked, currentLikeCount))
+                return AppResult.Success(currentInteractionLocked(rpid, currentLiked, currentLikeCount))
             }
-            previous = _interactions.value[rpid]
+            previous = interactionCache[rpid]
             val base = previous ?: CommentInteraction(liked = currentLiked, likeCount = currentLikeCount)
             val liked = !base.liked
             val count = (base.likeCount + if (liked) 1 else -1).coerceAtLeast(0)
@@ -182,7 +197,7 @@ class CommentRepository(
                 likeCount = count,
                 disliked = if (liked) false else base.disliked,
             )
-            _interactions.value = _interactions.value + (rpid to target)
+            putInteractionLocked(rpid, target)
         }
         return try {
             when (val result = writeApi.like(oid, rpid, target.liked)) {
@@ -218,9 +233,9 @@ class CommentRepository(
         val target: CommentInteraction
         synchronized(lock) {
             if (!inFlightDislikes.add(rpid)) {
-                return AppResult.Success(currentInteraction(rpid, currentLiked, currentLikeCount))
+                return AppResult.Success(currentInteractionLocked(rpid, currentLiked, currentLikeCount))
             }
-            previous = _interactions.value[rpid]
+            previous = interactionCache[rpid]
             val base = previous ?: CommentInteraction(
                 liked = currentLiked,
                 likeCount = currentLikeCount,
@@ -230,7 +245,7 @@ class CommentRepository(
             val liked = if (disliked) false else base.liked
             val count = if (disliked && base.liked) (base.likeCount - 1).coerceAtLeast(0) else base.likeCount
             target = CommentInteraction(liked = liked, likeCount = count, disliked = disliked)
-            _interactions.value = _interactions.value + (rpid to target)
+            putInteractionLocked(rpid, target)
         }
         return try {
             when (val result = writeApi.dislike(oid, rpid, target.disliked)) {
@@ -304,7 +319,8 @@ class CommentRepository(
     /** 清空本地乐观互动与 pending 状态（退出登录/切换账号）。 */
     fun clearLocalState() {
         synchronized(lock) {
-            _interactions.value = emptyMap()
+            interactionCache.clear()
+            publishInteractionsLocked()
             _pendingComments.value = emptyList()
         }
     }
@@ -335,16 +351,32 @@ class CommentRepository(
         }
     }
 
-    private fun currentInteraction(rpid: Long, liked: Boolean, likeCount: Int): CommentInteraction =
-        _interactions.value[rpid] ?: CommentInteraction(liked = liked, likeCount = likeCount)
+    private fun interactionFor(rpid: Long): CommentInteraction? = synchronized(lock) {
+        interactionCache[rpid]
+    }
+
+    /** 仅在持有 [lock] 时调用。 */
+    private fun currentInteractionLocked(rpid: Long, liked: Boolean, likeCount: Int): CommentInteraction =
+        interactionCache[rpid] ?: CommentInteraction(liked = liked, likeCount = likeCount)
+
+    /** 仅在持有 [lock] 时调用；null 表示移除覆盖。 */
+    private fun putInteractionLocked(rpid: Long, interaction: CommentInteraction?) {
+        if (interaction == null) {
+            interactionCache.remove(rpid)
+        } else {
+            interactionCache[rpid] = interaction
+        }
+        publishInteractionsLocked()
+    }
+
+    /** 仅在持有 [lock] 时调用；发布只读快照，条目数受 [INTERACTION_CACHE_CAPACITY] 约束。 */
+    private fun publishInteractionsLocked() {
+        _interactions.value = Collections.unmodifiableMap(LinkedHashMap(interactionCache))
+    }
 
     private fun rollbackInteraction(rpid: Long, previous: CommentInteraction?) {
         synchronized(lock) {
-            _interactions.value = if (previous == null) {
-                _interactions.value - rpid
-            } else {
-                _interactions.value + (rpid to previous)
-            }
+            putInteractionLocked(rpid, previous)
         }
     }
 
@@ -352,5 +384,13 @@ class CommentRepository(
         synchronized(lock) {
             _pendingComments.value = _pendingComments.value.filterNot { it.rpid == rpid }
         }
+    }
+
+    companion object {
+        /**
+         * 本地互动覆盖表容量上限：2048 条。覆盖多条视频的评论浏览而不会无界增长，
+         * 同时保留最近点赞/点踩的评论状态与失败回滚所需的历史值。
+         */
+        const val INTERACTION_CACHE_CAPACITY: Int = 2048
     }
 }

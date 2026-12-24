@@ -31,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ShortLinkResolverTest {
@@ -138,6 +139,24 @@ class ShortLinkResolverTest {
         } finally {
             client.dispatcher.executorService.shutdown()
             client.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun `short link client built from shared resources keeps cookie and redirect policy`() {
+        val resources = NetworkResources()
+        try {
+            val client = ShortLinkResolver.createOkHttpClient(resources = resources)
+            assertSame(resources.dispatcher, client.dispatcher)
+            assertSame(resources.connectionPool, client.connectionPool)
+            assertSame(resources.dns, client.dns)
+            assertTrue(client.cookieJar === CookieJar.NO_COOKIES)
+            assertTrue(client.followRedirects)
+            assertTrue(client.followSslRedirects)
+            assertNull(client.cache)
+            assertEquals(ProtocolConfig.REQUEST_TIMEOUT_MS, client.callTimeoutMillis.toLong())
+        } finally {
+            resources.close()
         }
     }
 

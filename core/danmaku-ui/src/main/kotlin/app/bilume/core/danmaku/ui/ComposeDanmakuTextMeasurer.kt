@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import app.bilume.core.danmaku.DanmakuSession
 import app.bilume.core.danmaku.DanmakuTextMeasurer
-import app.bilume.core.danmaku.DanmakuWidthCache
 import kotlin.math.ceil
 
 /**
@@ -34,7 +33,7 @@ class ComposeDanmakuTextMeasurer(
     private val densityProvider: () -> Density,
     private val layoutDirection: LayoutDirection = LayoutDirection.Ltr,
     private val fontFamily: FontFamily = FontFamily.Default,
-) : DanmakuTextMeasurer {
+) : DanmakuTextMeasurer, DanmakuTextLayoutSource {
 
     constructor(
         textMeasurer: TextMeasurer,
@@ -65,7 +64,7 @@ class ComposeDanmakuTextMeasurer(
     /**
      * 测量单行文本布局；供绘制层布局缓存复用。字号非正或非有限时回退到 16px。
      */
-    fun measureLayout(content: String, fontSizePx: Float): TextLayoutResult {
+    override fun measureLayout(content: String, fontSizePx: Float): TextLayoutResult {
         val density = densityProvider()
         val safeSize = sanitizeFontSize(fontSizePx)
         val style = TextStyle(
@@ -87,6 +86,24 @@ class ComposeDanmakuTextMeasurer(
     private fun fontScaleFactor(density: Density): Float {
         val factor = density.density * density.fontScale
         return if (factor.isFinite() && factor > 0f) factor else 1f
+    }
+
+    /**
+     * 当前 density / fontScale 的指纹（布局结果依赖二者）；变化时度量存储应清空缓存。
+     */
+    override fun styleKey(): Long {
+        val density = densityProvider()
+        val densityBits = if (density.density.isFinite() && density.density > 0f) {
+            density.density.toRawBits()
+        } else {
+            0
+        }
+        val fontScaleBits = if (density.fontScale.isFinite() && density.fontScale > 0f) {
+            density.fontScale.toRawBits()
+        } else {
+            0
+        }
+        return (densityBits.toLong() shl 32) or (fontScaleBits.toLong() and 0xFFFF_FFFFL)
     }
 
     private fun sanitizeFontSize(fontSizePx: Float): Float =
@@ -125,8 +142,9 @@ fun rememberComposeDanmakuTextMeasurer(
 /**
  * 创建使用 Compose 文本测量的 [DanmakuSession]。
  *
- * 覆盖层按 `session` 计算轨道宽度与不重叠判定；用本函数创建的会话与绘制层使用同一
- * [TextMeasurer] 度量，x 坐标与实际字形宽度一致。分段数据由调用方载入。
+ * 会话持有 [ComposeDanmakuTextMetrics]：调度时查宽度测得的 `TextLayoutResult` 直接供
+ * [DanmakuOverlay] 绘制复用，同一 `(content, fontSizePx)` 每帧只测量一次。
+ * 分段数据由调用方载入。
  */
 @Composable
 fun rememberDanmakuSession(
@@ -135,6 +153,6 @@ fun rememberDanmakuSession(
 ): DanmakuSession {
     val measurer = rememberComposeDanmakuTextMeasurer(fontFamily = fontFamily, textMeasurer = textMeasurer)
     return remember(measurer) {
-        DanmakuSession(DanmakuWidthCache(measurer))
+        DanmakuSession(ComposeDanmakuTextMetrics(measurer))
     }
 }

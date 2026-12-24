@@ -12,6 +12,7 @@ import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppResult
 import app.bilume.core.network.CaptchaInfo
 import app.bilume.core.network.GeetestCaptcha
+import app.bilume.core.network.ProtocolConfig
 import app.bilume.core.network.SmsCountries
 import app.bilume.core.network.SmsCountry
 import kotlin.test.assertEquals
@@ -546,6 +547,86 @@ class LoginViewModelTest {
 
         viewModel.onCountrySelected("1")
         assertEquals("1", viewModel.uiState.value.sms.cid)
+    }
+
+    @Test
+    fun `sms country exception falls back to defaults and reload recovers`() = runTest(dispatcher) {
+        repository.smsCountriesFailure = IllegalStateException("boom")
+        openSmsTab()
+
+        var sms = viewModel.uiState.value.sms
+        assertTrue(sms.countryLoadFailed)
+        assertFalse(sms.isLoadingCountries)
+        assertEquals(DEFAULT_COUNTRIES, sms.countries)
+
+        repository.smsCountriesFailure = null
+        viewModel.onReloadCountries()
+        runCurrent()
+        sms = viewModel.uiState.value.sms
+        assertFalse(sms.countryLoadFailed)
+        assertEquals(2, sms.countries.size)
+    }
+
+    @Test
+    fun `sms country load times out and reports retryable failure`() = runTest(dispatcher) {
+        repository.smsCountriesGate = CompletableDeferred()
+        openSmsTab()
+        assertTrue(viewModel.uiState.value.sms.isLoadingCountries)
+
+        advanceTimeBy(ProtocolConfig.REQUEST_TIMEOUT_MS + 1)
+        runCurrent()
+
+        val sms = viewModel.uiState.value.sms
+        assertFalse(sms.isLoadingCountries)
+        assertTrue(sms.countryLoadFailed)
+        assertEquals(DEFAULT_COUNTRIES, sms.countries)
+    }
+
+    @Test
+    fun `sms send exception maps to error without starting countdown`() = runTest(dispatcher) {
+        repository.smsSendFailure = IllegalStateException("boom")
+        openSmsTab()
+        viewModel.onTelChange("13800000000")
+        viewModel.onSendSmsCode()
+        runCurrent()
+
+        val sms = viewModel.uiState.value.sms
+        assertFalse(sms.isSending)
+        assertEquals(0, sms.countdownSeconds)
+        assertEquals("服务暂时不可用", assertNotNull(sms.error).title)
+    }
+
+    @Test
+    fun `password exception maps to retryable error and clears submitting`() = runTest(dispatcher) {
+        repository.passwordFailure = IllegalStateException("boom")
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+
+        val form = viewModel.uiState.value.password
+        assertFalse(form.isSubmitting)
+        assertEquals("服务暂时不可用", assertNotNull(form.error).title)
+        assertTrue(form.error!!.canRetry)
+    }
+
+    @Test
+    fun `password request times out and clears submitting`() = runTest(dispatcher) {
+        repository.passwordGate = CompletableDeferred()
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.password.isSubmitting)
+
+        advanceTimeBy(ProtocolConfig.REQUEST_TIMEOUT_MS + 1)
+        runCurrent()
+
+        val form = viewModel.uiState.value.password
+        assertFalse(form.isSubmitting)
+        assertEquals("请求超时", assertNotNull(form.error).title)
     }
 
     @Test

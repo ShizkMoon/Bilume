@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +32,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -117,6 +120,10 @@ private fun HistoryTabContent(
         horizontalPadding = horizontalPadding,
         onRefresh = actions.onRefresh,
         onRetry = actions.onRetry,
+        hasMore = state.hasMore,
+        isLoadingMore = state.isLoadingMore,
+        isRefreshing = state.isRefreshing,
+        onLoadMore = actions.onLoadMoreHistory,
         modifier = modifier,
         header = {
             ProfileSectionHeader(
@@ -139,7 +146,6 @@ private fun HistoryTabContent(
         if (state.hasMore) {
             item(key = "history_load_more", contentType = "load_more") {
                 LoadMoreItem(
-                    itemCount = items.size,
                     isLoading = state.isLoadingMore,
                     onLoadMore = actions.onLoadMoreHistory,
                 )
@@ -195,6 +201,10 @@ private fun FavoritesTabContent(
             horizontalPadding = horizontalPadding,
             onRefresh = actions.onRefresh,
             onRetry = actions.onRetry,
+            hasMore = favorites.items.hasMore,
+            isLoadingMore = favorites.items.isLoadingMore,
+            isRefreshing = favorites.items.isRefreshing,
+            onLoadMore = actions.onLoadMoreFavoriteItems,
             modifier = modifier,
             header = {
                 FavoriteFolderHeader(
@@ -215,7 +225,6 @@ private fun FavoritesTabContent(
             if (favorites.items.hasMore) {
                 item(key = "favorite_items_load_more", contentType = "load_more") {
                     LoadMoreItem(
-                        itemCount = items.size,
                         isLoading = favorites.items.isLoadingMore,
                         onLoadMore = actions.onLoadMoreFavoriteItems,
                     )
@@ -270,9 +279,38 @@ private fun <T> ProfileListPane(
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    hasMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    isRefreshing: Boolean = false,
+    onLoadMore: (() -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
     listContent: LazyListScope.(List<T>) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    val loadMoreGate = remember { LoadMoreGate() }
+    val effectiveHasMore = hasMore && state.items.isNotEmpty()
+    val currentHasMore by rememberUpdatedState(effectiveHasMore)
+    val currentIsLoadingMore by rememberUpdatedState(isLoadingMore)
+    val currentIsRefreshing by rememberUpdatedState(isRefreshing)
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+
+    LaunchedEffect(listState, loadMoreGate) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            LoadMoreLayout(
+                totalItems = layoutInfo.totalItemsCount,
+                lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                hasMore = currentHasMore,
+                isLoadingMore = currentIsLoadingMore,
+                isRefreshing = currentIsRefreshing,
+            )
+        }.collect { layout ->
+            if (loadMoreGate.update(layout)) {
+                currentOnLoadMore?.invoke()
+            }
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         if (header != null) {
             header()
@@ -303,6 +341,7 @@ private fun <T> ProfileListPane(
                 }
 
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = horizontalPadding,
@@ -538,16 +577,10 @@ private fun ProfileSkeletonRow(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun LoadMoreItem(
-    itemCount: Int,
     isLoading: Boolean,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LaunchedEffect(itemCount) {
-        if (!isLoading) {
-            onLoadMore()
-        }
-    }
     Box(
         modifier = modifier
             .fillMaxWidth()

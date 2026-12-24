@@ -2,11 +2,14 @@ package app.bilume.core.danmaku.ui
 
 /**
  * 文本布局缓存（docs/danmaku-engine.md §7、§8）：键为 `(content, fontSizePx)`，LRU 上限
- * [maxEntries]（默认 1500），每帧最多新测量 [defaultMaxNewPerFrame]（默认 12）条。
+ * [maxEntries]（默认 4096），每帧最多新测量 [defaultMaxNewPerFrame]（默认 12）条。
  *
  * 命中路径不分配键对象：按 content 字符串分桶，桶内顺序比较字号。颜色、透明度与阴影只在
  * 绘制参数中传入，不进入键。未命中且本帧预算耗尽时返回 null，调用方本帧跳过该条、
  * 下一帧重试。
+ *
+ * 内存预算：单条布局只保留文本排版结果（不含位图），约 0.5–1.5KB；4096 条上限约
+ * 2–6MB，覆盖 300 活跃条目 + 整段预热窗口，单段 6000 条时不会无限增长。
  *
  * 非线程安全，只在绘制线程调用。
  */
@@ -24,10 +27,10 @@ class DanmakuLayoutCache<T : Any>(
     val size: Int
         get() = entryCount
 
-    /** 每帧开始时调用，重置本帧新测量预算；[maxNewPerFrame] 缺省为构造值。 */
+    /** 每帧开始时调用，重置本帧新测量预算；[maxNewPerFrame] 缺省为构造值，超出时按构造值封顶。 */
     fun beginFrame(maxNewPerFrame: Int = defaultMaxNewPerFrame) {
         measuredThisFrame = 0
-        frameBudget = maxNewPerFrame.coerceAtLeast(0)
+        frameBudget = minOf(defaultMaxNewPerFrame.coerceAtLeast(0), maxNewPerFrame.coerceAtLeast(0))
     }
 
     /**
@@ -116,7 +119,8 @@ class DanmakuLayoutCache<T : Any>(
     }
 
     companion object {
-        const val DEFAULT_MAX_ENTRIES = 1500
+        /** 默认容量：覆盖 300 活跃条目与整段 6000 条的预热窗口，上限约 2–6MB 排版数据。 */
+        const val DEFAULT_MAX_ENTRIES = 4096
         const val DEFAULT_MAX_NEW_PER_FRAME = 12
         private const val MIN_FONT_SIZE_PX = 1f
     }

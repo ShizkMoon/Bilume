@@ -97,6 +97,13 @@ internal fun dynamicItemIndexForVisiblePosition(
 }
 
 /**
+ * Lazy-list key for a dynamic item. Items without a server id fall back to the list index so
+ * duplicate content cannot collide on the same hashCode key.
+ */
+internal fun dynamicItemKey(index: Int, item: DynamicItem): String =
+    item.id.ifBlank { "dynamic-$index-${item.hashCode()}" }
+
+/**
  * Public entry point of the dynamics feature.
  *
  * Collects [DynamicViewModel.uiState], shows [DynamicEffect]s as snackbars (or invokes
@@ -325,9 +332,7 @@ private fun DynamicFeedList(
             }
             itemsIndexed(
                 items = state.items,
-                key = { _, card ->
-                    card.item.id.ifBlank { "dynamic-${card.item.hashCode()}" }
-                },
+                key = { index, card -> dynamicItemKey(index, card.item) },
                 contentType = { _, card -> card.item::class.simpleName ?: "dynamic" },
             ) { index, card ->
                 DynamicCard(
