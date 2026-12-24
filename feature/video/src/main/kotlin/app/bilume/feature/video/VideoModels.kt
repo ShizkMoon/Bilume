@@ -191,33 +191,59 @@ fun mergePendingDanmaku(
     nowMs: Long,
 ): Map<Int, List<Danmaku>> {
     if (pending.isEmpty()) return segments
-    val result = HashMap<Int, MutableList<Danmaku>>(segments.size + 1)
-    segments.forEach { (index, items) -> result[index] = items.toMutableList() }
+    val pendingBySegment = HashMap<Int, MutableList<PendingDanmaku>>()
     for (item in pending) {
         if (nowMs >= item.expiresAtMs) continue
         val segmentIndex = (item.progressMs.coerceAtLeast(0) / DanmakuProtocolConfig.SEGMENT_DURATION_MS).toInt()
-        val list = result.getOrPut(segmentIndex) { mutableListOf() }
-        val alreadyOnServer = list.any { server ->
+        pendingBySegment.getOrPut(segmentIndex) { mutableListOf() } += item
+    }
+    if (pendingBySegment.isEmpty()) return segments
+    var result: HashMap<Int, List<Danmaku>>? = null
+    for ((segmentIndex, pendingItems) in pendingBySegment) {
+        val original = segments[segmentIndex] ?: emptyList()
+        val merged = mergePendingIntoSegment(original, pendingItems)
+        if (merged !== original) {
+            var updated = result
+            if (updated == null) {
+                updated = HashMap(segments.size + pendingBySegment.size)
+                updated.putAll(segments)
+                result = updated
+            }
+            updated[segmentIndex] = merged
+        }
+    }
+    return result ?: segments
+}
+
+private fun mergePendingIntoSegment(
+    original: List<Danmaku>,
+    pending: List<PendingDanmaku>,
+): List<Danmaku> {
+    var merged: MutableList<Danmaku>? = null
+    for (item in pending) {
+        val current = merged ?: original
+        val alreadyOnServer = current.any { server ->
             server.id > 0L &&
                 server.content == item.content &&
                 server.mode == item.mode &&
                 abs(server.progressMs - item.progressMs) <= DANMAKU_RECONCILE_WINDOW_MS
         }
         if (alreadyOnServer) continue
-        if (list.none { it.id == item.localId }) {
-            list += Danmaku(
+        if (current.none { it.id == item.localId }) {
+            val target = merged ?: original.toMutableList()
+            target += Danmaku(
                 id = item.localId,
                 progressMs = item.progressMs,
                 mode = item.mode,
                 content = item.content,
                 ctimeSec = item.createdAtMs / 1000L,
             )
+            merged = target
         }
     }
-    result.values.forEach { list ->
-        list.sortWith(compareBy({ it.progressMs }, { it.id }))
-    }
-    return result
+    val added = merged ?: return original
+    added.sortWith(compareBy({ it.progressMs }, { it.id }))
+    return added
 }
 
 private const val DANMAKU_RECONCILE_WINDOW_MS = 1_000

@@ -22,6 +22,9 @@ object DanmakuProtocolConfig {
     /** 单个字符串字段上限（32KB）。 */
     const val MAX_STRING_BYTES: Int = 32 * 1024
 
+    /** 显示层单条弹幕最大码点数；超出部分在入队前裁剪，仅影响测量与绘制。 */
+    const val MAX_DISPLAY_CODE_POINTS: Int = 200
+
     /** 分段内存 LRU 容量（段数）。 */
     const val SEGMENT_LRU_CAPACITY: Int = 8
 

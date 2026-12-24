@@ -1,6 +1,5 @@
 package app.bilume.feature.bangumi
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,12 +28,13 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,15 +63,13 @@ import kotlinx.coroutines.flow.filter
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.FollowedAnime
-import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeIcon
-import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeState
-import app.bilume.core.designsystem.BilumeTopAppBar
+import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.model.AnimeSubject
@@ -134,6 +133,7 @@ fun AnimeHomeScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AnimeHomeContent(
     state: AnimeHomeUiState,
@@ -169,14 +169,19 @@ internal fun AnimeHomeContent(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            BilumeTopAppBar(
-                title = "番剧",
+            CenterAlignedTopAppBar(
+                title = { Text("番剧") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
                 actions = {
-                    BilumeIconButton(
-                        icon = BilumeIcons.Tune,
-                        contentDescription = "番剧源与弹幕",
-                        onClick = onOpenSources,
-                    )
+                    IconButton(onClick = onOpenSources) {
+                        Icon(
+                            imageVector = BilumeIcons.Tune,
+                            contentDescription = "番剧源与弹幕",
+                        )
+                    }
                 },
             )
         },
@@ -314,22 +319,24 @@ private fun AnimeSearchField(
         },
         trailingIcon = if (query.isNotEmpty()) {
             {
-                BilumeIconButton(
-                    icon = BilumeIcons.Close,
-                    contentDescription = "清空搜索",
-                    onClick = onClearQuery,
-                )
+                IconButton(onClick = onClearQuery) {
+                    Icon(
+                        imageVector = BilumeIcons.Close,
+                        contentDescription = "清空搜索",
+                    )
+                }
             }
         } else {
             null
         },
         singleLine = true,
-        shape = RoundedCornerShape(28.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            focusedBorderColor = Color.Transparent,
-            unfocusedBorderColor = Color.Transparent,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
             cursorColor = MaterialTheme.colorScheme.primary,
         ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -407,21 +414,17 @@ private fun AnimeSearchContent(
         AnimeSearchPhase.Empty -> Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 32.dp),
-            contentAlignment = Alignment.Center,
+                .padding(horizontal = horizontalPadding, vertical = 12.dp),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "没有找到相关番剧",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(8.dp))
-                TextButton(onClick = onClearQuery) {
-                    Text("清空搜索")
-                }
-            }
+            BilumeInlineStateMessage(
+                state = BilumeState.Empty(
+                    title = "没有找到相关番剧",
+                    description = "换个关键词，或清空当前搜索",
+                    actionLabel = "清空搜索",
+                ),
+                onRetry = onClearQuery,
+            )
         }
 
         is AnimeSearchPhase.Error -> Box(
@@ -473,23 +476,20 @@ private fun AnimeSearchContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp),
+                                .padding(horizontal = horizontalPadding, vertical = 12.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (phase.loadingMore) {
                                 BilumeLoading()
                             } else {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = phase.loadMoreError ?: "加载失败",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    TextButton(onClick = { onLoadMore?.invoke() }) {
-                                        Text("重试")
-                                    }
-                                }
+                                BilumeInlineStateMessage(
+                                    state = BilumeState.Error(
+                                        title = "加载更多失败",
+                                        description = phase.loadMoreError ?: "请稍后重试",
+                                        canRetry = true,
+                                    ),
+                                    onRetry = onLoadMore,
+                                )
                             }
                         }
                     }
@@ -512,7 +512,7 @@ private fun AnimeSubjectRowSkeleton(
     ) {
         BilumeSkeleton(
             modifier = Modifier.size(AnimeSearchCoverWidth, AnimeSearchCoverHeight),
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
         )
         Spacer(Modifier.width(12.dp))
         Column(
@@ -523,19 +523,19 @@ private fun AnimeSubjectRowSkeleton(
                 modifier = Modifier
                     .fillMaxWidth(if (key % 2 == 0) 0.72f else 0.6f)
                     .height(18.dp),
-                shape = RoundedCornerShape(4.dp),
+                shape = MaterialTheme.shapes.extraSmall,
             )
             BilumeSkeleton(
                 modifier = Modifier
                     .fillMaxWidth(0.45f)
                     .height(12.dp),
-                shape = RoundedCornerShape(4.dp),
+                shape = MaterialTheme.shapes.extraSmall,
             )
             BilumeSkeleton(
                 modifier = Modifier
                     .fillMaxWidth(0.64f)
                     .height(12.dp),
-                shape = RoundedCornerShape(4.dp),
+                shape = MaterialTheme.shapes.extraSmall,
             )
         }
     }
@@ -662,6 +662,7 @@ private fun BangumiDiscoverBody(
             phase = calendarPhase,
             horizontalPadding = horizontalPadding,
             onOpenDetail = onOpenDetail,
+            onRetryCalendar = onRetryCalendar,
         )
     }
 }
@@ -770,47 +771,16 @@ private fun EmbyConfigPrompt(
             .padding(horizontal = maxOf(horizontalPadding, 24.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.widthIn(max = 360.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                BilumeIcon(
-                    icon = BilumeIcons.OndemandVideo,
-                    contentDescription = null,
-                    size = 28.dp,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text = "连接你的 Emby 媒体库",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "配置服务器地址与 API Key 后，即可在这里浏览和播放自建媒体库。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(24.dp))
-            BilumeButton(
-                text = "配置 Emby",
-                onClick = onOpenSources,
-                modifier = Modifier.widthIn(min = 160.dp),
-            )
-        }
+        BilumeStateMessage(
+            state = BilumeState.Empty(
+                title = "连接你的 Emby 媒体库",
+                description = "配置服务器地址与 API Key 后，即可在这里浏览自建媒体库。",
+                icon = BilumeIcons.OndemandVideo,
+                actionLabel = "配置 Emby",
+            ),
+            onRetry = onOpenSources,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -905,23 +875,20 @@ private fun PagedSubjectGrid(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
+                                    .padding(horizontal = horizontalPadding, vertical = 12.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (phase.loadingMore) {
                                     BilumeLoading()
                                 } else {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = phase.loadMoreError ?: "加载失败",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                            textAlign = TextAlign.Center,
-                                        )
-                                        TextButton(onClick = onLoadMore) {
-                                            Text("重试")
-                                        }
-                                    }
+                                    BilumeInlineStateMessage(
+                                        state = BilumeState.Error(
+                                            title = "加载更多失败",
+                                            description = phase.loadMoreError ?: "请稍后重试",
+                                            canRetry = true,
+                                        ),
+                                        onRetry = onLoadMore,
+                                    )
                                 }
                             }
                         }
@@ -939,7 +906,7 @@ private fun AnimeGridCard(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
@@ -950,7 +917,7 @@ private fun AnimeGridCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(136f / 188f),
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -1120,21 +1087,21 @@ private fun DiscoverSkeleton(horizontalPadding: Dp) {
                         modifier = Modifier
                             .width(136.dp)
                             .height(188.dp),
-                        shape = RoundedCornerShape(28.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
                     )
                     Spacer(Modifier.height(8.dp))
                     BilumeSkeleton(
                         modifier = Modifier
                             .fillMaxWidth(if (index % 2 == 0) 0.9f else 0.72f)
                             .height(16.dp),
-                        shape = RoundedCornerShape(4.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                     )
                     Spacer(Modifier.height(6.dp))
                     BilumeSkeleton(
                         modifier = Modifier
                             .fillMaxWidth(0.55f)
                             .height(12.dp),
-                        shape = RoundedCornerShape(4.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                     )
                 }
             }
@@ -1147,6 +1114,7 @@ private fun DiscoverContent(
     phase: AnimeCalendarPhase.Success,
     horizontalPadding: Dp,
     onOpenDetail: (Long) -> Unit,
+    onRetryCalendar: () -> Unit,
 ) {
     val todayDay = phase.days.firstOrNull { it.weekday == phase.todayWeekday }
     val todaySubjects = todayDay?.subjects.orEmpty()
@@ -1178,6 +1146,25 @@ private fun DiscoverContent(
         )
         .take(40)
 
+    if (allSubjects.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = horizontalPadding, vertical = 12.dp),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            BilumeInlineStateMessage(
+                state = BilumeState.Empty(
+                    title = "暂无放送内容",
+                    description = "重新加载，或切换来源看看热门番剧",
+                    actionLabel = "重新加载",
+                ),
+                onRetry = onRetryCalendar,
+            )
+        }
+        return
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 32.dp),
@@ -1189,16 +1176,7 @@ private fun DiscoverContent(
                 modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp),
             )
         }
-        if (shelfSubjects.isEmpty()) {
-            item(key = "shelf_empty") {
-                Text(
-                    text = "暂无放送信息",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp),
-                )
-            }
-        } else {
+        if (shelfSubjects.isNotEmpty()) {
             item(key = "shelf") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = horizontalPadding),
@@ -1224,25 +1202,14 @@ private fun DiscoverContent(
                 ),
             )
         }
-        if (allSubjects.isEmpty()) {
-            item(key = "all_empty") {
-                Text(
-                    text = "暂无番剧",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp),
-                )
-            }
-        } else {
-            items(allSubjects, key = { it.id }) { subject ->
-                AnimeSubjectRow(
-                    subject = subject,
-                    onClick = { onOpenDetail(subject.id) },
-                    modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
-                    coverWidth = AnimeListCoverWidth,
-                    coverHeight = AnimeListCoverHeight,
-                )
-            }
+        items(allSubjects, key = { it.id }) { subject ->
+            AnimeSubjectRow(
+                subject = subject,
+                onClick = { onOpenDetail(subject.id) },
+                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
+                coverWidth = AnimeListCoverWidth,
+                coverHeight = AnimeListCoverHeight,
+            )
         }
     }
 }
@@ -1256,7 +1223,7 @@ private fun AnimeShelfCard(
     Surface(
         onClick = onClick,
         modifier = modifier.width(136.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
@@ -1267,7 +1234,7 @@ private fun AnimeShelfCard(
                 modifier = Modifier
                     .width(136.dp)
                     .height(188.dp),
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -1309,46 +1276,19 @@ private fun FollowTab(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(80.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BilumeIcon(
-                        icon = BilumeIcons.FavoriteBorder,
-                        contentDescription = null,
-                        size = 36.dp,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = "还没有追番",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "在番剧详情点追番，这里会出现进度",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(24.dp))
-                BilumeButton(
-                    text = "去发现",
-                    onClick = onDiscover,
-                )
-            }
+            BilumeStateMessage(
+                state = BilumeState.Empty(
+                    title = "还没有追番",
+                    description = "在番剧详情点追番，这里会出现进度",
+                    icon = BilumeIcons.FavoriteBorder,
+                    actionLabel = "去发现",
+                ),
+                onRetry = onDiscover,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         return
     }
@@ -1391,7 +1331,7 @@ private fun FollowGridItem(
     Surface(
         onClick = onClick,
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
@@ -1402,7 +1342,7 @@ private fun FollowGridItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.75f),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -1537,7 +1477,7 @@ private fun AnimeSubjectRow(
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
@@ -1551,7 +1491,7 @@ private fun AnimeSubjectRow(
                 url = subject.coverUrl,
                 contentDescription = "${subject.displayTitle()}封面",
                 modifier = Modifier.size(coverWidth, coverHeight),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

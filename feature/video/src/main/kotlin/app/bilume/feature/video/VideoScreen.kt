@@ -4,7 +4,6 @@ import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.util.Rational
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
@@ -65,11 +64,13 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -77,6 +78,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import app.bilume.core.player.media3.DevicePlaybackCapabilities
+import app.bilume.core.player.media3.PlayerKeepScreenOn
+import app.bilume.core.player.media3.PlayerStatusBarIcons
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -257,9 +260,21 @@ fun VideoScreen(
                     }
                     viewModel.onLeave()
                 }
+                Lifecycle.Event.ON_STOP -> {
+                    if (activity?.isChangingConfigurations == true) {
+                        return@LifecycleEventObserver
+                    }
+                    if (pipEntering || activity?.isInPictureInPictureMode == true) {
+                        inPip = true
+                        return@LifecycleEventObserver
+                    }
+                    viewModel.onLeave()
+                }
                 Lifecycle.Event.ON_RESUME -> {
                     pipEntering = false
-                    inPip = activity?.isInPictureInPictureMode == true
+                    val pip = activity?.isInPictureInPictureMode == true
+                    inPip = pip
+                    if (!pip) viewModel.onEnter()
                 }
                 else -> Unit
             }
@@ -269,8 +284,13 @@ fun VideoScreen(
     }
 
     val screenActive by rememberUpdatedState(isActive)
-    LaunchedEffect(viewModel, isActive) {
-        if (!isActive) viewModel.onLeave()
+    val holdPlayback = !isActive && !inPip && !pipEntering
+    LaunchedEffect(viewModel, isActive, holdPlayback) {
+        if (isActive) {
+            viewModel.onEnter()
+        } else if (holdPlayback) {
+            viewModel.onLeave()
+        }
     }
     DisposableEffect(viewModel, activity, lifecycleOwner) {
         onDispose {
@@ -326,18 +346,22 @@ fun VideoScreen(
         }
     }
 
+    val view = LocalView.current
+    val keepScreenOnOwner = remember { Any() }
     val playing = playerState.isPlayingState()
-    DisposableEffect(window, playing) {
-        if (window != null) {
-            if (playing) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
+    DisposableEffect(view, isActive, playing) {
+        PlayerKeepScreenOn.update(view, keepScreenOnOwner, isActive && playing)
+        onDispose { PlayerKeepScreenOn.update(view, keepScreenOnOwner, false) }
+    }
+    val statusBarOwner = remember { Any() }
+    DisposableEffect(window, isActive) {
+        val activeWindow = window
+        if (activeWindow != null && isActive) {
+            PlayerStatusBarIcons.setWhiteIcons(activeWindow, statusBarOwner, whiteIcons = true)
         }
         onDispose {
-            if (window != null && playing) {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (activeWindow != null) {
+                PlayerStatusBarIcons.setWhiteIcons(activeWindow, statusBarOwner, whiteIcons = false)
             }
         }
     }
@@ -413,6 +437,13 @@ fun VideoScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
+        // 非全屏时状态栏位于播放器上沿之外，铺一层与视频舞台同色的底，避免浅色主题露出白条。
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(Color.Black),
+        )
         VideoPlayerHostLayout(
             normalMode = if (twoPane) VideoNormalLayoutMode.TwoPane else VideoNormalLayoutMode.SinglePane,
             immersive = immersive,
@@ -566,7 +597,7 @@ fun VideoScreen(
 ) {
     val viewModel: VideoViewModel = viewModel(
         key = "video:${route.bvid}:${route.cid ?: 0L}:${route.page}",
-        factory = VideoViewModel.factory(route, dependencies),
+        factory = VideoViewModel.factory(route, dependencies, initialActive = isActive),
     )
     VideoScreen(
         route = route,

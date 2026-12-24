@@ -1,5 +1,6 @@
 package app.bilume.core.danmaku.ui
 
+import app.bilume.core.danmaku.DanmakuDisplayLimits
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -133,6 +134,26 @@ class DanmakuLayoutCacheTest {
         assertNotNull(cache.getOrMeasure("b", 16f))
         assertNull(cache.getOrMeasure("c", 16f))
         assertEquals(2, measurer.calls)
+    }
+
+    @Test
+    fun `overlong content bypasses cache but still returns a measurement`() {
+        val measurer = FakeMeasurer()
+        val cache = DanmakuLayoutCache(measure = measurer::measure)
+        val longText = "x".repeat(DanmakuDisplayLimits.MAX_CONTENT_CODE_POINTS + 1)
+        cache.beginFrame()
+        val first = cache.getOrMeasure(longText, 16f)
+        assertNotNull(first)
+        assertEquals(0, cache.size)
+        cache.beginFrame()
+        cache.getOrMeasure(longText, 16f)
+        assertEquals(2, measurer.calls)
+        assertEquals(0, cache.size)
+
+        cache.getOrMeasure("ok", 16f)
+        cache.getOrMeasure("ok", 16f)
+        assertEquals(1, cache.size)
+        assertEquals(3, measurer.calls)
     }
 
     @Test

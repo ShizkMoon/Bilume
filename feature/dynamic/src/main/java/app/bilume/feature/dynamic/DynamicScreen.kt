@@ -29,11 +29,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,11 +64,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bilume.core.common.AppError
 import app.bilume.core.designsystem.BilumeCard
-import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
-import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.bilumeAnimateItem
 import app.bilume.core.designsystem.BilumeSkeleton
@@ -154,6 +157,7 @@ fun DynamicScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DynamicScreenContent(
     state: DynamicUiState,
@@ -180,15 +184,22 @@ internal fun DynamicScreenContent(
     BilumeSurface(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
-                BilumeMediumFlexibleTopAppBar(
-                    title = "动态",
+                CenterAlignedTopAppBar(
+                    title = { Text("动态") },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
                     actions = {
-                        BilumeIconButton(
-                            icon = BilumeIcons.Refresh,
-                            contentDescription = "刷新动态",
+                        IconButton(
                             onClick = onRefresh,
                             enabled = !state.refreshing && !state.loginRequired,
-                        )
+                        ) {
+                            Icon(
+                                imageVector = BilumeIcons.Refresh,
+                                contentDescription = "刷新动态",
+                            )
+                        }
                     },
                 )
                 Box(
@@ -539,18 +550,19 @@ private fun DynamicImageViewer(
                     onClick = dismiss,
                     onClickLabel = "关闭大图",
                 )
-                Surface(
+                FilledTonalIconButton(
+                    onClick = dismiss,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(BilumeSpacing.CompactGap),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    ),
                 ) {
-                    BilumeIconButton(
-                        icon = BilumeIcons.Close,
+                    Icon(
+                        imageVector = BilumeIcons.Close,
                         contentDescription = "关闭大图",
-                        onClick = dismiss,
                     )
                 }
             }

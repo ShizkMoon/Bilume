@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
 private data class SelectionSnapshot(
@@ -76,12 +77,13 @@ class VideoViewModel(
     private val deps: VideoDependencies,
     private val positionDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    initialActive: Boolean = true,
 ) : ViewModel() {
 
-    private val engine: PlayerEngine = deps.playerFactory.create()
+    private var engine: PlayerEngine = deps.playerFactory.create()
     val playerEngine: PlayerEngine get() = engine
 
-    private val controller = PlaybackController(
+    private fun createController(engine: PlayerEngine): PlaybackController = PlaybackController(
         engine = engine,
         resolver = deps.playbackResolver,
         history = deps.historyStore,
@@ -92,14 +94,18 @@ class VideoViewModel(
         config = deps.controllerConfig,
     )
 
+    private var controller: PlaybackController = createController(engine)
+
     private val subtitleController = SubtitleController()
     val subtitleState: StateFlow<SubtitleState> = subtitleController.state
 
     private val _uiState = MutableStateFlow(VideoUiState(bvid = initialRoute.bvid, isLoggedIn = deps.isLoggedIn.value))
     val uiState: StateFlow<VideoUiState> = _uiState.asStateFlow()
 
-    val playerState: StateFlow<PlayerState> = controller.state
-    val positionMs: StateFlow<Long> = controller.positionMs
+    private val _playerState = MutableStateFlow(controller.state.value)
+    val playerState: StateFlow<PlayerState> = _playerState.asStateFlow()
+    private val _positionMs = MutableStateFlow(controller.positionMs.value)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
     private val _danmakuPreferences = MutableStateFlow(DanmakuPreferences())
     val danmakuPreferences: StateFlow<DanmakuPreferences> = _danmakuPreferences.asStateFlow()
@@ -141,10 +147,24 @@ class VideoViewModel(
     private var marksJob: Job? = null
     private var danmakuCacheJob: Job? = null
     private var danmakuSendJob: Job? = null
+    private var danmakuRecomputeJob: Job? = null
     private var pendingExpiryJob: Job? = null
     private var danmakuSubmitJob: Job? = null
     private var sheetJob: Job? = null
     private var commentSendJob: Job? = null
+
+    // 当前播放运行时；离开页面时整体释放，回到页面时重建并恢复进度但不自动出声。
+    private var runtimeActive = initialActive
+    private var runtimeVersion = 0L
+    private var playerStateJob: Job? = null
+    private var subtitleJob: Job? = null
+    private var positionCollectorJob: Job? = null
+    private var desiredItem: PlaybackQueueItem? = null
+    private var resumeItem: PlaybackQueueItem? = null
+    private var resumePositionMs = 0L
+    private var requestedStartPositionMs = 0L
+    private var danmakuCid = 0L
+    private var lastDanmakuDurationMs = 0L
 
     private var sheetPager: VideoCommentPager? = null
     private var sheetBase: List<Comment> = emptyList()
@@ -175,7 +195,12 @@ class VideoViewModel(
     init {
         observePreferences()
         observeLogin()
-        observePlayerState()
+        if (runtimeActive) {
+            attachRuntimeCollectors()
+        } else {
+            controller.release()
+            _playerState.value = PlayerState.Released
+        }
         observeSubtitles()
         observeComments()
         observePosition()
@@ -244,22 +269,51 @@ class VideoViewModel(
         }
     }
 
-    private fun observePlayerState() {
-        viewModelScope.launch {
-            controller.state.collect { state ->
-                when (state) {
-                    is PlayerState.Ready -> pendingSelection = null
-                    is PlayerState.Error -> rollbackSelectionOnFailure()
-                    is PlayerState.Ended -> maybeAutoNext()
-                    else -> Unit
+    private fun attachRuntimeCollectors() {
+        playerStateJob?.cancel()
+        subtitleJob?.cancel()
+        positionCollectorJob?.cancel()
+        val version = ++runtimeVersion
+        val activeController = controller
+        playerStateJob = viewModelScope.launch {
+            activeController.state.collect { state ->
+                if (version != runtimeVersion || !runtimeActive || controller !== activeController) {
+                    return@collect
                 }
+                _playerState.value = state
+                handlePlayerState(state)
             }
         }
-        viewModelScope.launch {
-            controller.subtitles.collect { tracks ->
+        subtitleJob = viewModelScope.launch {
+            activeController.subtitles.collect { tracks ->
+                if (version != runtimeVersion || !runtimeActive || controller !== activeController) {
+                    return@collect
+                }
                 subtitleController.setTracks(tracks)
                 applySubtitlePreferences()
             }
+        }
+        positionCollectorJob = viewModelScope.launch {
+            activeController.positionMs.collect { position ->
+                if (version != runtimeVersion || !runtimeActive || controller !== activeController) {
+                    return@collect
+                }
+                _positionMs.value = position
+                val epoch = activePositionEpoch
+                if (epoch != 0L) {
+                    // 在位置发射的主线程上绑定会话版本，旧会话的位置事件不会拿到新版本号。
+                    positionSamples.tryEmit(PositionSample(epoch, position))
+                }
+            }
+        }
+    }
+
+    private fun handlePlayerState(state: PlayerState) {
+        when (state) {
+            is PlayerState.Ready -> pendingSelection = null
+            is PlayerState.Error -> rollbackSelectionOnFailure()
+            is PlayerState.Ended -> maybeAutoNext()
+            else -> Unit
         }
     }
 
@@ -313,15 +367,6 @@ class VideoViewModel(
     }
 
     private fun observePosition() {
-        viewModelScope.launch {
-            controller.positionMs.collect { position ->
-                val epoch = activePositionEpoch
-                if (epoch != 0L) {
-                    // 在位置发射的主线程上绑定会话版本，旧会话的位置事件不会拿到新版本号。
-                    positionSamples.tryEmit(PositionSample(epoch, position))
-                }
-            }
-        }
         viewModelScope.launch {
             positionSamples
                 .mapNotNull { sample -> reducePosition(sample) }
@@ -459,7 +504,7 @@ class VideoViewModel(
         relatedJob?.cancel()
         val switchingVideo = _uiState.value.bvid != bvid
         if (switchingVideo) {
-            engine.pause()
+            if (runtimeActive) engine.pause()
             resetPerItemState()
         }
         if (switchingVideo || _uiState.value.detail == null) {
@@ -492,7 +537,7 @@ class VideoViewModel(
                             detail = detail,
                             detailLoading = false,
                             detailError = null,
-                            related = detail.related,
+                            related = uniqueRelated(detail.related),
                             selectedCid = selectedPage.cid,
                             selectedPage = selectedPage.page,
                             actionState = videoDefaults(detail),
@@ -578,12 +623,23 @@ class VideoViewModel(
         }
         val durationMs = (page.durationSec.takeIf { it > 0L } ?: detail.durationSec) * 1000L
         val startPosition = resumePolicy.resumePosition(stored, durationMs)
+        lastDanmakuDurationMs = durationMs
+        if (!runtimeActive) {
+            desiredItem = item
+            resumeItem = item
+            resumePositionMs = startPosition
+            requestedStartPositionMs = startPosition
+            return
+        }
         loadItem(item, playWhenReady = _uiState.value.autoplay, startPositionMs = startPosition)
         startDanmakuForCid(cid, durationMs)
     }
 
     private fun loadItem(item: PlaybackQueueItem, playWhenReady: Boolean, startPositionMs: Long) {
+        if (!runtimeActive) return
         endedHandled = false
+        desiredItem = item
+        requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
         synchronized(positionLock) { autoSkipState = AutoSkipState() }
         val previous = controller.currentItem.value
         if (previous != null && previous.bvid == item.bvid && previous.cid == item.cid) {
@@ -593,15 +649,20 @@ class VideoViewModel(
         }
         // 每次加载都建立新的位置会话版本，之前排队的旧位置事件在新版本下直接失效。
         activatePositionSession()
+        val version = runtimeVersion
         // pause() 会同步发出 playWhenReady=false 的引擎状态；先让控制器消费该状态再发起新加载，
         // 避免旧状态覆盖本次的 playWhenReady。
         viewModelScope.launch {
-            controller.load(item, playWhenReady = playWhenReady, startPositionMs = startPositionMs)
-            controller.setSpeed(effectiveSpeed())
+            if (!runtimeActive || version != runtimeVersion) return@launch
+            val activeController = controller
+            activeController.load(item, playWhenReady = playWhenReady, startPositionMs = startPositionMs)
+            if (!runtimeActive || version != runtimeVersion || controller !== activeController) return@launch
+            activeController.setSpeed(effectiveSpeed())
         }
     }
 
     private fun reloadCurrentPreservingPosition() {
+        if (!runtimeActive) return
         invalidatePositionSession()
         val state = _uiState.value
         val detail = state.detail ?: return
@@ -623,14 +684,22 @@ class VideoViewModel(
     private fun resetPerItemState() {
         danmakuCacheJob?.cancel()
         danmakuSendJob?.cancel()
+        danmakuRecomputeJob?.cancel()
         pendingExpiryJob?.cancel()
         danmakuCacheJob = null
         danmakuSendJob = null
+        danmakuRecomputeJob = null
         pendingExpiryJob = null
         serverSegments = emptyMap()
         _danmakuSegments.value = emptyMap()
         _currentDanmakuSegment.value = 0
         _skippableMark.value = null
+        danmakuCid = 0L
+        lastDanmakuDurationMs = 0L
+        desiredItem = null
+        resumeItem = null
+        resumePositionMs = 0L
+        requestedStartPositionMs = 0L
         invalidatePositionSession()
         _danmakuSendState.value = DanmakuSendState(cid = _uiState.value.selectedCid)
         synchronized(positionLock) {
@@ -644,11 +713,16 @@ class VideoViewModel(
         subtitleController.setTracks(emptyList())
     }
 
-    private fun startDanmakuForCid(cid: Long, durationMs: Long) {
+    private fun startDanmakuForCid(cid: Long, durationMs: Long, startPositionMs: Long? = null) {
         danmakuCacheJob?.cancel()
         danmakuSendJob?.cancel()
+        danmakuRecomputeJob?.cancel()
         pendingExpiryJob?.cancel()
-        _currentDanmakuSegment.value = DanmakuProtocolConfig.segmentIndexAt(engine.currentPositionMs().coerceAtLeast(0L))
+        danmakuCid = cid
+        lastDanmakuDurationMs = durationMs
+        val position = startPositionMs?.coerceAtLeast(0L)
+            ?: engine.currentPositionMs().coerceAtLeast(0L)
+        _currentDanmakuSegment.value = DanmakuProtocolConfig.segmentIndexAt(position)
         _danmakuSendState.value = DanmakuSendState(cid = cid)
         danmakuSendJob = viewModelScope.launch {
             deps.danmakuSend.observeState(cid).collect { state ->
@@ -668,18 +742,29 @@ class VideoViewModel(
             }
         }
         viewModelScope.launch {
-            deps.danmaku.prefetch(cid, engine.currentPositionMs().coerceAtLeast(0L), durationMs, effectiveSpeed())
+            deps.danmaku.prefetch(cid, position, durationMs, effectiveSpeed())
         }
     }
 
     private fun recomputeDanmakuSegments() {
+        if (!runtimeActive) return
         val cid = _uiState.value.selectedCid
         if (cid <= 0L) return
-        _danmakuSegments.value = mergePendingDanmaku(
-            segments = serverSegments,
-            pending = _danmakuSendState.value.pending,
-            nowMs = deps.clockMs(),
-        )
+        val segments = serverSegments
+        val pending = _danmakuSendState.value.pending
+        val nowMs = deps.clockMs()
+        danmakuRecomputeJob?.cancel()
+        danmakuRecomputeJob = viewModelScope.launch {
+            val merged = withContext(positionDispatcher) {
+                mergePendingDanmaku(
+                    segments = segments,
+                    pending = pending,
+                    nowMs = nowMs,
+                )
+            }
+            if (!runtimeActive || _uiState.value.selectedCid != cid) return@launch
+            _danmakuSegments.value = merged
+        }
     }
 
     private fun schedulePendingExpiry(state: DanmakuSendState) {
@@ -795,6 +880,7 @@ class VideoViewModel(
     // ---- 播放控制 ----
 
     fun togglePlayPause() {
+        if (!runtimeActive) return
         when (val state = controller.state.value) {
             is PlayerState.Ended -> replay()
             is PlayerState.Ready -> if (state.isPlaying) controller.pause() else controller.play()
@@ -803,11 +889,16 @@ class VideoViewModel(
         }
     }
 
-    fun play() = controller.play()
+    fun play() {
+        if (runtimeActive) controller.play()
+    }
 
-    fun pause() = controller.pause()
+    fun pause() {
+        if (runtimeActive) controller.pause()
+    }
 
     fun seekTo(positionMs: Long) {
+        if (!runtimeActive) return
         val state = controller.state.value
         val item = controller.currentItem.value
         if (state is PlayerState.Ended && item != null) {
@@ -818,6 +909,7 @@ class VideoViewModel(
     }
 
     fun replay() {
+        if (!runtimeActive) return
         val item = controller.currentItem.value ?: return
         loadItem(item, playWhenReady = true, startPositionMs = 0L)
     }
@@ -826,6 +918,9 @@ class VideoViewModel(
         val state = _uiState.value
         if (state.detail == null && state.detailError != null) {
             loadDetail(state.bvid, state.selectedCid.takeIf { it > 0L }, state.selectedPage, force = true)
+        } else if (!runtimeActive) {
+            // 离屏期间保持可恢复状态，回到页面时由 onEnter 处理。
+            return
         } else if (controller.currentItem.value == null) {
             // 首次解析失败（如 -101/-111 需要登录）时控制器尚未持有条目，重新走一次加载流程。
             reloadCurrentPreservingPosition()
@@ -852,7 +947,11 @@ class VideoViewModel(
                 is AppResult.Success -> {
                     val detail = result.value
                     _uiState.update { state ->
-                        if (state.bvid == bvid) state.copy(related = detail.related) else state
+                        if (state.bvid == bvid) {
+                            state.copy(related = uniqueRelated(detail.related))
+                        } else {
+                            state
+                        }
                     }
                 }
                 is AppResult.Failure -> {
@@ -869,7 +968,7 @@ class VideoViewModel(
         speedInitialized = true
         _uiState.update { it.copy(speed = safe) }
         if (!_uiState.value.temporarySpeed) {
-            controller.setSpeed(safe)
+            if (runtimeActive) controller.setSpeed(safe)
             if (preferences.playback.rememberSpeed) {
                 viewModelScope.launch {
                     deps.settings.updatePlayback { it.copy(lastSpeed = safe) }
@@ -881,13 +980,13 @@ class VideoViewModel(
     fun beginTemporarySpeed() {
         if (_uiState.value.temporarySpeed) return
         _uiState.update { it.copy(temporarySpeed = true) }
-        controller.setSpeed(TEMPORARY_SPEED)
+        if (runtimeActive) controller.setSpeed(TEMPORARY_SPEED)
     }
 
     fun endTemporarySpeed() {
         if (!_uiState.value.temporarySpeed) return
         _uiState.update { it.copy(temporarySpeed = false) }
-        controller.setSpeed(_uiState.value.speed)
+        if (runtimeActive) controller.setSpeed(_uiState.value.speed)
     }
 
     fun selectQuality(quality: VideoQuality) {
@@ -1015,10 +1114,86 @@ class VideoViewModel(
         }
     }
 
-    /** 离开页面（返回/停止）：立即暂停并补报进度。 */
+    /**
+     * 离开页面（返回/停止/被新播放页覆盖）：释放引擎与解码器，只保留可恢复条目与进度。
+     *
+     * 释放前 [PlaybackController.release] 会补报一次进度；返回时由 [onEnter] 重建运行时并停在原进度。
+     */
     fun onLeave() {
-        controller.pause()
+        if (!runtimeActive) return
+        runtimeActive = false
+        val loaded = controller.currentItem.value
+        val fallback = desiredItem ?: currentItemFromUi()
+        val item = loaded ?: fallback
+        val position = if (loaded != null) {
+            engine.currentPositionMs().coerceAtLeast(0L)
+        } else {
+            requestedStartPositionMs.coerceAtLeast(0L)
+        }
+        if (item != null) {
+            resumeItem = item
+            resumePositionMs = position
+        }
+        if (lastDanmakuDurationMs <= 0L) {
+            lastDanmakuDurationMs = currentDurationMs()
+        }
+        invalidatePositionSession()
+        runtimeVersion++
+        playerStateJob?.cancel()
+        subtitleJob?.cancel()
+        positionCollectorJob?.cancel()
+        playerStateJob = null
+        subtitleJob = null
+        positionCollectorJob = null
+        controller.release()
+        _playerState.value = PlayerState.Released
+        _positionMs.value = position
     }
+
+    /** 回到当前播放页：重建引擎并加载上次条目，停在原进度等待用户恢复播放。 */
+    fun onEnter() {
+        if (runtimeActive) return
+        runtimeActive = true
+        engine = deps.playerFactory.create()
+        controller = createController(engine)
+        _playerState.value = controller.state.value
+        attachRuntimeCollectors()
+        val item = resumeItem ?: currentItemFromUi()
+        if (item != null) {
+            val position = resumePositionMs.coerceAtLeast(0L)
+            resumeItem = item
+            loadItem(item, playWhenReady = false, startPositionMs = position)
+            val duration = lastDanmakuDurationMs.takeIf { it > 0L } ?: currentDurationMs()
+            if (danmakuCid != item.cid) {
+                startDanmakuForCid(item.cid, duration, startPositionMs = position)
+            } else {
+                _currentDanmakuSegment.value = DanmakuProtocolConfig.segmentIndexAt(position)
+                recomputeDanmakuSegments()
+            }
+        }
+    }
+
+    private fun currentItemFromUi(): PlaybackQueueItem? {
+        val state = _uiState.value
+        val detail = state.detail ?: return null
+        val page = currentPage(detail, state) ?: return null
+        if (page.cid <= 0L) return null
+        return PlaybackQueueItem(
+            bvid = detail.bvid,
+            cid = page.cid,
+            qn = state.selectedQuality.qn,
+            title = pageTitle(detail, page),
+        )
+    }
+
+    private fun currentDurationMs(): Long {
+        val state = _uiState.value
+        val detail = state.detail
+        val page = detail?.let { currentPage(it, state) }
+        return (page?.durationSec?.takeIf { it > 0L } ?: detail?.durationSec ?: 0L) * 1000L
+    }
+
+    private fun uniqueRelated(items: List<VideoSummary>): List<VideoSummary> = items.distinctBy { it.bvid }
 
     // ---- 字幕 ----
 
@@ -1100,7 +1275,8 @@ class VideoViewModel(
     fun updateDanmakuDraft(content: String, mode: DanmakuMode) {
         val cid = _uiState.value.selectedCid
         if (cid <= 0L) return
-        deps.danmakuSend.updateDraft(cid, content, engine.currentPositionMs().coerceAtLeast(0L).toInt(), mode)
+        val position = if (runtimeActive) engine.currentPositionMs() else resumePositionMs
+        deps.danmakuSend.updateDraft(cid, content, position.coerceAtLeast(0L).toInt(), mode)
     }
 
     fun clearDanmakuDraft() {
@@ -1108,26 +1284,14 @@ class VideoViewModel(
         if (cid > 0L) deps.danmakuSend.clearDraft(cid)
     }
 
+    /**
+     * 弹幕发送端点尚未开放（T26 契约未冻结），入口层统一禁用并给出简短提示。
+     * 不发起网络请求，也不影响已有弹幕的读取与显示。
+     */
     fun sendDanmaku(content: String, mode: DanmakuMode) {
         val cid = _uiState.value.selectedCid
         if (cid <= 0L) return
-        val text = content.trim()
-        if (text.isEmpty()) return
-        val progressMs = engine.currentPositionMs().coerceAtLeast(0L).toInt()
-        deps.danmakuSend.updateDraft(cid, text, progressMs, mode)
-        if (danmakuSubmitJob?.isActive == true) return
-        danmakuSubmitJob = viewModelScope.launch {
-            when (val result = deps.danmakuSend.submit(cid, text, progressMs, mode)) {
-                is AppResult.Success -> emitMessage("弹幕已发送")
-                is AppResult.Failure -> {
-                    if (result.error.isLoginRelated()) {
-                        emitLoginRequest()
-                    } else {
-                        emitMessage("弹幕发送暂不可用，草稿已保留")
-                    }
-                }
-            }
-        }
+        emitMessage("弹幕发送暂不可用")
     }
 
     // ---- 时间轴 ----
@@ -1433,11 +1597,18 @@ class VideoViewModel(
         marksJob?.cancel()
         danmakuCacheJob?.cancel()
         danmakuSendJob?.cancel()
+        danmakuRecomputeJob?.cancel()
         pendingExpiryJob?.cancel()
         danmakuSubmitJob?.cancel()
         sheetJob?.cancel()
         commentSendJob?.cancel()
+        playerStateJob?.cancel()
+        subtitleJob?.cancel()
+        positionCollectorJob?.cancel()
+        runtimeVersion++
+        runtimeActive = false
         controller.release()
+        _playerState.value = PlayerState.Released
         super.onCleared()
     }
 
@@ -1449,14 +1620,24 @@ class VideoViewModel(
         private const val ACTION_FOLLOW = "follow"
         private const val ACTION_FORWARD = "forward"
 
-        fun factory(route: VideoRoute, dependencies: VideoDependencies): ViewModelProvider.Factory =
+        fun factory(
+            route: VideoRoute,
+            dependencies: VideoDependencies,
+            initialActive: Boolean = true,
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    createVideoViewModel(modelClass, route, dependencies, SavedStateHandle())
+                    createVideoViewModel(modelClass, route, dependencies, SavedStateHandle(), initialActive)
 
                 override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
-                    createVideoViewModel(modelClass, route, dependencies, extras.createSavedStateHandle())
+                    createVideoViewModel(
+                        modelClass,
+                        route,
+                        dependencies,
+                        extras.createSavedStateHandle(),
+                        initialActive,
+                    )
             }
     }
 }
@@ -1472,6 +1653,7 @@ private fun <T : ViewModel> createVideoViewModel(
     route: VideoRoute,
     dependencies: VideoDependencies,
     savedStateHandle: SavedStateHandle,
+    initialActive: Boolean,
 ): T {
     require(modelClass.isAssignableFrom(VideoViewModel::class.java)) {
         "Unknown ViewModel class: ${modelClass.name}"
@@ -1480,6 +1662,7 @@ private fun <T : ViewModel> createVideoViewModel(
         initialRoute = route,
         deps = dependencies,
         savedStateHandle = savedStateHandle,
+        initialActive = initialActive,
     ) as T
 }
 

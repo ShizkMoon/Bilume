@@ -44,11 +44,11 @@ interface AuthRepository {
 
     // ---- 扫码登录（AUTH-01） ----
 
-    /** 申请二维码；成功返回二维码 URL 与轮询 key。 */
-    suspend fun requestQrLogin(): AppResult<QrLoginTicket>
+    /** 申请二维码；[mode] 默认网页协议，TV 模式走 App 签名接口。 */
+    suspend fun requestQrLogin(mode: QrLoginMode = QrLoginMode.Web): AppResult<QrLoginTicket>
 
     /** 轮询一次扫码状态；code 0 且 Cookie/nav 校验成功时返回 [QrLoginState.Confirmed] 并落盘会话。 */
-    suspend fun pollQrLogin(key: String): QrLoginState
+    suspend fun pollQrLogin(key: String, mode: QrLoginMode = QrLoginMode.Web): QrLoginState
 
     /**
      * 按 [pollIntervalMs] 轮询直到 Confirmed/Expired/Error 或 [timeoutMs] 超时。
@@ -69,11 +69,9 @@ interface AuthRepository {
     suspend fun getCaptcha(): AppResult<CaptchaInfo>
 
     /**
-     * 密码登录。未传 [geetest] 时先取 captcha 并通过 [GeetestSolver] 求解；
-     * 极验不可用返回 [AuthError.CaptchaRequired]，不提交登录。
-     *
-     * 取 `/web/key` 后交给 BiliApi.passwordLogin（内部用 PasswordCrypto 加密 hash+密码）。
-     * `data.status != 0`（风控）映射为 [AuthErrorKind.RiskChallenge] 的 [AuthError.TypedError]，不保存会话。
+     * 密码登录。未传 [geetest] 时走 App 端 `oauth2/login`（空验证码首试，不依赖极验求解器）；
+     * 传入 [geetest] 时保留网页端登录。`data.status != 0`（风控）返回
+     * [AuthErrorKind.RiskChallenge] 的 [AuthError.TypedError]（含 `riskUrl`），不保存会话。
      */
     suspend fun loginByPassword(
         username: String,

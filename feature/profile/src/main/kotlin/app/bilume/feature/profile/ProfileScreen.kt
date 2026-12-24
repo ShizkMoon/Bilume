@@ -2,6 +2,7 @@
 
 package app.bilume.feature.profile
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -23,8 +23,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -46,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -60,7 +64,7 @@ import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
-import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
+import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
@@ -243,7 +247,7 @@ private fun ProfileTopAppBar(
     actions: ProfileActions,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    BilumeMediumFlexibleTopAppBar(
+    BilumeTopAppBar(
         title = "我的",
         actions = {
             if (showActions) {
@@ -310,10 +314,7 @@ private fun GuestContent(
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.SectionGap),
         ) {
             GuestAccountCard(onLogin = actions.onLogin)
-            GuestServices(
-                onLogin = actions.onLogin,
-                onOpenSettings = actions.onOpenSettings,
-            )
+            GuestServices(onLogin = actions.onLogin)
             Text(
                 text = "登录会话加密保存在本机；Bilume 不集成分析或广告 SDK。",
                 style = MaterialTheme.typography.bodySmall,
@@ -387,110 +388,74 @@ private fun GuestAccountCard(onLogin: () -> Unit) {
 @Composable
 private fun GuestServices(
     onLogin: () -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap)) {
+    Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
         Text(
             text = "我的服务",
             style = MaterialTheme.typography.titleMediumEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(horizontal = BilumeSpacing.FineGap),
         )
-        Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-            ) {
-                GuestServiceCard(
-                    label = "观看历史",
-                    icon = BilumeIcons.History,
-                    onClick = onLogin,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
-                GuestServiceCard(
-                    label = "我的收藏",
-                    icon = BilumeIcons.Favorite,
-                    onClick = onLogin,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-            ) {
-                GuestServiceCard(
-                    label = "稍后再看",
-                    icon = BilumeIcons.Bookmark,
-                    onClick = onLogin,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
-                GuestServiceCard(
-                    label = "设置",
-                    icon = BilumeIcons.Settings,
-                    onClick = onOpenSettings,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
-            }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.largeIncreased,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        ) {
+            GuestServiceRow(
+                label = "观看历史",
+                icon = BilumeIcons.History,
+                onClick = onLogin,
+            )
+            GuestServiceRow(
+                label = "我的收藏",
+                icon = BilumeIcons.Favorite,
+                onClick = onLogin,
+            )
+            GuestServiceRow(
+                label = "稍后再看",
+                icon = BilumeIcons.Bookmark,
+                onClick = onLogin,
+            )
         }
     }
 }
 
 @Composable
-private fun GuestServiceCard(
+private fun GuestServiceRow(
     label: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    BilumeCard(
-        modifier = modifier,
-        onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.largeIncreased,
-        contentPadding = PaddingValues(BilumeSpacing.CardPadding),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BilumeIcon(
-                        icon = icon,
-                        contentDescription = null,
-                        size = 22.dp,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(BilumeSpacing.CompactGap))
+    ListItem(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick),
+        leadingContent = {
+            BilumeIcon(
+                icon = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        headlineContent = {
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmallEmphasized,
+                style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-        }
-    }
+        },
+        trailingContent = {
+            BilumeIcon(
+                icon = BilumeIcons.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
 }
 
 @Composable
@@ -600,23 +565,41 @@ private fun ExpandedLoggedInContent(
                     selectedTab = state.selectedTab,
                     onTabSelected = actions.onTabSelected,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
-                    BilumeButton(
-                        text = "设置",
-                        onClick = actions.onOpenSettings,
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    ListItem(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = BilumeSpacing.TouchTarget),
-                        style = BilumeButtonStyle.Secondary,
-                        icon = BilumeIcons.Settings,
+                            .heightIn(min = BilumeSpacing.TouchTarget)
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable(onClick = actions.onOpenSettings),
+                        leadingContent = {
+                            BilumeIcon(
+                                icon = BilumeIcons.Settings,
+                                contentDescription = null,
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                text = "设置",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        },
                     )
-                    BilumeButton(
-                        text = "退出登录",
-                        onClick = actions.onLogoutClick,
+                    ListItem(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = BilumeSpacing.TouchTarget),
-                        style = BilumeButtonStyle.Destructive,
+                            .heightIn(min = BilumeSpacing.TouchTarget)
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable(onClick = actions.onLogoutClick),
+                        colors = ListItemDefaults.colors(
+                            headlineColor = MaterialTheme.colorScheme.error,
+                        ),
+                        headlineContent = {
+                            Text(
+                                text = "退出登录",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        },
                     )
                 }
             }

@@ -185,6 +185,91 @@ class KtorBiliApi(
         baseUrl = ProtocolConfig.PASSPORT_BASE,
     ) { data -> parseQrPoll(data) }
 
+    override suspend fun tvQrGenerate(): AppResult<QrGenerate> {
+        val params = AppSign.sign(
+            params = mapOf(
+                "local_id" to "0",
+                "platform" to "android",
+                "mobi_app" to "android_hd",
+            ),
+            appKey = AppSign.APP_KEY_ANDROID_HD,
+            appSec = AppSign.APP_SEC_ANDROID_HD,
+            ts = clockSeconds(),
+        )
+        val transport = apiClient.postForm(
+            url = ProtocolConfig.PASSPORT_BASE + ProtocolConfig.Paths.TV_QR_AUTH_CODE,
+            form = emptyList(),
+            query = params.toList(),
+            headers = appHeaders(ProtocolConfig.APP_USER_AGENT),
+            includeOrigin = false,
+        )
+        val parsed = when (transport) {
+            is AppResult.Failure -> return transport
+            is AppResult.Success -> parseEnvelope(transport.value, ProtocolConfig.Paths.TV_QR_AUTH_CODE)
+        }
+        val envelope = when (parsed) {
+            is AppResult.Failure -> return parsed
+            is AppResult.Success -> parsed.value
+        }
+        if (envelope.code != 0) return failure(envelope, BiliCallScope.General)
+        return parsePayload(ProtocolConfig.Paths.TV_QR_AUTH_CODE, envelope.payloadObject) { data ->
+            val obj = data ?: error("tv qr auth_code 缺少 data")
+            val url = obj.stringOrNull("url")?.takeIf { it.isNotBlank() } ?: error("tv qr auth_code 缺少 url")
+            val authCode = obj.stringOrNull("auth_code")?.takeIf { it.isNotBlank() }
+                ?: error("tv qr auth_code 缺少 auth_code")
+            QrGenerate(url = url, qrcodeKey = authCode)
+        }
+    }
+
+    override suspend fun tvQrPoll(authCode: String): AppResult<QrPoll> {
+        val params = AppSign.sign(
+            params = mapOf(
+                "auth_code" to authCode,
+                "local_id" to "0",
+            ),
+            appKey = AppSign.APP_KEY_ANDROID_HD,
+            appSec = AppSign.APP_SEC_ANDROID_HD,
+            ts = clockSeconds(),
+        )
+        val transport = apiClient.postForm(
+            url = ProtocolConfig.PASSPORT_BASE + ProtocolConfig.Paths.TV_QR_POLL,
+            form = emptyList(),
+            query = params.toList(),
+            headers = appHeaders(ProtocolConfig.APP_USER_AGENT),
+            includeOrigin = false,
+        )
+        val parsed = when (transport) {
+            is AppResult.Failure -> return transport
+            is AppResult.Success -> parseEnvelope(transport.value, ProtocolConfig.Paths.TV_QR_POLL)
+        }
+        val envelope = when (parsed) {
+            is AppResult.Failure -> return parsed
+            is AppResult.Success -> parsed.value
+        }
+        val status = when (envelope.code) {
+            0 -> return parsePayload(ProtocolConfig.Paths.TV_QR_POLL, envelope.payloadObject) { data ->
+                val obj = data ?: error("tv qr poll 缺少 data")
+                val login = parseLoginResult(obj)
+                val accessToken = login.accessToken?.takeIf { it.isNotBlank() }
+                    ?: error("tv qr poll 缺少 access_token")
+                persistLoginCookies(obj)
+                QrPoll(
+                    status = QrPollStatus.Success,
+                    code = 0,
+                    message = envelope.message,
+                    refreshToken = login.refreshToken,
+                    timestamp = login.timestamp,
+                    accessToken = accessToken,
+                )
+            }
+            86_038 -> QrPollStatus.Expired
+            86_039, 86_101 -> QrPollStatus.NotScanned
+            86_090 -> QrPollStatus.Scanned
+            else -> return failure(envelope, BiliCallScope.General)
+        }
+        return AppResult.Success(QrPoll(status = status, code = envelope.code, message = envelope.message))
+    }
+
     // ---- 密码与短信登录 ----
 
     override suspend fun captcha(): AppResult<CaptchaInfo> = getPayload(
@@ -236,6 +321,85 @@ class KtorBiliApi(
             if (source.isNotBlank()) add("source" to source)
         }
         return postFormPayload(ProtocolConfig.Paths.PASSWORD_LOGIN, form) { data -> parseLoginResult(data) }
+    }
+
+    override suspend fun appPasswordLogin(
+        username: String,
+        password: String,
+        passwordKey: PasswordKey?,
+    ): AppResult<LoginResult> {
+        val key = if (passwordKey != null) {
+            passwordKey
+        } else {
+            when (val result = passwordKey()) {
+                is AppResult.Failure -> return result
+                is AppResult.Success -> result.value
+            }
+        }
+        val encrypted = try {
+            PasswordCrypto.encryptPassword(password = password, hash = key.hash, publicKeyPem = key.key)
+        } catch (throwable: Throwable) {
+            return AppResult.Failure(AppError.Unknown(throwable))
+        }
+        val form = AppSign.sign(
+            params = linkedMapOf(
+                "actionKey" to "appkey",
+                "build" to "6270200",
+                "captcha" to "",
+                "challenge" to "",
+                "channel" to "bili",
+                "device" to "phone",
+                "mobi_app" to "android",
+                "password" to encrypted,
+                "permission" to "ALL",
+                "platform" to "android",
+                "seccode" to "",
+                "subid" to "1",
+                "username" to username,
+                "validate" to "",
+            ),
+            appKey = AppSign.APP_KEY_ANDROID,
+            appSec = AppSign.APP_SEC_ANDROID,
+            ts = clockSeconds(),
+        )
+        return postFormPayload(
+            path = ProtocolConfig.Paths.APP_PASSWORD_LOGIN,
+            form = form.toList(),
+            headers = appHeaders(ProtocolConfig.ANDROID_APP_USER_AGENT),
+            includeOrigin = false,
+        ) { data ->
+            val login = parseLoginResult(data)
+            persistLoginCookies(data)
+            login
+        }
+    }
+
+    override suspend fun appAccessToken(code: String): AppResult<LoginResult> {
+        val form = AppSign.sign(
+            params = linkedMapOf(
+                "build" to "6270200",
+                "buvid" to cookieJar.cookieValue("buvid3").orEmpty(),
+                "code" to code,
+                "disable_rcmd" to "0",
+                "grant_type" to "authorization_code",
+                "local_id" to "0",
+                "mobi_app" to "android",
+                "platform" to "android",
+            ),
+            appKey = AppSign.APP_KEY_ANDROID,
+            appSec = AppSign.APP_SEC_ANDROID,
+            ts = clockSeconds(),
+        )
+        return postFormPayload(
+            path = ProtocolConfig.Paths.APP_ACCESS_TOKEN,
+            form = form.toList(),
+            headers = appHeaders(ProtocolConfig.ANDROID_APP_USER_AGENT),
+            includeOrigin = false,
+        ) { data ->
+            val login = parseLoginResult(data)
+            persistLoginCookies(data)
+            login
+        }
     }
 
     override suspend fun smsCountryList(): AppResult<SmsCountries> = getPayload(
@@ -571,6 +735,30 @@ class KtorBiliApi(
 
     // ---- 内部请求与解析 ----
 
+    private fun appHeaders(userAgent: String): Map<String, String> =
+        mapOf("User-Agent" to userAgent)
+
+    private fun persistLoginCookies(data: JsonObject?) {
+        val cookies = data?.obj("cookie_info")?.objects("cookies") ?: return
+        for (cookie in cookies) {
+            val name = cookie.stringOrNull("name")?.takeIf { it.isNotBlank() } ?: continue
+            val value = cookie.stringOrNull("value") ?: continue
+            val expires = cookie.longOrNull("expires")?.takeIf { it > 0L }?.times(1_000L)
+            val domain = cookie.stringOrNull("domain")?.takeIf { it.isNotBlank() }
+                ?: ProtocolConfig.COOKIE_DOMAIN
+            val path = cookie.stringOrNull("path")?.takeIf { it.isNotBlank() } ?: "/"
+            cookieJar.putCookie(
+                StoredCookie(
+                    name = name,
+                    value = value,
+                    domain = domain,
+                    path = path,
+                    expiresAtEpochMs = expires,
+                ),
+            )
+        }
+    }
+
     private fun apiUrl(path: String): String = ProtocolConfig.API_BASE + path
 
     private suspend fun parseEnvelope(response: RawResponse, path: String): AppResult<BiliEnvelope> =
@@ -607,9 +795,17 @@ class KtorBiliApi(
         query: List<Pair<String, String>> = emptyList(),
         baseUrl: String = ProtocolConfig.PASSPORT_BASE,
         scope: BiliCallScope = BiliCallScope.General,
+        headers: Map<String, String> = emptyMap(),
+        includeOrigin: Boolean = true,
         transform: (JsonObject?) -> T,
     ): AppResult<T> {
-        val transport = apiClient.postForm(baseUrl + path, form = form, query = query)
+        val transport = apiClient.postForm(
+            url = baseUrl + path,
+            form = form,
+            query = query,
+            headers = headers,
+            includeOrigin = includeOrigin,
+        )
         val parsed = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> parseEnvelope(transport.value, path)

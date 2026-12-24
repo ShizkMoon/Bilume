@@ -22,6 +22,7 @@ import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -38,48 +39,41 @@ class DefaultAuthRepositoryLoginTest {
     fun `native geetest solver returns Unsupported`() = runTest {
         val outcome = NativeGeetestSolver().solve(sampleCaptcha)
         val unsupported = assertIs<GeetestSolveResult.Unsupported>(outcome)
-        assertTrue(unsupported.reason.contains("T04"))
+        assertTrue(unsupported.reason.contains("扫码"))
     }
 
     @Test
-    fun `loginByPassword returns CaptchaRequired when solver is unavailable`() = runTest {
+    fun `loginByPassword app flow ignores unavailable geetest solver`() = runTest {
         val harness = AuthHarness(session = null, cookies = emptyList())
         harness.api.captchaResult = AppResult.Success(sampleCaptcha)
+        harness.api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
+        harness.api.appPasswordLoginHandler = {
+            harness.cookieStore.writeAll(listOf(sessionCookie()))
+            AppResult.Success(LoginResult(status = 0, refreshToken = "app-refresh", accessToken = "app-access"))
+        }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
 
         val result = harness.repository.loginByPassword(
             username = "13800000000",
             password = "pw-secret",
         )
 
-        val error = assertIs<AuthError.CaptchaRequired>(result.requireFailure())
-        assertEquals(sampleCaptcha, error.captcha)
-        assertTrue(error.solverUnavailable)
-        assertTrue(error.reason.orEmpty().contains("T04"))
-        assertEquals(1, harness.solver.calls)
-        assertEquals(sampleCaptcha, harness.solver.lastCaptcha)
-        assertEquals(0, harness.api.passwordKeyCalls)
+        result.requireSuccess()
+        assertEquals(0, harness.api.captchaCalls)
+        assertEquals(0, harness.solver.calls)
+        assertEquals(1, harness.api.passwordKeyCalls)
         assertTrue(harness.api.passwordLoginCalls.isEmpty())
-        assertNull(harness.sessionStore.stored)
+        assertEquals("app-refresh", harness.sessionStore.stored?.refreshToken)
+        assertEquals("app-access", harness.sessionStore.stored?.accessKey)
+        assertEquals("h", harness.api.appPasswordLoginCalls.single().passwordKey?.hash)
     }
 
     @Test
-    fun `loginByPassword uses fresh password key and PasswordCrypto arguments then persists session`() = runTest {
-        val harness = AuthHarness(
-            session = null,
-            cookies = emptyList(),
-            solverResult = GeetestSolveResult.Solved(sampleGeetest),
-        )
-        val keyPair = generateKeyPair()
-        val passwordKey = PasswordKey(hash = "hash-fixture", key = publicKeyPem(keyPair))
-        harness.api.captchaResult = AppResult.Success(sampleCaptcha)
+    fun `loginByPassword app flow fetches fresh password key then persists session`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        val passwordKey = PasswordKey(hash = "hash-fixture", key = "pem-fixture")
         harness.api.passwordKeyResult = AppResult.Success(passwordKey)
-        var encryptedPassword: String? = null
-        harness.api.passwordLoginHandler = { call ->
-            encryptedPassword = PasswordCrypto.encryptPassword(
-                password = call.password,
-                hash = call.passwordKey!!.hash,
-                publicKeyPem = call.passwordKey!!.key,
-            )
+        harness.api.appPasswordLoginHandler = {
             harness.cookieStore.writeAll(listOf(sessionCookie()))
             AppResult.Success(LoginResult(status = 0, refreshToken = "pw-refresh"))
         }
@@ -95,27 +89,16 @@ class DefaultAuthRepositoryLoginTest {
         val session = result.requireSuccess()
         assertEquals(AuthSession(1001L, "测试用户", "https://i0.hdslb.com/face.png"), session)
         assertEquals(AuthState.LoggedIn(1001L, "测试用户", "https://i0.hdslb.com/face.png"), harness.repository.authState.value)
-        assertEquals(1, harness.api.captchaCalls)
-        assertEquals(1, harness.solver.calls)
+        assertEquals(0, harness.api.captchaCalls)
+        assertEquals(0, harness.solver.calls)
         assertEquals(1, harness.api.passwordKeyCalls)
         assertEquals(1, harness.api.navCalls)
 
-        val call = harness.api.passwordLoginCalls.single()
+        val call = harness.api.appPasswordLoginCalls.single()
         assertEquals("13800000000", call.username)
         assertEquals("pw-secret", call.password)
-        assertEquals(sampleGeetest, call.geetest)
         assertEquals(passwordKey, call.passwordKey)
-        assertTrue(call.keep)
-        assertEquals("https://www.bilibili.com", call.goUrl)
-        assertEquals(ProtocolConfig.LOGIN_SOURCE_WEB, call.source)
-
-        val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
-        cipher.init(Cipher.DECRYPT_MODE, keyPair.private)
-        val decrypted = String(
-            cipher.doFinal(Base64.getDecoder().decode(encryptedPassword)),
-            Charsets.UTF_8,
-        )
-        assertEquals("hash-fixturepw-secret", decrypted)
+        assertTrue(harness.api.passwordLoginCalls.isEmpty())
 
         val stored = harness.sessionStore.stored
         assertEquals(1001L, stored?.mid)
@@ -171,7 +154,7 @@ class DefaultAuthRepositoryLoginTest {
             )
             harness.api.captchaResult = AppResult.Success(sampleCaptcha)
             harness.api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
-            harness.api.passwordLoginHandler = { AppResult.Failure(apiError) }
+            harness.api.appPasswordLoginHandler = { AppResult.Failure(apiError) }
 
             val error = assertIs<AuthError.TypedError>(
                 harness.repository.loginByPassword("13800000000", "pw").requireFailure(),
@@ -192,7 +175,7 @@ class DefaultAuthRepositoryLoginTest {
             keyFailure.repository.loginByPassword("13800000000", "pw").requireFailure(),
         )
         assertEquals(AuthErrorKind.KeyError, error.kind)
-        assertTrue(keyFailure.api.passwordLoginCalls.isEmpty())
+        assertTrue(keyFailure.api.appPasswordLoginCalls.isEmpty())
     }
 
     @Test
@@ -204,12 +187,13 @@ class DefaultAuthRepositoryLoginTest {
         )
         harness.api.captchaResult = AppResult.Success(sampleCaptcha)
         harness.api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
-        harness.api.passwordLoginHandler = {
+        val riskUrl = "https://passport.bilibili.com/h5-app/passport/login/risk?tmp_token=t&request_id=r"
+        harness.api.appPasswordLoginHandler = {
             AppResult.Success(
                 LoginResult(
                     status = 2,
                     message = "本次登录环境存在风险, 需使用手机号进行验证或绑定",
-                    url = "https://passport.bilibili.com/h5-app/passport/login/risk?tmp_token=t&request_id=r",
+                    url = riskUrl,
                 ),
             )
         }
@@ -221,6 +205,7 @@ class DefaultAuthRepositoryLoginTest {
         assertIs<AppError.Api>(error.error)
         assertEquals(0, error.error.code)
         assertEquals(ApiErrorKind.RiskControl, error.error.kind)
+        assertEquals(riskUrl, error.riskUrl)
         assertNull(harness.sessionStore.stored)
         assertEquals(0, harness.api.navCalls)
         assertEquals(AuthState.Unknown, harness.repository.authState.value)
@@ -235,7 +220,7 @@ class DefaultAuthRepositoryLoginTest {
         )
         harness.api.captchaResult = AppResult.Success(sampleCaptcha)
         harness.api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
-        harness.api.passwordLoginHandler = {
+        harness.api.appPasswordLoginHandler = {
             harness.cookieStore.writeAll(listOf(sessionCookie()))
             AppResult.Success(LoginResult(status = 0))
         }
@@ -422,6 +407,49 @@ class DefaultAuthRepositoryLoginTest {
         assertEquals(1001L, exchanged.mid)
         assertEquals(listOf("exchange-code"), harness.api.exchangeCookieCodes)
         assertFalse(harness.repository.authState.value is AuthState.Guest)
+    }
+
+    @Test
+    fun `exchangeRiskCookie falls back to app access token when web exchange fails`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        harness.api.exchangeCookieHandler = {
+            AppResult.Failure(AppError.Api(-404, "not found", ApiErrorKind.Unknown))
+        }
+        harness.api.appAccessTokenHandler = { code ->
+            harness.cookieStore.writeAll(listOf(sessionCookie()))
+            AppResult.Success(
+                LoginResult(
+                    status = 0,
+                    refreshToken = "risk-refresh",
+                    accessToken = "risk-access",
+                ),
+            )
+        }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+
+        val session = harness.repository.exchangeRiskCookie("app-exchange-code").requireSuccess()
+        assertEquals(1001L, session.mid)
+        assertEquals(listOf("app-exchange-code"), harness.api.exchangeCookieCodes)
+        assertEquals(listOf("app-exchange-code"), harness.api.appAccessTokenCodes)
+        val stored = assertNotNull(harness.sessionStore.stored)
+        assertEquals("risk-access", stored.accessKey)
+        assertEquals("risk-refresh", stored.refreshToken)
+    }
+
+    @Test
+    fun `exchangeRiskCookie reports web error when both exchange paths fail`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        val webError = AppError.Api(-404, "web failed", ApiErrorKind.Unknown)
+        val appError = AppError.Api(86000, "app failed", ApiErrorKind.Unknown)
+        harness.api.exchangeCookieHandler = { AppResult.Failure(webError) }
+        harness.api.appAccessTokenHandler = { AppResult.Failure(appError) }
+
+        val error = assertIs<AuthError.TypedError>(
+            harness.repository.exchangeRiskCookie("exchange-code").requireFailure(),
+        )
+        assertEquals(webError, error.error)
+        assertNull(harness.sessionStore.stored)
+        assertEquals(0, harness.api.navCalls)
     }
 }
 

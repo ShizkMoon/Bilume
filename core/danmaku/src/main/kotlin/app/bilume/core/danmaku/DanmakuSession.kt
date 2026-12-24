@@ -34,6 +34,10 @@ class DanmakuSession(
     private var effectiveConfig: DanmakuConfig = DanmakuConfig()
     private var lastRawConfig: DanmakuConfig = DanmakuConfig()
     private var filter: DanmakuFilter = DanmakuFilter(effectiveConfig)
+    /** 与 [items] 同下标的过滤结果，于分段准备阶段计算，绘制帧只读。 */
+    private var filterAllowed: BooleanArray = EMPTY_BOOLEAN_ARRAY
+    private var loadedDataVersion: Long = NO_DATA_VERSION
+    private var frameMeasureNanos: Long = 0L
     private var viewport: DanmakuViewport? = null
     private var layout: LaneLayout = LaneLayout.EMPTY
 
@@ -84,14 +88,23 @@ class DanmakuSession(
     val itemCount: Int
         get() = items.size
 
+    /** 最近一帧文本测量（宽度/行高）累计耗时（纳秒），供质量策略作为独立样本。 */
+    var lastFrameMeasurementNanos: Long = 0L
+        private set
+
     /**
      * 载入分段数据，替换已有条目并按当前位置重置调度（seek 语义）。
      *
-     * 单分段上限 [DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES] 由调用方或屏显层提示；超出部分按进度截断。
+     * 同一分段且 [dataVersion] 相同（默认按条目内容计算）时不重置调度，保留活跃条目；
+     * 输入变化后由调用方传入新列表使版本变化。单段超过 [DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES]
+     * 时按时间顺序截断；超长文本裁剪到 [DanmakuDisplayLimits.MAX_CONTENT_CODE_POINTS] 码点。
      */
-    fun loadSegment(segmentIndex: Int, items: List<Danmaku>) {
+    fun loadSegment(segmentIndex: Int, items: List<Danmaku>, dataVersion: Long = danmakuDataVersion(items)) {
+        if (segmentIndex == this.segmentIndex && dataVersion == loadedDataVersion) return
         this.segmentIndex = segmentIndex
         this.items = normalizeItems(items)
+        filterAllowed = filter.prepare(this.items)
+        loadedDataVersion = dataVersion
         resetScheduling(currentPosition())
     }
 
@@ -109,7 +122,7 @@ class DanmakuSession(
         }
         val additions = ArrayList<Danmaku>(additional.size)
         for (index in additional.indices) {
-            val item = additional[index]
+            val item = fitDisplay(additional[index])
             if (seen.add(item.id)) additions.add(item)
         }
         if (additions.isEmpty()) return
@@ -127,7 +140,13 @@ class DanmakuSession(
         }
         while (left < items.size) merged.add(items[left++])
         while (right < additions.size) merged.add(additions[right++])
-        items = merged
+        items = if (merged.size > DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES) {
+            ArrayList(merged.subList(0, DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES))
+        } else {
+            merged
+        }
+        filterAllowed = filter.prepare(items)
+        loadedDataVersion = danmakuDataVersion(items)
         nextIndex = findNextUnprocessed()
     }
 
@@ -158,6 +177,8 @@ class DanmakuSession(
         val previous = effectiveConfig
         effectiveConfig = sanitized
         filter = DanmakuFilter(sanitized)
+        val filterFieldsChanged = hasFilterFieldsChanged(previous, sanitized)
+        if (filterFieldsChanged) filterAllowed = filter.prepare(items)
 
         val disabledNow = previous.enabled && !sanitized.enabled
         val enabledNow = !previous.enabled && sanitized.enabled
@@ -183,7 +204,7 @@ class DanmakuSession(
             layout = LaneLayout.create(currentViewport, sanitized, textMetrics)
             scheduler.updateLayout(layout)
         }
-        if (hasFilterFieldsChanged(previous, sanitized)) {
+        if (filterFieldsChanged) {
             scheduler.prune(filter)
         }
         trimActiveToCap()
@@ -225,10 +246,14 @@ class DanmakuSession(
     /** 清空会话全部状态（离开页面时调用），并清空宽度缓存。 */
     fun clear() {
         items = emptyList()
+        filterAllowed = EMPTY_BOOLEAN_ARRAY
         processedIds.clear()
         scheduler.reset()
         textMetrics.clear()
         segmentIndex = NO_SEGMENT
+        loadedDataVersion = NO_DATA_VERSION
+        lastFrameMeasurementNanos = 0L
+        frameMeasureNanos = 0L
         floorMs = 0L
         nextIndex = 0
         anchorMs = 0L
@@ -252,6 +277,7 @@ class DanmakuSession(
         val frameMs = if (paused) pausedAtMs else position
         if (!effectiveConfig.enabled) {
             lastFrameMs = frameMs
+            lastFrameMeasurementNanos = 0L
             snapshot.update(frameMs)
             return snapshot
         }
@@ -268,8 +294,10 @@ class DanmakuSession(
         }
 
         textMetrics.beginFrame(measurementBudget)
+        frameMeasureNanos = 0L
         scheduler.sweep(frameMs)
         spawnDue(frameMs)
+        lastFrameMeasurementNanos = frameMeasureNanos
         scheduler.updateFrame(frameMs)
         lastFrameMs = frameMs
         snapshot.update(frameMs)
@@ -371,7 +399,7 @@ class DanmakuSession(
                 nextIndex++
                 continue
             }
-            if (!filter.allows(item)) {
+            if (!filterAllowed[nextIndex]) {
                 markProcessed(item)
                 nextIndex++
                 droppedCount++
@@ -388,12 +416,15 @@ class DanmakuSession(
                 break
             }
             val fontSizePx = layout.fontPxFor(item.fontSizeSp)
+            val measureStart = System.nanoTime()
             val widthPx = textMetrics.widthPx(item.content, fontSizePx)
             if (widthPx == null) {
+                frameMeasureNanos += System.nanoTime() - measureStart
                 deferredCount++
                 break
             }
             val heightPx = textMetrics.heightPx(fontSizePx)
+            frameMeasureNanos += System.nanoTime() - measureStart
             if (!scheduler.schedule(item, nowMs, widthPx, heightPx, fontSizePx)) {
                 deferredCount++
                 break
@@ -450,16 +481,46 @@ class DanmakuSession(
      */
     private fun normalizeItems(input: List<Danmaku>): List<Danmaku> {
         if (input.isEmpty()) return emptyList()
-        if (isOrderedDistinct(input)) return ArrayList(input)
-        val sorted = input.sortedWith(DanmakuSegmentDecoder.DANMAKU_ORDER)
-        val distinct = ArrayList<Danmaku>(sorted.size)
-        val ids = HashSet<Long>(sorted.size * 2)
-        for (index in sorted.indices) {
-            val item = sorted[index]
-            if (ids.add(item.id)) distinct.add(item)
+        val fitted = fitDisplayContent(input)
+        val normalized = if (isOrderedDistinct(fitted)) {
+            ArrayList(fitted)
+        } else {
+            val sorted = fitted.sortedWith(DanmakuSegmentDecoder.DANMAKU_ORDER)
+            val distinct = ArrayList<Danmaku>(sorted.size)
+            val ids = HashSet<Long>(sorted.size * 2)
+            for (index in sorted.indices) {
+                val item = sorted[index]
+                if (ids.add(item.id)) distinct.add(item)
+            }
+            distinct
         }
-        return distinct
+        if (normalized.size <= DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES) return normalized
+        return ArrayList(normalized.subList(0, DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES))
     }
+
+    /** 超长文本只裁剪显示副本；未超限时返回原列表。 */
+    private fun fitDisplayContent(input: List<Danmaku>): List<Danmaku> {
+        var needsCopy = false
+        for (index in input.indices) {
+            if (DanmakuDisplayLimits.exceeds(input[index].content)) {
+                needsCopy = true
+                break
+            }
+        }
+        if (!needsCopy) return input
+        val result = ArrayList<Danmaku>(input.size)
+        for (index in input.indices) {
+            result.add(fitDisplay(input[index]))
+        }
+        return result
+    }
+
+    private fun fitDisplay(item: Danmaku): Danmaku =
+        if (DanmakuDisplayLimits.exceeds(item.content)) {
+            item.copy(content = DanmakuDisplayLimits.truncate(item.content))
+        } else {
+            item
+        }
 
     private fun isOrderedDistinct(input: List<Danmaku>): Boolean {
         val ids = HashSet<Long>(input.size * 2)
@@ -518,5 +579,33 @@ class DanmakuSession(
         private const val MEASUREMENT_BUDGET_LEVEL_2: Int = 4
 
         private const val UNSET: Long = Long.MIN_VALUE
+
+        private const val NO_DATA_VERSION: Long = Long.MIN_VALUE
+
+        private val EMPTY_BOOLEAN_ARRAY = BooleanArray(0)
     }
 }
+
+/**
+ * 分段数据版本：对影响渲染与调度的字段做 FNV-1a 64 位哈希（不分配对象）。
+ * 内容与顺序相同则版本相同，用于 [DanmakuSession.loadSegment] 跳过重复加载。
+ */
+internal fun danmakuDataVersion(items: List<Danmaku>): Long {
+    var hash = FNV_OFFSET_BASIS
+    hash = (hash xor items.size.toLong()) * FNV_PRIME
+    for (index in items.indices) {
+        val item = items[index]
+        hash = (hash xor item.id) * FNV_PRIME
+        hash = (hash xor item.progressMs.toLong()) * FNV_PRIME
+        hash = (hash xor item.mode.ordinal.toLong()) * FNV_PRIME
+        hash = (hash xor item.fontSizeSp.toLong()) * FNV_PRIME
+        hash = (hash xor item.colorRgb.toLong()) * FNV_PRIME
+        hash = (hash xor item.weight.toLong()) * FNV_PRIME
+        hash = (hash xor item.pool.toLong()) * FNV_PRIME
+        hash = (hash xor item.content.hashCode().toLong()) * FNV_PRIME
+    }
+    return hash
+}
+
+private const val FNV_OFFSET_BASIS: Long = -0x340d631b7bdddcdbL
+private const val FNV_PRIME: Long = 0x100000001b3L

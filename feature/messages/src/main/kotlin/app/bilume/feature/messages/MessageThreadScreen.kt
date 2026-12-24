@@ -61,7 +61,7 @@ import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
-import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
+import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeTheme
@@ -175,7 +175,7 @@ internal fun MessageThreadScreenContent(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            BilumeMediumFlexibleTopAppBar(
+            BilumeTopAppBar(
                 title = state.peerName ?: "私信",
                 onNavigationClick = onBack,
             )

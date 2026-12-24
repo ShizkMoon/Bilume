@@ -23,12 +23,14 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -51,7 +53,6 @@ import app.bilume.core.data.pgc.PgcRepository
 import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
-import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.rememberSkeletonVisible
@@ -115,6 +116,7 @@ fun BangumiScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BangumiScreenContent(
     state: BangumiUiState,
@@ -128,7 +130,15 @@ internal fun BangumiScreenContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
-        topBar = { BilumeMediumFlexibleTopAppBar(title = "番剧") },
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text("番剧") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+            )
+        },
     ) { innerPadding ->
         Box(
             modifier = Modifier

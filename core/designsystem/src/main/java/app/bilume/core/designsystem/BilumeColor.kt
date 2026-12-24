@@ -45,7 +45,8 @@ object BilumeColors {
      * Applies the Bilume contrast policy to any [ColorScheme], including dynamic color schemes.
      *
      * Colors already meeting the target ratio are left untouched so dynamic palettes keep their
-     * character. Only failing pairs are moved toward the nearest black or white extreme.
+     * character. Failing foreground tokens move toward black or white; background and container
+     * tokens are never modified.
      */
     fun harmonize(scheme: ColorScheme, contrast: BilumeContrast): ColorScheme =
         scheme.harmonizeContrast(contrast)
@@ -101,22 +102,22 @@ private fun rawDarkScheme(): ColorScheme {
     return darkColorScheme(
         primary = primary,
         onPrimary = hsl(345f, 0.75f, 0.18f),
-        primaryContainer = hsl(345f, 0.75f, 0.30f),
+        primaryContainer = hsl(345f, 0.75f, 0.28f),
         onPrimaryContainer = hsl(345f, 0.95f, 0.92f),
         inversePrimary = hsl(345f, 0.80f, 0.40f),
         secondary = hsl(350f, 0.30f, 0.80f),
         onSecondary = hsl(350f, 0.25f, 0.20f),
-        secondaryContainer = hsl(350f, 0.25f, 0.30f),
+        secondaryContainer = hsl(350f, 0.25f, 0.28f),
         onSecondaryContainer = hsl(350f, 0.40f, 0.90f),
         tertiary = hsl(28f, 0.60f, 0.78f),
         onTertiary = hsl(28f, 0.50f, 0.18f),
-        tertiaryContainer = hsl(28f, 0.45f, 0.30f),
+        tertiaryContainer = hsl(28f, 0.45f, 0.24f),
         onTertiaryContainer = hsl(28f, 0.70f, 0.90f),
         background = hsl(345f, 0.25f, 0.06f),
         onBackground = hsl(345f, 0.25f, 0.92f),
         surface = hsl(345f, 0.25f, 0.06f),
         onSurface = hsl(345f, 0.25f, 0.92f),
-        surfaceVariant = hsl(345f, 0.12f, 0.30f),
+        surfaceVariant = hsl(345f, 0.12f, 0.26f),
         onSurfaceVariant = hsl(345f, 0.15f, 0.82f),
         outline = hsl(345f, 0.15f, 0.62f),
         outlineVariant = hsl(345f, 0.12f, 0.30f),
@@ -124,7 +125,7 @@ private fun rawDarkScheme(): ColorScheme {
         inverseOnSurface = hsl(345f, 0.20f, 0.18f),
         error = hsl(0f, 0.90f, 0.80f),
         onError = hsl(0f, 0.80f, 0.18f),
-        errorContainer = hsl(0f, 0.70f, 0.30f),
+        errorContainer = hsl(0f, 0.70f, 0.28f),
         onErrorContainer = hsl(0f, 0.90f, 0.90f),
         surfaceTint = primary,
         scrim = Color.Black,
@@ -149,98 +150,101 @@ private fun ColorScheme.harmonizeContrast(level: BilumeContrast): ColorScheme {
         BilumeContrast.Medium -> 4.5
         BilumeContrast.High -> 6.0
     }
+    // Every surface token a foreground can be drawn on, including the container ladder.
+    val surfaces = listOf(
+        surface,
+        background,
+        surfaceBright,
+        surfaceDim,
+        surfaceContainerLowest,
+        surfaceContainerLow,
+        surfaceContainer,
+        surfaceContainerHigh,
+        surfaceContainerHighest,
+    )
     var s = this
 
-    s = s.fixPair(s.onPrimary, s.primary, textRatio) { fg, bg -> copy(onPrimary = fg, primary = bg) }
-    s = s.fixPair(s.primary, s.surface, textRatio) { fg, bg -> copy(primary = fg, surface = bg) }
-    s = s.fixPair(s.onPrimaryContainer, s.primaryContainer, textRatio) { fg, bg ->
-        copy(onPrimaryContainer = fg, primaryContainer = bg)
+    // Accent tokens that are also used as foreground text and icons on surfaces.
+    s = s.fixForeground(s.primary, surfaces, textRatio) { copy(primary = it) }
+    s = s.fixForeground(s.secondary, surfaces, textRatio) { copy(secondary = it) }
+    s = s.fixForeground(s.tertiary, surfaces, textRatio) { copy(tertiary = it) }
+    s = s.fixForeground(s.error, surfaces, textRatio) { copy(error = it) }
+
+    // Content colors drawn on their paired containers.
+    s = s.fixForeground(s.onPrimary, listOf(s.primary), textRatio) { copy(onPrimary = it) }
+    s = s.fixForeground(s.onPrimaryContainer, listOf(s.primaryContainer), textRatio) {
+        copy(onPrimaryContainer = it)
     }
-    s = s.fixPair(s.onSecondary, s.secondary, textRatio) { fg, bg -> copy(onSecondary = fg, secondary = bg) }
-    s = s.fixPair(s.onSecondaryContainer, s.secondaryContainer, textRatio) { fg, bg ->
-        copy(onSecondaryContainer = fg, secondaryContainer = bg)
+    s = s.fixForeground(s.onSecondary, listOf(s.secondary), textRatio) { copy(onSecondary = it) }
+    s = s.fixForeground(s.onSecondaryContainer, listOf(s.secondaryContainer), textRatio) {
+        copy(onSecondaryContainer = it)
     }
-    s = s.fixPair(s.onTertiary, s.tertiary, textRatio) { fg, bg -> copy(onTertiary = fg, tertiary = bg) }
-    s = s.fixPair(s.onTertiaryContainer, s.tertiaryContainer, textRatio) { fg, bg ->
-        copy(onTertiaryContainer = fg, tertiaryContainer = bg)
+    s = s.fixForeground(s.onTertiary, listOf(s.tertiary), textRatio) { copy(onTertiary = it) }
+    s = s.fixForeground(s.onTertiaryContainer, listOf(s.tertiaryContainer), textRatio) {
+        copy(onTertiaryContainer = it)
     }
-    s = s.fixPair(s.onError, s.error, textRatio) { fg, bg -> copy(onError = fg, error = bg) }
-    s = s.fixPair(s.error, s.surface, textRatio) { fg, bg -> copy(error = fg, surface = bg) }
-    s = s.fixPair(s.onErrorContainer, s.errorContainer, textRatio) { fg, bg ->
-        copy(onErrorContainer = fg, errorContainer = bg)
+    s = s.fixForeground(s.onError, listOf(s.error), textRatio) { copy(onError = it) }
+    s = s.fixForeground(s.onErrorContainer, listOf(s.errorContainer), textRatio) {
+        copy(onErrorContainer = it)
     }
-    s = s.fixPair(s.onBackground, s.background, textRatio) { fg, bg -> copy(onBackground = fg, background = bg) }
-    s = s.fixPair(s.onSurface, s.surface, textRatio) { fg, bg -> copy(onSurface = fg, surface = bg) }
-    s = s.fixPair(s.onSurface, s.surfaceContainerHighest, textRatio) { fg, bg ->
-        copy(onSurface = fg, surfaceContainerHighest = bg)
+    s = s.fixForeground(s.onBackground, listOf(s.background), textRatio) { copy(onBackground = it) }
+    s = s.fixForeground(s.onSurface, surfaces, textRatio) { copy(onSurface = it) }
+    s = s.fixForeground(s.onSurfaceVariant, surfaces + s.surfaceVariant, textRatio) {
+        copy(onSurfaceVariant = it)
     }
-    s = s.fixPair(s.onSurfaceVariant, s.surfaceVariant, textRatio) { fg, bg ->
-        copy(onSurfaceVariant = fg, surfaceVariant = bg)
+    s = s.fixForeground(s.inverseOnSurface, listOf(s.inverseSurface), textRatio) {
+        copy(inverseOnSurface = it)
     }
-    s = s.fixPair(s.onSurfaceVariant, s.surfaceContainerHighest, textRatio) { fg, bg ->
-        copy(onSurfaceVariant = fg, surfaceContainerHighest = bg)
+    s = s.fixForeground(s.inversePrimary, listOf(s.inverseSurface), textRatio) {
+        copy(inversePrimary = it)
     }
-    s = s.fixPair(s.inverseOnSurface, s.inverseSurface, textRatio) { fg, bg ->
-        copy(inverseOnSurface = fg, inverseSurface = bg)
-    }
-    s = s.fixPair(s.inversePrimary, s.inverseSurface, textRatio) { fg, bg ->
-        copy(inversePrimary = fg, inverseSurface = bg)
-    }
-    s = s.fixPair(s.primary, s.surfaceContainerHighest, textRatio) { fg, bg ->
-        copy(primary = fg, surfaceContainerHighest = bg)
-    }
-    s = s.fixPair(s.outline, s.surface, uiRatio) { fg, bg -> copy(outline = fg, surface = bg) }
-    s = s.fixPair(s.outline, s.surfaceContainerHighest, uiRatio) { fg, bg ->
-        copy(outline = fg, surfaceContainerHighest = bg)
-    }
+    s = s.fixForeground(s.outline, surfaces, uiRatio) { copy(outline = it) }
     return s
 }
 
-private fun ColorScheme.fixPair(
-    fg: Color,
-    bg: Color,
-    ratio: Double,
-    build: ColorScheme.(fg: Color, bg: Color) -> ColorScheme,
-): ColorScheme {
-    val (adjustedFg, adjustedBg) = ensureContrast(fg, bg, ratio)
-    return if (adjustedFg == fg && adjustedBg == bg) this else build(adjustedFg, adjustedBg)
-}
-
-internal fun ensureContrast(fg: Color, bg: Color, minRatio: Double): Pair<Color, Color> {
-    if (contrastRatio(fg, bg) >= minRatio) return fg to bg
-
-    val bgLuminance = relativeLuminance(bg.toArgbInt())
-    val fgExtreme = if (bgLuminance > 0.179) Color.Black else Color.White
-    val extremeFg = mix(fg, fgExtreme, 1f)
-    if (contrastRatio(extremeFg, bg) >= minRatio) {
-        return mix(fg, fgExtreme, minimumFraction(fg, fgExtreme, bg, minRatio)) to bg
-    }
-
-    val fgLuminance = relativeLuminance(fg.toArgbInt())
-    val bgExtreme = if (fgLuminance > 0.179) Color.Black else Color.White
-    val extremeBg = mix(bg, bgExtreme, 1f)
-    if (contrastRatio(fg, extremeBg) >= minRatio) {
-        return fg to mix(bg, bgExtreme, minimumFraction(bg, bgExtreme, fg, minRatio, bgIsBackground = true))
-    }
-    return extremeFg to extremeBg
-}
-
-private fun minimumFraction(
-    from: Color,
-    to: Color,
-    counterpart: Color,
+private fun ColorScheme.fixForeground(
+    foreground: Color,
+    backgrounds: List<Color>,
     minRatio: Double,
-    bgIsBackground: Boolean = false,
-): Float {
+    build: ColorScheme.(Color) -> ColorScheme,
+): ColorScheme {
+    val adjusted = ensureForegroundContrast(foreground, backgrounds, minRatio)
+    return if (adjusted == foreground) this else build(adjusted)
+}
+
+/**
+ * Moves [foreground] toward black or white until it reaches [minRatio] against every background
+ * in [backgrounds]. Returns the extreme color when the backgrounds themselves cap the ratio.
+ */
+private fun ensureForegroundContrast(
+    foreground: Color,
+    backgrounds: List<Color>,
+    minRatio: Double,
+): Color {
+    if (backgrounds.all { contrastRatio(foreground, it) >= minRatio }) return foreground
+    val blackWorst = backgrounds.minOf { contrastRatio(Color.Black, it) }
+    val whiteWorst = backgrounds.minOf { contrastRatio(Color.White, it) }
+    val extreme = if (blackWorst >= whiteWorst) Color.Black else Color.White
+    if (maxOf(blackWorst, whiteWorst) < minRatio) return mix(foreground, extreme, 1f)
+
     var low = 0f
     var high = 1f
     repeat(24) {
         val mid = (low + high) / 2f
-        val candidate = mix(from, to, mid)
-        val ratio = if (bgIsBackground) contrastRatio(counterpart, candidate) else contrastRatio(candidate, counterpart)
-        if (ratio >= minRatio) high = mid else low = mid
+        val candidate = mix(foreground, extreme, mid)
+        if (backgrounds.all { contrastRatio(candidate, it) >= minRatio }) high = mid else low = mid
     }
-    return high
+    // Channel quantization can round the boundary fraction a step short of the target.
+    var fraction = high
+    var candidate = mix(foreground, extreme, fraction)
+    repeat(8) {
+        if (backgrounds.all { contrastRatio(candidate, it) >= minRatio } || fraction >= 1f) {
+            return candidate
+        }
+        fraction = (fraction + 0.01f).coerceAtMost(1f)
+        candidate = mix(foreground, extreme, fraction)
+    }
+    return candidate
 }
 
 private fun mix(from: Color, to: Color, fraction: Float): Color = Color(

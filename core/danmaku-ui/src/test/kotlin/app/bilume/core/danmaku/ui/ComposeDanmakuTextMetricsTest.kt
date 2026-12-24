@@ -160,6 +160,20 @@ class ComposeDanmakuTextMetricsTest {
     }
 
     @Test
+    fun `overlong content is not retained in the layout cache`() {
+        val source = createSource()
+        val metrics = ComposeDanmakuTextMetrics(source)
+        val longText = "a".repeat(app.bilume.core.danmaku.DanmakuDisplayLimits.MAX_CONTENT_CODE_POINTS + 1)
+        metrics.beginFrame(12)
+        assertNotNull(metrics.widthPx(longText, 16f))
+        assertEquals(0, metrics.layoutCacheSize)
+        metrics.beginFrame(12)
+        assertNotNull(metrics.widthPx(longText, 16f))
+        assertEquals(2, source.layoutCalls)
+        assertEquals(0, metrics.layoutCacheSize)
+    }
+
+    @Test
     fun `clear removes cached layouts and heights`() {
         val source = createSource()
         val metrics = ComposeDanmakuTextMetrics(source)

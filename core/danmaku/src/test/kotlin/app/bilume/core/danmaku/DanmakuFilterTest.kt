@@ -109,4 +109,40 @@ class DanmakuFilterTest {
         assertFalse(allows(testDanmaku(1, content = "")))
         assertTrue(allows(testDanmaku(2, content = " ")))
     }
+
+    @Test
+    fun `prepare matches allows for keyword regex pool weight and caps`() {
+        val config = DanmakuConfig(
+            blockedKeywords = listOf("广告", "spam"),
+            blockedRegex = listOf("\\d{4,}"),
+            minWeight = 2,
+            allowedPools = setOf(0, 1),
+            blockedColors = setOf(0xFF0000),
+        )
+        val filter = DanmakuFilter(config)
+        val items = listOf(
+            testDanmaku(1, content = "普通弹幕", weight = 2),
+            testDanmaku(2, content = "含SPAM内容"),
+            testDanmaku(3, content = "号码12345"),
+            testDanmaku(4, content = "权重低", weight = 1),
+            testDanmaku(5, content = "池不对", pool = 2),
+            testDanmaku(6, content = "红色", colorRgb = 0xFF0000),
+            testDanmaku(7, content = "权重够", weight = 2, pool = 1),
+        )
+        val prepared = filter.prepare(items)
+        assertEquals(items.size, prepared.size)
+        for (index in items.indices) {
+            assertEquals(filter.allows(items[index]), prepared[index], "index $index")
+        }
+        assertEquals(listOf(true, false, false, false, false, false, true), prepared.toList())
+
+        val huge = DanmakuConfig(
+            blockedKeywords = List(DanmakuFilter.MAX_KEYWORDS + 20) { "k$it" },
+            blockedRegex = List(DanmakuFilter.MAX_REGEXES + 10) { "r$it" },
+            blockedColors = (1..(DanmakuFilter.MAX_BLOCKED_COLORS + 20)).toSet(),
+            allowedPools = (0..(DanmakuFilter.MAX_ALLOWED_POOLS + 5)).toSet(),
+        )
+        val bounded = DanmakuFilter(huge)
+        assertTrue(bounded.prepare(listOf(testDanmaku(1, content = "safe"))).single())
+    }
 }

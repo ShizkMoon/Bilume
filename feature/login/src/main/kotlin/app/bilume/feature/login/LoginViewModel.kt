@@ -12,6 +12,7 @@ import app.bilume.core.auth.AuthResult
 import app.bilume.core.auth.AuthState
 import app.bilume.core.auth.QR_LOGIN_TIMEOUT_MS
 import app.bilume.core.auth.QR_POLL_INTERVAL_MS
+import app.bilume.core.auth.QrLoginMode
 import app.bilume.core.auth.QrLoginState
 import app.bilume.core.auth.QrLoginTicket
 import app.bilume.core.common.AppError
@@ -69,6 +70,9 @@ class LoginViewModel(
     private var smsSendJob: Job? = null
     private var smsLoginJob: Job? = null
     private var countdownJob: Job? = null
+    private var riskSendJob: Job? = null
+    private var riskVerifyJob: Job? = null
+    private var riskCountdownJob: Job? = null
     private var countriesJob: Job? = null
     private var countriesLoaded: Boolean = false
 
@@ -88,6 +92,7 @@ class LoginViewModel(
                 resumeCountdownIfNeeded()
             }
         }
+        resumeRiskCountdownIfNeeded()
     }
 
     fun onScreenStopped() {
@@ -102,6 +107,12 @@ class LoginViewModel(
         smsLoginJob = null
         countdownJob?.cancel()
         countdownJob = null
+        riskSendJob?.cancel()
+        riskSendJob = null
+        riskVerifyJob?.cancel()
+        riskVerifyJob = null
+        riskCountdownJob?.cancel()
+        riskCountdownJob = null
         countriesJob?.cancel()
         countriesJob = null
         _uiState.update { state ->
@@ -111,6 +122,10 @@ class LoginViewModel(
                     isSending = false,
                     isSubmitting = false,
                     isLoadingCountries = false,
+                ),
+                riskVerification = state.riskVerification?.copy(
+                    isSending = false,
+                    isSubmitting = false,
                 ),
             )
         }
@@ -124,7 +139,10 @@ class LoginViewModel(
             if (tab == LoginTab.Qr) resumeOrStartQr()
             return
         }
-        _uiState.update { it.copy(selectedTab = tab, securityChallenge = null) }
+        cancelRiskFlow()
+        _uiState.update {
+            it.copy(selectedTab = tab, securityChallenge = null, riskVerification = null)
+        }
         if (previous == LoginTab.Qr) {
             qrJob?.cancel()
             qrJob = null
@@ -139,12 +157,29 @@ class LoginViewModel(
         }
     }
 
+    /** 切换扫码协议：TV（默认）或网页手机扫码。 */
+    fun onQrModeSelected(mode: QrLoginMode) {
+        if (_uiState.value.qrMode == mode) return
+        qrJob?.cancel()
+        qrJob = null
+        qrTicket = null
+        _uiState.update { state ->
+            state.copy(
+                qrMode = mode,
+                qr = QrCodeState.Idle,
+            )
+        }
+        if (_uiState.value.selectedTab == LoginTab.Qr && screenActive) requestNewQr()
+    }
+
     /** 从安全验证说明或过期态切回扫码，并立即生成新二维码。 */
     fun onUseQrInstead() {
+        cancelRiskFlow()
         _uiState.update { state ->
             state.copy(
                 selectedTab = LoginTab.Qr,
                 securityChallenge = null,
+                riskVerification = null,
                 password = state.password.copy(error = null),
                 sms = state.sms.copy(error = null),
             )
@@ -201,7 +236,7 @@ class LoginViewModel(
             val request = requestWithTimeout(
                 onTimeout = { AppResult.Failure(AppError.Timeout) },
                 onFailure = { AppResult.Failure(AppError.Unknown(null)) },
-            ) { authRepository.requestQrLogin() }
+            ) { authRepository.requestQrLogin(_uiState.value.qrMode) }
             currentCoroutineContext().ensureActive()
             when (request) {
                 is AppResult.Failure -> _uiState.update {
@@ -344,22 +379,283 @@ class LoginViewModel(
                     _effects.send(LoginEffect.LoggedIn)
                 }
 
-                is AuthResult.Failure -> when (val presentation = LoginErrorMapper.present(result.error)) {
-                    is AuthFailurePresentation.Message -> _uiState.update {
-                        it.copy(
-                            password = it.password.copy(
+                is AuthResult.Failure -> handlePasswordFailure(result.error)
+            }
+        }
+    }
+
+    private fun handlePasswordFailure(error: AuthError) {
+        val typed = error as? AuthError.TypedError
+        val risk = if (typed?.kind == AuthErrorKind.RiskChallenge) {
+            parseRiskChallengeUrl(typed.riskUrl)
+        } else {
+            null
+        }
+        if (risk != null) {
+            _uiState.update {
+                it.copy(
+                    password = it.password.copy(isSubmitting = false, error = null),
+                    securityChallenge = null,
+                    riskVerification = RiskVerificationState(
+                        tmpToken = risk.tmpToken,
+                        requestId = risk.requestId,
+                        source = risk.source,
+                    ),
+                )
+            }
+            return
+        }
+        when (val presentation = LoginErrorMapper.present(error)) {
+            is AuthFailurePresentation.Message -> _uiState.update {
+                it.copy(
+                    password = it.password.copy(
+                        isSubmitting = false,
+                        error = presentation.message,
+                    ),
+                )
+            }
+
+            is AuthFailurePresentation.Challenge -> _uiState.update {
+                it.copy(
+                    password = it.password.copy(isSubmitting = false, error = null),
+                    securityChallenge = presentation.challenge,
+                )
+            }
+        }
+    }
+
+    // ---- 风控二次验证（原生手机号校验） ----
+
+    fun onRiskCodeChange(value: String) {
+        _uiState.update { state ->
+            state.copy(riskVerification = state.riskVerification?.copy(code = value, error = null))
+        }
+    }
+
+    fun onRiskSendCode() {
+        val risk = _uiState.value.riskVerification ?: return
+        if (risk.isSending || risk.isSubmitting || risk.countdownSeconds > 0) return
+        _uiState.update {
+            it.copy(
+                riskVerification = it.riskVerification?.copy(
+                    isSending = true,
+                    error = null,
+                    notice = null,
+                ),
+            )
+        }
+        riskSendJob?.cancel()
+        riskSendJob = viewModelScope.launch {
+            val result = requestWithTimeout(
+                onTimeout = { AppResult.Failure(AppError.Timeout) },
+                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+            ) {
+                when (val captcha = authRepository.riskCaptcha()) {
+                    is AppResult.Failure -> captcha
+                    is AppResult.Success -> authRepository.riskSmsSend(
+                        tmpCode = risk.tmpToken,
+                        recaptchaToken = captcha.value.recaptchaToken,
+                        geeChallenge = captcha.value.challenge,
+                        // 极验 v3 无法纯原生求解时不伪造 validate，交由服务端判定后降级扫码。
+                        geeValidate = "",
+                        geeSeccode = "",
+                    )
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            when (result) {
+                is AppResult.Success -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            riskVerification = state.riskVerification?.copy(
+                                isSending = false,
+                                captchaKey = result.value.captchaKey,
+                                notice = "验证码已发送，5 分钟内有效",
+                                error = null,
+                            ),
+                        )
+                    }
+                    if (_uiState.value.riskVerification != null) startRiskCountdown(smsCooldownSeconds)
+                }
+
+                is AppResult.Failure -> _uiState.update { state ->
+                    state.copy(
+                        riskVerification = state.riskVerification?.copy(
+                            isSending = false,
+                            error = LoginErrorMapper.riskSendFailure(result.error),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun onRiskVerifySubmit() {
+        val risk = _uiState.value.riskVerification ?: return
+        if (risk.isSubmitting || risk.isSending) return
+        val code = risk.code.trim()
+        val captchaKey = risk.captchaKey
+        val validationError = when {
+            code.isEmpty() -> UiMessage("请输入验证码", "填写短信验证码后继续", canRetry = true)
+            captchaKey.isNullOrBlank() -> UiMessage("请先获取验证码", "点击获取验证码后再验证", canRetry = true)
+            else -> null
+        }
+        if (validationError != null) {
+            _uiState.update { state ->
+                state.copy(
+                    riskVerification = state.riskVerification?.copy(error = validationError),
+                )
+            }
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
+                riskVerification = state.riskVerification?.copy(
+                    isSubmitting = true,
+                    error = null,
+                ),
+            )
+        }
+        riskVerifyJob?.cancel()
+        riskVerifyJob = viewModelScope.launch {
+            val verified = requestWithTimeout(
+                onTimeout = { AppResult.Failure(AppError.Timeout) },
+                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+            ) {
+                authRepository.riskTelVerify(
+                    tmpCode = risk.tmpToken,
+                    captchaKey = captchaKey.orEmpty(),
+                    code = code,
+                    requestId = risk.requestId,
+                )
+            }
+            currentCoroutineContext().ensureActive()
+            val verifyCode = when (verified) {
+                is AppResult.Failure -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            riskVerification = state.riskVerification?.copy(
+                                isSubmitting = false,
+                                error = LoginErrorMapper.riskVerifyFailure(verified.error),
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+
+                is AppResult.Success -> verified.value.code
+            }
+            if (verifyCode.isBlank()) {
+                _uiState.update { state ->
+                    state.copy(
+                        riskVerification = state.riskVerification?.copy(
+                            isSubmitting = false,
+                            error = UiMessage(
+                                title = "安全验证失败",
+                                description = "重新获取验证码或改用扫码登录",
+                                canRetry = true,
+                            ),
+                        ),
+                    )
+                }
+                return@launch
+            }
+            val exchange = requestWithTimeout(
+                onTimeout = {
+                    AuthResult.Failure(
+                        AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout),
+                    )
+                },
+                onFailure = {
+                    AuthResult.Failure(
+                        AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null)),
+                    )
+                },
+            ) {
+                authRepository.exchangeRiskCookie(verifyCode)
+            }
+            currentCoroutineContext().ensureActive()
+            when (exchange) {
+                is AuthResult.Success -> {
+                    cancelRiskFlow()
+                    _uiState.update { state ->
+                        state.copy(
+                            riskVerification = null,
+                            password = state.password.copy(isSubmitting = false, error = null),
+                        )
+                    }
+                    _effects.send(LoginEffect.LoggedIn)
+                }
+
+                is AuthResult.Failure -> when (val presentation = LoginErrorMapper.present(exchange.error)) {
+                    is AuthFailurePresentation.Message -> _uiState.update { state ->
+                        state.copy(
+                            riskVerification = state.riskVerification?.copy(
                                 isSubmitting = false,
                                 error = presentation.message,
                             ),
                         )
                     }
 
-                    is AuthFailurePresentation.Challenge -> _uiState.update {
-                        it.copy(
-                            password = it.password.copy(isSubmitting = false, error = null),
-                            securityChallenge = presentation.challenge,
-                        )
+                    is AuthFailurePresentation.Challenge -> {
+                        cancelRiskFlow()
+                        _uiState.update { state ->
+                            state.copy(
+                                riskVerification = null,
+                                password = state.password.copy(isSubmitting = false, error = null),
+                                securityChallenge = presentation.challenge,
+                            )
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    fun onRiskCancel() {
+        cancelRiskFlow()
+        _uiState.update { it.copy(riskVerification = null) }
+    }
+
+    private fun cancelRiskFlow() {
+        riskSendJob?.cancel()
+        riskSendJob = null
+        riskVerifyJob?.cancel()
+        riskVerifyJob = null
+        riskCountdownJob?.cancel()
+        riskCountdownJob = null
+    }
+
+    private fun startRiskCountdown(seconds: Int) {
+        riskCountdownJob?.cancel()
+        riskCountdownJob = null
+        _uiState.update { state ->
+            state.copy(
+                riskVerification = state.riskVerification?.copy(
+                    countdownSeconds = seconds.coerceAtLeast(0),
+                ),
+            )
+        }
+        resumeRiskCountdownIfNeeded()
+    }
+
+    private fun resumeRiskCountdownIfNeeded() {
+        if (!screenActive || riskCountdownJob?.isActive == true) return
+        val risk = _uiState.value.riskVerification ?: return
+        if (risk.countdownSeconds <= 0) return
+        riskCountdownJob = viewModelScope.launch {
+            while (true) {
+                val current = _uiState.value.riskVerification ?: break
+                if (current.countdownSeconds <= 0) break
+                delay(1_000L)
+                _uiState.update { state ->
+                    state.copy(
+                        riskVerification = state.riskVerification?.let { current ->
+                            current.copy(
+                                countdownSeconds = (current.countdownSeconds - 1).coerceAtLeast(0),
+                            )
+                        },
+                    )
                 }
             }
         }

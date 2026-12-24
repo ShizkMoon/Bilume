@@ -43,7 +43,8 @@ import kotlinx.coroutines.isActive
  * - 测量：会话与绘制共享同一份文本度量缓存（[ComposeDanmakuTextMetrics]），宽度直接取自
  *   布局测量结果，同一 `(content, fontSizePx)` 每帧只测一次；每帧新测量条数由会话按质量
  *   级别控制（12/8/4 条），LRU 上限 4096 条；颜色/透明度/阴影只在绘制参数中传入。
- * - 降级：绘制耗时持续超标时依次关闭阴影、降低每帧新测量条数、生成上限与活跃上限
+ * - 降级：每帧计时从 `frameAt` 之前开始，覆盖过滤、调度与文本测量；测量耗时另作为
+ *   独立样本输入 [DanmakuQualityPolicy]。超标时依次关闭阴影、降低每帧新测量条数、生成上限与活跃上限
  *   （[DanmakuQualityPolicy] 驱动 [DanmakuSession.setQualityLevel]），不改变时间与速度。
  * - 裁剪：只在 Canvas 范围内绘制；换行符在测量前替换为空格，超宽文本由引擎按 `w > W` 调度。
  *
@@ -197,10 +198,11 @@ private fun DanmakuOverlayInternal(
             session.frameAt(sessionClock, viewport, config)
             return@Canvas
         }
+        val frameStartNanos = System.nanoTime()
         session.setQualityLevel(quality.level)
         val effectiveConfig = quality.effectiveConfig(config)
         val frame = session.frameAt(sessionClock, viewport, effectiveConfig)
-        val frameStartNanos = System.nanoTime()
+        quality.recordMeasurement(session.lastFrameMeasurementNanos, frameStartNanos)
         val shadow = if (effectiveConfig.shadow) textShadow else null
         // 共享会话度量时预算已由 frameAt 在首次测量前重置；回退度量在此重置。
         if (sessionMetrics == null) metrics.beginFrame(quality.measurementBudget)

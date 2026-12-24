@@ -43,6 +43,12 @@ interface BiliApi {
 
     suspend fun qrPoll(key: String): AppResult<QrPoll>
 
+    /** TV 端二维码申请（App 签名，query 参数）。 */
+    suspend fun tvQrGenerate(): AppResult<QrGenerate>
+
+    /** TV 端二维码轮询：状态码在根 `code`（0/86039/86090/86038），成功时写入全部 Cookie。 */
+    suspend fun tvQrPoll(authCode: String): AppResult<QrPoll>
+
     // ---- 密码与短信登录（AUTH-07/08） ----
 
     /** 极验参数：`token`、`geetest.gt`、`geetest.challenge`。 */
@@ -64,6 +70,19 @@ interface BiliApi {
         goUrl: String? = null,
         source: String = ProtocolConfig.LOGIN_SOURCE_WEB,
     ): AppResult<LoginResult>
+
+    /**
+     * App 密码登录（无验证码首试）。`password` 为明文，内部用 [passwordKey]（为 null 时
+     * 先取 `/web/key`）加密后按 appkey 签名提交。成功时写入 `cookie_info.cookies`。
+     */
+    suspend fun appPasswordLogin(
+        username: String,
+        password: String,
+        passwordKey: PasswordKey? = null,
+    ): AppResult<LoginResult>
+
+    /** App 风控验证后用 code 换取 token 与 Cookie（`/x/passport-login/oauth2/access_token`）。 */
+    suspend fun appAccessToken(code: String): AppResult<LoginResult>
 
     suspend fun smsCountryList(): AppResult<SmsCountries>
 

@@ -518,6 +518,7 @@ fun VideoDanmakuSendSheet(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
     isWide: Boolean = false,
+    sendAvailable: Boolean = false,
 ) {
     var text by rememberSaveable(cid) { mutableStateOf(state.draft?.content.orEmpty()) }
     var mode by rememberSaveable(cid) { mutableStateOf(state.draft?.mode ?: DanmakuMode.Scroll) }
@@ -556,7 +557,7 @@ fun VideoDanmakuSendSheet(
                         onDraftChange(limited, mode)
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !submitting,
+                    enabled = sendAvailable && !submitting,
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -567,10 +568,18 @@ fun VideoDanmakuSendSheet(
                     placeholder = { Text("发一条弹幕吧") },
                     maxLines = 4,
                     supportingText = {
-                        Text(
-                            text = if (limit != null) "${text.length}/$limit" else "${text.length}",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                        if (!sendAvailable) {
+                            Text(
+                                text = "弹幕发送暂不可用",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        } else {
+                            Text(
+                                text = if (limit != null) "${text.length}/$limit" else "${text.length}",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     },
                 )
                 val error = state.error
@@ -578,7 +587,7 @@ fun VideoDanmakuSendSheet(
                     val message = if (error.isLoginRelated()) {
                         "登录后可发送弹幕，草稿已保留"
                     } else {
-                        "弹幕发送接口暂不可用，草稿已保留"
+                        "弹幕发送暂不可用，草稿已保留"
                     }
                     Text(
                         text = message,
@@ -617,7 +626,13 @@ fun VideoDanmakuSendSheet(
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    if (!isLoggedIn) {
+                    if (!sendAvailable) {
+                        DanmakuSendButton(
+                            submitting = false,
+                            enabled = false,
+                            onClick = {},
+                        )
+                    } else if (!isLoggedIn) {
                         BilumeButton(
                             text = "登录后发送",
                             onClick = onLogin,

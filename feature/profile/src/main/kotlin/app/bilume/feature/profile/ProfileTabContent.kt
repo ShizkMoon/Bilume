@@ -3,12 +3,12 @@
 package app.bilume.feature.profile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,12 +49,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.bilume.core.common.formatDuration
 import app.bilume.core.common.formatRelativeTime
-import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
-import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.model.FavoriteFolder
@@ -349,7 +348,6 @@ private fun <T> ProfileListPane(
                         top = BilumeSpacing.CompactGap,
                         bottom = BilumeSpacing.CardPadding,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
                 ) {
                     val error = state.error
                     if (error != null) {
@@ -522,7 +520,6 @@ private fun ProfileListSkeleton(horizontalPadding: Dp) {
                 top = BilumeSpacing.CompactGap,
                 bottom = BilumeSpacing.CardPadding,
             ),
-        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
         repeat(4) {
             ProfileSkeletonRow()
@@ -532,24 +529,17 @@ private fun ProfileListSkeleton(horizontalPadding: Dp) {
 
 @Composable
 private fun ProfileSkeletonRow(modifier: Modifier = Modifier) {
-    Surface(
+    ListItem(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.largeIncreased,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier.padding(BilumeSpacing.ListItemGap),
-            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-        ) {
+        leadingContent = {
             BilumeSkeleton(
                 modifier = Modifier
                     .width(ProfileCoverTargetWidth)
                     .aspectRatio(16f / 10f),
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
-            ) {
+        },
+        headlineContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
                 BilumeSkeleton(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -571,8 +561,8 @@ private fun ProfileSkeletonRow(modifier: Modifier = Modifier) {
                         .height(12.dp),
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -611,15 +601,13 @@ private fun HistoryRow(
     onDelete: () -> Unit,
 ) {
     val titleLines = adaptiveTitleLines()
-    BilumeCard(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-        ) {
+    ListItem(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick),
+        leadingContent = {
             ProfileCover(
                 url = item.coverUrl,
                 modifier = Modifier
@@ -628,17 +616,18 @@ private fun HistoryRow(
                 progress = item.progressFraction.takeIf { it > 0f },
                 durationLabel = item.durationMs.takeIf { it > 0L }?.let { formatDuration(it / 1_000L) },
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = titleLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        },
+        headlineContent = {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = titleLines,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = item.upName,
                     style = MaterialTheme.typography.labelMedium,
@@ -646,38 +635,33 @@ private fun HistoryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        if (item.durationMs > 0L) {
-                            Text(
-                                text = "看到 ${formatDuration(item.progressMs / 1_000L)} / " +
-                                    formatDuration(item.durationMs / 1_000L),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                            )
-                        }
-                        if (item.updatedAtSec > 0L) {
-                            Text(
-                                text = formatRelativeTime(item.updatedAtSec, nowSec),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    BilumeIconButton(
-                        icon = BilumeIcons.Delete,
-                        contentDescription = "删除历史记录：${item.title}",
-                        onClick = onDelete,
+                if (item.durationMs > 0L) {
+                    Text(
+                        text = "看到 ${formatDuration(item.progressMs / 1_000L)} / " +
+                            formatDuration(item.durationMs / 1_000L),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+                if (item.updatedAtSec > 0L) {
+                    Text(
+                        text = formatRelativeTime(item.updatedAtSec, nowSec),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
             }
-        }
-    }
+        },
+        trailingContent = {
+            BilumeIconButton(
+                icon = BilumeIcons.Delete,
+                contentDescription = "删除历史记录：${item.title}",
+                onClick = onDelete,
+            )
+        },
+    )
 }
 
 @Composable
@@ -693,41 +677,37 @@ private fun FavoriteFolderRow(
             append(formatRelativeTime(folder.updatedAtSec, nowSec))
         }
     }
-    BilumeCard(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(BilumeSpacing.CardPadding),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
-            ) {
-                Text(
-                    text = folder.title,
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = adaptiveTitleLines(),
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                )
-            }
+    ListItem(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick),
+        headlineContent = {
+            Text(
+                text = folder.title,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = adaptiveTitleLines(),
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+            )
+        },
+        trailingContent = {
             BilumeIcon(
                 icon = BilumeIcons.ChevronRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -737,32 +717,31 @@ private fun FavoriteItemRow(
     onClick: () -> Unit,
     onUnfavorite: () -> Unit,
 ) {
-    BilumeCard(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-        ) {
+    ListItem(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick),
+        leadingContent = {
             ProfileCover(
                 url = item.coverUrl,
                 modifier = Modifier
                     .width(ProfileCoverTargetWidth)
                     .aspectRatio(16f / 10f),
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = adaptiveTitleLines(),
-                    overflow = TextOverflow.Ellipsis,
-                )
+        },
+        headlineContent = {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = adaptiveTitleLines(),
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = item.upName,
                     style = MaterialTheme.typography.labelMedium,
@@ -770,30 +749,24 @@ private fun FavoriteItemRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (item.addedAtSec > 0L) {
-                        Text(
-                            text = "收藏于 ${formatRelativeTime(item.addedAtSec, nowSec)}",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    BilumeIconButton(
-                        icon = BilumeIcons.Favorite,
-                        contentDescription = "取消收藏：${item.title}",
-                        onClick = onUnfavorite,
+                if (item.addedAtSec > 0L) {
+                    Text(
+                        text = "收藏于 ${formatRelativeTime(item.addedAtSec, nowSec)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
                     )
                 }
             }
-        }
-    }
+        },
+        trailingContent = {
+            BilumeIconButton(
+                icon = BilumeIcons.Favorite,
+                contentDescription = "取消收藏：${item.title}",
+                onClick = onUnfavorite,
+            )
+        },
+    )
 }
 
 @Composable
@@ -803,15 +776,13 @@ private fun WatchLaterRow(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    BilumeCard(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
-        ) {
+    ListItem(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick),
+        leadingContent = {
             ProfileCover(
                 url = item.coverUrl,
                 modifier = Modifier
@@ -825,17 +796,18 @@ private fun WatchLaterRow(
                 },
                 durationLabel = item.durationMs.takeIf { it > 0L }?.let { formatDuration(it / 1_000L) },
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = adaptiveTitleLines(),
-                    overflow = TextOverflow.Ellipsis,
-                )
+        },
+        headlineContent = {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = adaptiveTitleLines(),
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = item.upName,
                     style = MaterialTheme.typography.labelMedium,
@@ -843,30 +815,24 @@ private fun WatchLaterRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (item.addedAtSec > 0L) {
-                        Text(
-                            text = "添加于 ${formatRelativeTime(item.addedAtSec, nowSec)}",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    BilumeIconButton(
-                        icon = BilumeIcons.Delete,
-                        contentDescription = "移出稍后再看：${item.title}",
-                        onClick = onRemove,
+                if (item.addedAtSec > 0L) {
+                    Text(
+                        text = "添加于 ${formatRelativeTime(item.addedAtSec, nowSec)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
                     )
                 }
             }
-        }
-    }
+        },
+        trailingContent = {
+            BilumeIconButton(
+                icon = BilumeIcons.Delete,
+                contentDescription = "移出稍后再看：${item.title}",
+                onClick = onRemove,
+            )
+        },
+    )
 }
 
 /** 历史/收藏/稍后再看行卡封面固定宽度，请求与布局共用。 */

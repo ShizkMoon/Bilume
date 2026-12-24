@@ -35,22 +35,30 @@ data class DanmakuConfig(
     /** 单帧最多调度条数，超出本帧丢弃。 */
     val maxSpawnPerFrame: Int = DEFAULT_MAX_SPAWN_PER_FRAME,
 ) {
-    /** 返回把数值字段夹回合法区间的副本；幂等。 */
+    /** 返回把数值字段夹回合法区间、集合/列表去重并截断的副本；幂等。 */
     fun sanitized(): DanmakuConfig {
         val safeOpacity = opacity.finiteOr(1f).coerceIn(MIN_OPACITY, MAX_OPACITY)
         val safeFontScale = fontScale.finiteOr(1f).coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
         val safeSpeed = speed.finiteOr(1f).coerceIn(MIN_SPEED, MAX_SPEED)
         val safeArea = areaFraction.finiteOr(DEFAULT_AREA_FRACTION).coerceIn(MIN_AREA_FRACTION, MAX_AREA_FRACTION)
-        val safeMaxActive = maxActive.coerceAtLeast(0)
-        val safeMaxSpawn = maxSpawnPerFrame.coerceAtLeast(0)
+        val safeMaxActive = maxActive.coerceIn(0, MAX_ACTIVE_LIMIT)
+        val safeMaxSpawn = maxSpawnPerFrame.coerceIn(0, MAX_SPAWN_PER_FRAME_LIMIT)
         val safeMinWeight = minWeight.coerceAtLeast(0)
+        val safeKeywords = normalizeList(blockedKeywords, DanmakuFilter.MAX_KEYWORDS)
+        val safeRegex = normalizeList(blockedRegex, DanmakuFilter.MAX_REGEXES)
+        val safeColors = normalizeSet(blockedColors, DanmakuFilter.MAX_BLOCKED_COLORS) { it and Danmaku.RGB_MASK }
+        val safePools = normalizeSet(allowedPools, DanmakuFilter.MAX_ALLOWED_POOLS)
         if (safeOpacity == opacity &&
             safeFontScale == fontScale &&
             safeSpeed == speed &&
             safeArea == areaFraction &&
             safeMaxActive == maxActive &&
             safeMaxSpawn == maxSpawnPerFrame &&
-            safeMinWeight == minWeight
+            safeMinWeight == minWeight &&
+            safeKeywords == blockedKeywords &&
+            safeRegex == blockedRegex &&
+            safeColors == blockedColors &&
+            safePools == allowedPools
         ) {
             return this
         }
@@ -62,6 +70,10 @@ data class DanmakuConfig(
             minWeight = safeMinWeight,
             maxActive = safeMaxActive,
             maxSpawnPerFrame = safeMaxSpawn,
+            blockedKeywords = safeKeywords,
+            blockedRegex = safeRegex,
+            blockedColors = safeColors,
+            allowedPools = safePools,
         )
     }
 
@@ -77,6 +89,8 @@ data class DanmakuConfig(
         const val MAX_AREA_FRACTION = 1f
         const val DEFAULT_MAX_ACTIVE = 300
         const val DEFAULT_MAX_SPAWN_PER_FRAME = 64
+        const val MAX_ACTIVE_LIMIT = 600
+        const val MAX_SPAWN_PER_FRAME_LIMIT = 128
 
         val DEFAULT_BLOCKED_MODES: Set<DanmakuMode> = setOf(
             DanmakuMode.Advanced,
@@ -87,3 +101,25 @@ data class DanmakuConfig(
 }
 
 private fun Float.finiteOr(default: Float): Float = if (isFinite()) this else default
+
+private fun <T> normalizeList(values: Collection<T>, limit: Int): List<T> {
+    val result = LinkedHashSet<T>(minOf(values.size, limit))
+    for (value in values) {
+        result.add(value)
+        if (result.size >= limit) break
+    }
+    return result.toList()
+}
+
+private fun <T> normalizeSet(
+    values: Collection<T>,
+    limit: Int,
+    transform: (T) -> T = { it },
+): Set<T> {
+    val result = LinkedHashSet<T>(minOf(values.size, limit))
+    for (value in values) {
+        result.add(transform(value))
+        if (result.size >= limit) break
+    }
+    return result
+}

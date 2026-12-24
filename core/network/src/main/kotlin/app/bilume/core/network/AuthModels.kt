@@ -61,6 +61,7 @@ data class QrPoll(
     val url: String? = null,
     val refreshToken: String? = null,
     val timestamp: Long? = null,
+    val accessToken: String? = null,
 )
 
 data class GeetestCaptcha(
@@ -100,6 +101,7 @@ data class LoginResult(
     val url: String? = null,
     val refreshToken: String? = null,
     val timestamp: Long? = null,
+    val accessToken: String? = null,
 ) {
     val isSuccess: Boolean get() = status == 0
 

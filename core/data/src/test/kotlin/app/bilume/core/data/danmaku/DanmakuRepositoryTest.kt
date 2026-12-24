@@ -307,4 +307,58 @@ class DanmakuRepositoryTest {
 
         assertEquals(listOf(100L, 200L, 300L, 400L), repository.loadedProgressMs(3L))
     }
+
+    @Test
+    fun `estimated byte limit evicts least recently used segments`() = runTest {
+        val dispatchers = testDispatchers()
+        val longContent = "a".repeat(1_000)
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val segIndex = args[1] as Int
+                    AppResult.Success(encodeSegment(listOf(Triple(segIndex.toLong() + 1, 100, "$segIndex:$longContent"))))
+                },
+            ),
+        )
+        val repository = DanmakuRepository(
+            api = api,
+            scope = backgroundScope,
+            dispatcherProvider = dispatchers,
+            maxTotalBytes = 3_000L,
+        )
+
+        assertTrue(repository.loadSegment(7L, 0) is AppResult.Success)
+        assertNotNull(repository.cached(7L, 0))
+        assertTrue(repository.loadSegment(7L, 1) is AppResult.Success)
+
+        // 单条约 2.2KB：两条超过 3000 字节，最旧的段 0 被淘汰。
+        assertNull(repository.cached(7L, 0))
+        assertNotNull(repository.cached(7L, 1))
+        assertEquals(1, repository.cachedItemCount(7L))
+    }
+
+    @Test
+    fun `total item limit evicts oldest segment across cids`() = runTest {
+        val dispatchers = testDispatchers()
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val cid = args[0] as Long
+                    AppResult.Success(encodeSegment(listOf(Triple(cid, 100, "item-$cid"))))
+                },
+            ),
+        )
+        val repository = DanmakuRepository(
+            api = api,
+            scope = backgroundScope,
+            dispatcherProvider = dispatchers,
+            maxTotalItems = 1,
+        )
+
+        assertTrue(repository.loadSegment(1L, 0) is AppResult.Success)
+        assertTrue(repository.loadSegment(2L, 0) is AppResult.Success)
+
+        assertNull(repository.cached(1L, 0))
+        assertNotNull(repository.cached(2L, 0))
+    }
 }

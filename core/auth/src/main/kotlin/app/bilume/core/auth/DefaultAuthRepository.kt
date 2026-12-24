@@ -110,33 +110,45 @@ class DefaultAuthRepository(
 
     // ---- 扫码登录 ----
 
-    override suspend fun requestQrLogin(): AppResult<QrLoginTicket> =
-        when (val result = callApi { api.qrGenerate() }) {
+    override suspend fun requestQrLogin(mode: QrLoginMode): AppResult<QrLoginTicket> {
+        val path = if (mode == QrLoginMode.Tv) {
+            ProtocolConfig.Paths.TV_QR_AUTH_CODE
+        } else {
+            ProtocolConfig.Paths.QR_GENERATE
+        }
+        val result = callApi {
+            if (mode == QrLoginMode.Tv) api.tvQrGenerate() else api.qrGenerate()
+        }
+        return when (result) {
             is AppResult.Failure -> result
             is AppResult.Success -> {
                 val generated = result.value
                 if (generated.url.isBlank() || generated.qrcodeKey.isBlank()) {
                     AppResult.Failure(
-                        AppError.Parse(
-                            ProtocolConfig.Paths.QR_GENERATE,
-                            "qrcode/generate 响应缺少 url 或 qrcode_key",
-                        ),
+                        AppError.Parse(path, "扫码响应缺少 url 或 key"),
                     )
                 } else {
-                    AppResult.Success(QrLoginTicket(qrUrl = generated.url, key = generated.qrcodeKey))
+                    AppResult.Success(
+                        QrLoginTicket(qrUrl = generated.url, key = generated.qrcodeKey, mode = mode),
+                    )
                 }
             }
         }
+    }
 
-    override suspend fun pollQrLogin(key: String): QrLoginState {
+    override suspend fun pollQrLogin(key: String, mode: QrLoginMode): QrLoginState {
         if (key.isBlank()) {
             return QrLoginState.Error(
                 AppError.Api(-400, "qrcode_key 不能为空", ApiErrorKind.Unknown),
             )
         }
-        return when (val result = callApi { api.qrPoll(key) }) {
+        return when (
+            val result = callApi {
+                if (mode == QrLoginMode.Tv) api.tvQrPoll(key) else api.qrPoll(key)
+            }
+        ) {
             is AppResult.Failure -> QrLoginState.Error(result.error)
-            is AppResult.Success -> mapQrPoll(result.value)
+            is AppResult.Success -> mapQrPoll(result.value, mode)
         }
     }
 
@@ -158,7 +170,7 @@ class DefaultAuthRepository(
         val terminal = withTimeoutOrNull(timeoutMs.coerceAtLeast(0L)) {
             var finalState: QrLoginState? = null
             while (finalState == null) {
-                val state = pollQrLogin(ticket.key)
+                val state = pollQrLogin(ticket.key, ticket.mode)
                 notify(state)
                 when (state) {
                     QrLoginState.Confirmed, QrLoginState.Expired, is QrLoginState.Error -> finalState = state
@@ -173,10 +185,10 @@ class DefaultAuthRepository(
         return expired
     }
 
-    private suspend fun mapQrPoll(poll: QrPoll): QrLoginState = when (poll.code) {
+    private suspend fun mapQrPoll(poll: QrPoll, mode: QrLoginMode): QrLoginState = when (poll.code) {
         QR_CODE_EXPIRED -> QrLoginState.Expired
         QR_CODE_SCANNED -> QrLoginState.Scanned
-        QR_CODE_NOT_SCANNED -> QrLoginState.Waiting
+        QR_CODE_NOT_SCANNED, TV_QR_CODE_NOT_SCANNED -> QrLoginState.Waiting
         0 -> confirmQrLogin(poll)
         else -> when (poll.status) {
             QrPollStatus.Expired -> QrLoginState.Expired
@@ -186,7 +198,9 @@ class DefaultAuthRepository(
             QrPollStatus.Unknown -> QrLoginState.Error(
                 AppError.Api(
                     code = poll.code,
-                    message = poll.message.ifBlank { "未知扫码状态：${poll.code}" },
+                    message = poll.message.ifBlank {
+                        if (mode == QrLoginMode.Tv) "未知扫码状态" else "未知扫码状态：${poll.code}"
+                    },
                     kind = ApiErrorKind.Unknown,
                 ),
             )
@@ -194,7 +208,12 @@ class DefaultAuthRepository(
     }
 
     private suspend fun confirmQrLogin(poll: QrPoll): QrLoginState =
-        when (val outcome = completeLogin(refreshToken = poll.refreshToken)) {
+        when (
+            val outcome = completeLogin(
+                refreshToken = poll.refreshToken,
+                accessToken = poll.accessToken,
+            )
+        ) {
             is AuthResult.Success -> QrLoginState.Confirmed
             is AuthResult.Failure -> QrLoginState.Error(outcome.error.toAppError())
         }
@@ -219,9 +238,13 @@ class DefaultAuthRepository(
                 ),
             )
         }
-        val solved = when (val geetestResult = resolveGeetest(geetest)) {
-            is AuthResult.Failure -> return geetestResult
-            is AuthResult.Success -> geetestResult.value
+        val solved = if (geetest == null) {
+            null
+        } else {
+            when (val geetestResult = resolveGeetest(geetest)) {
+                is AuthResult.Failure -> return geetestResult
+                is AuthResult.Success -> geetestResult.value
+            }
         }
         val key = when (val keyResult = callApi { api.passwordKey() }) {
             is AppResult.Failure -> return AuthResult.Failure(keyResult.error.toTypedAuthError())
@@ -237,14 +260,22 @@ class DefaultAuthRepository(
             )
         }
         val login = callApi {
-            api.passwordLogin(
-                username = username,
-                password = password,
-                geetest = solved,
-                passwordKey = key,
-                keep = keep,
-                goUrl = goUrl,
-            )
+            if (solved == null) {
+                api.appPasswordLogin(
+                    username = username,
+                    password = password,
+                    passwordKey = key,
+                )
+            } else {
+                api.passwordLogin(
+                    username = username,
+                    password = password,
+                    geetest = solved,
+                    passwordKey = key,
+                    keep = keep,
+                    goUrl = goUrl,
+                )
+            }
         }
         return handleLoginResult(login)
     }
@@ -423,9 +454,28 @@ class DefaultAuthRepository(
                 ),
             )
         }
-        return when (val exchange = callApi { api.exchangeCookie(code) }) {
-            is AppResult.Failure -> AuthResult.Failure(exchange.error.toTypedAuthError())
-            is AppResult.Success -> completeLogin(refreshToken = null)
+        val webExchange = callApi { api.exchangeCookie(code) }
+        if (webExchange is AppResult.Success) {
+            return completeLogin(refreshToken = null)
+        }
+        // App 密码风控返回的 code 需走 oauth2/access_token 换票；Web exchange_cookie 失败时尝试。
+        val appExchange = callApi { api.appAccessToken(code) }
+        return when (appExchange) {
+            is AppResult.Failure -> AuthResult.Failure(
+                (webExchange as AppResult.Failure).error.toTypedAuthError(),
+            )
+
+            is AppResult.Success -> {
+                val token = appExchange.value
+                if (token.isSuccess) {
+                    completeLogin(
+                        refreshToken = token.refreshToken,
+                        accessToken = token.accessToken,
+                    )
+                } else {
+                    completeLogin(refreshToken = null)
+                }
+            }
         }
     }
 
@@ -487,10 +537,14 @@ class DefaultAuthRepository(
                                 kind = ApiErrorKind.RiskControl,
                             ),
                             message = login.message,
+                            riskUrl = login.url,
                         ),
                     )
                 } else {
-                    completeLogin(refreshToken = login.refreshToken)
+                    completeLogin(
+                        refreshToken = login.refreshToken,
+                        accessToken = login.accessToken,
+                    )
                 }
             }
         }
@@ -499,7 +553,10 @@ class DefaultAuthRepository(
      * 登录成功后的统一收尾：确认 Cookie 已由 CookieJar 写回，nav 校验后保存会话并更新状态。
      * 任何失败都不假装登录成功；-101/-111 清除全部会话。
      */
-    private suspend fun completeLogin(refreshToken: String?): AuthResult<AuthSession> {
+    private suspend fun completeLogin(
+        refreshToken: String?,
+        accessToken: String? = null,
+    ): AuthResult<AuthSession> {
         val cookies = cookieStore.readAll()
         if (cookies.isEmpty()) {
             return AuthResult.Failure(
@@ -534,7 +591,7 @@ class DefaultAuthRepository(
             mid = nav.mid,
             uname = nav.uname,
             avatarUrl = nav.face,
-            accessKey = existing?.accessKey,
+            accessKey = accessToken ?: existing?.accessKey,
             refreshToken = refreshToken ?: existing?.refreshToken,
             cookies = currentCookies,
         )
@@ -582,5 +639,6 @@ class DefaultAuthRepository(
         const val QR_CODE_EXPIRED = 86038
         const val QR_CODE_SCANNED = 86090
         const val QR_CODE_NOT_SCANNED = 86101
+        const val TV_QR_CODE_NOT_SCANNED = 86039
     }
 }

@@ -29,6 +29,7 @@ import app.bilume.core.navigation.AnimeEmbyPlayerRoute
 import app.bilume.core.navigation.AnimePlayerRoute
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.NavigationDestination
+import app.bilume.core.navigation.VideoRoute
 import app.bilume.core.navigation.navigate
 import app.bilume.core.navigation.switchRoot
 import app.bilume.navigation.BilumeNavDisplay
@@ -154,7 +155,7 @@ private fun BilumeReadyApp(
             backStack.firstOrNull() as? BilumeRoute,
         ) ?: NavigationDestination.DEFAULT
         val lastRoute = backStack.lastOrNull()
-        val isFullBleedRoute = lastRoute is AnimePlayerRoute || lastRoute is AnimeEmbyPlayerRoute
+        val isFullBleedRoute = lastRoute is VideoRoute || lastRoute is AnimePlayerRoute || lastRoute is AnimeEmbyPlayerRoute
 
         CompositionLocalProvider(LocalAppPaneModeState provides paneModeState) {
             AppScaffold(

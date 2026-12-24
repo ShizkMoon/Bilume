@@ -4,6 +4,7 @@ import app.bilume.core.auth.AuthRepository
 import app.bilume.core.auth.AuthResult
 import app.bilume.core.auth.AuthSession
 import app.bilume.core.auth.AuthState
+import app.bilume.core.auth.QrLoginMode
 import app.bilume.core.auth.QrLoginState
 import app.bilume.core.auth.QrLoginTicket
 import app.bilume.core.common.AppError
@@ -68,10 +69,10 @@ class FakeProfileAuthRepository(
         return handleAuthErrorResult
     }
 
-    override suspend fun requestQrLogin(): AppResult<QrLoginTicket> =
+    override suspend fun requestQrLogin(mode: QrLoginMode): AppResult<QrLoginTicket> =
         throw UnsupportedOperationException("Not used in profile tests")
 
-    override suspend fun pollQrLogin(key: String): QrLoginState =
+    override suspend fun pollQrLogin(key: String, mode: QrLoginMode): QrLoginState =
         throw UnsupportedOperationException("Not used in profile tests")
 
     override suspend fun awaitQrLogin(

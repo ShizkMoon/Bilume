@@ -122,4 +122,25 @@ class DanmakuWidthCacheTest {
         cache.widthPx("a", 16f)
         assertEquals(2, measurer.widthCalls)
     }
+
+    @Test
+    fun `overlong content is measured but never cached`() {
+        val measurer = StubTextMeasurer()
+        val cache = cache(measurer)
+        val longText = "字".repeat(DanmakuDisplayLimits.MAX_CONTENT_CODE_POINTS + 1)
+        cache.beginFrame()
+        val first = cache.widthPx(longText, 16f)
+        assertTrue(first != null && first > 0f)
+        assertEquals(0, cache.size)
+        cache.beginFrame()
+        cache.widthPx(longText, 16f)
+        assertEquals(2, measurer.widthCalls)
+        assertEquals(0, cache.size)
+
+        val shortText = "短文本"
+        cache.widthPx(shortText, 16f)
+        cache.widthPx(shortText, 16f)
+        assertEquals(1, cache.size)
+        assertEquals(3, measurer.widthCalls)
+    }
 }

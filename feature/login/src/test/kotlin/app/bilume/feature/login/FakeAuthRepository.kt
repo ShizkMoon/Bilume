@@ -6,6 +6,7 @@ import app.bilume.core.auth.AuthRepository
 import app.bilume.core.auth.AuthResult
 import app.bilume.core.auth.AuthSession
 import app.bilume.core.auth.AuthState
+import app.bilume.core.auth.QrLoginMode
 import app.bilume.core.auth.QrLoginState
 import app.bilume.core.auth.QrLoginTicket
 import app.bilume.core.common.AppError
@@ -48,6 +49,8 @@ class FakeAuthRepository : AuthRepository {
         private set
     val qrRequestResults = ArrayDeque<AppResult<QrLoginTicket>>()
     var qrRequestGate: CompletableDeferred<Unit>? = null
+    val qrRequestModes = mutableListOf<QrLoginMode>()
+    val qrPollModes = mutableListOf<QrLoginMode>()
 
     var qrPollCount: Int = 0
         private set
@@ -79,9 +82,29 @@ class FakeAuthRepository : AuthRepository {
     var smsLoginFailure: Throwable? = null
     var smsLoginResult: AuthResult<AuthSession> = AuthResult.Success(DEFAULT_SESSION)
 
-    fun qrTicketFor(index: Int): QrLoginTicket = QrLoginTicket(
+    var riskCaptchaResult: AppResult<RiskCaptcha> = AppResult.Success(
+        RiskCaptcha(
+            recaptchaType = "geetest",
+            recaptchaToken = "recaptcha-token",
+            gt = "gee-gt",
+            challenge = "gee-challenge",
+        ),
+    )
+    val riskSmsSendCalls = mutableListOf<List<String>>()
+    var riskSmsSendGate: CompletableDeferred<Unit>? = null
+    var riskSmsSendResult: AppResult<RiskSmsSendResult> =
+        AppResult.Success(RiskSmsSendResult(captchaKey = "risk-captcha-key"))
+    val riskTelVerifyCalls = mutableListOf<List<String>>()
+    var riskTelVerifyGate: CompletableDeferred<Unit>? = null
+    var riskTelVerifyResult: AppResult<RiskTelVerify> =
+        AppResult.Success(RiskTelVerify(code = "exchange-code"))
+    val exchangeRiskCodes = mutableListOf<String>()
+    var exchangeRiskResult: AuthResult<AuthSession> = AuthResult.Success(DEFAULT_SESSION)
+
+    fun qrTicketFor(index: Int, mode: QrLoginMode = QrLoginMode.Web): QrLoginTicket = QrLoginTicket(
         qrUrl = "https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=key-$index",
         key = "key-$index",
+        mode = mode,
     )
 
     override suspend fun restore() = Unit
@@ -92,14 +115,16 @@ class FakeAuthRepository : AuthRepository {
 
     override suspend fun handleAuthError(error: AppError): Boolean = false
 
-    override suspend fun requestQrLogin(): AppResult<QrLoginTicket> {
+    override suspend fun requestQrLogin(mode: QrLoginMode): AppResult<QrLoginTicket> {
         qrRequestCount += 1
+        qrRequestModes += mode
         qrRequestGate?.await()
-        return qrRequestResults.removeFirstOrNull() ?: AppResult.Success(qrTicketFor(qrRequestCount))
+        return qrRequestResults.removeFirstOrNull() ?: AppResult.Success(qrTicketFor(qrRequestCount, mode))
     }
 
-    override suspend fun pollQrLogin(key: String): QrLoginState {
+    override suspend fun pollQrLogin(key: String, mode: QrLoginMode): QrLoginState {
         qrPollCount += 1
+        qrPollModes += mode
         return qrPollResults.removeFirstOrNull() ?: qrPollDefault
     }
 
@@ -121,7 +146,7 @@ class FakeAuthRepository : AuthRepository {
         val terminal = withTimeoutOrNull(timeoutMs.coerceAtLeast(0L)) {
             var finalState: QrLoginState? = null
             while (finalState == null) {
-                val state = pollQrLogin(ticket.key)
+                val state = pollQrLogin(ticket.key, ticket.mode)
                 notify(state)
                 when (state) {
                     QrLoginState.Confirmed, QrLoginState.Expired, is QrLoginState.Error -> finalState = state
@@ -193,7 +218,7 @@ class FakeAuthRepository : AuthRepository {
 
     override suspend fun refreshToken(): AppResult<Unit> = unused()
 
-    override suspend fun riskCaptcha(): AppResult<RiskCaptcha> = unused()
+    override suspend fun riskCaptcha(): AppResult<RiskCaptcha> = riskCaptchaResult
 
     override suspend fun riskSmsSend(
         tmpCode: String,
@@ -201,17 +226,27 @@ class FakeAuthRepository : AuthRepository {
         geeChallenge: String,
         geeValidate: String,
         geeSeccode: String,
-    ): AppResult<RiskSmsSendResult> = unused()
+    ): AppResult<RiskSmsSendResult> {
+        riskSmsSendCalls += listOf(tmpCode, recaptchaToken, geeChallenge, geeValidate, geeSeccode)
+        riskSmsSendGate?.await()
+        return riskSmsSendResult
+    }
 
     override suspend fun riskTelVerify(
         tmpCode: String,
         captchaKey: String,
         code: String,
         requestId: String,
-    ): AppResult<RiskTelVerify> = unused()
+    ): AppResult<RiskTelVerify> {
+        riskTelVerifyCalls += listOf(tmpCode, captchaKey, code, requestId)
+        riskTelVerifyGate?.await()
+        return riskTelVerifyResult
+    }
 
-    override suspend fun exchangeRiskCookie(code: String): AuthResult<AuthSession> =
-        AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Unknown, AppError.Unknown(null)))
+    override suspend fun exchangeRiskCookie(code: String): AuthResult<AuthSession> {
+        exchangeRiskCodes += code
+        return exchangeRiskResult
+    }
 
     private fun <T> unused(): AppResult<T> = AppResult.Failure(AppError.Unknown(null))
 

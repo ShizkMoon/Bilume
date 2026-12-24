@@ -152,6 +152,8 @@ class DanmakuWidthCache(
     }
 
     private fun store(content: String, fontSizePx: Float, width: Float) {
+        // 超长文本只返回本次测量结果，不进入缓存，避免长串占据缓存与拖慢比较。
+        if (DanmakuDisplayLimits.exceeds(content)) return
         val bucket = buckets[content] ?: Bucket().also { buckets[content] = it }
         if (bucket.put(fontSizePx, width)) entryCount++
         evictIfNeeded()

@@ -683,12 +683,16 @@ internal fun parseQrPoll(data: JsonObject?): QrPoll {
 
 internal fun parseLoginResult(data: JsonObject?): LoginResult {
     val root = data ?: JsonObject(emptyMap())
+    val tokenInfo = root.obj("token_info")
     return LoginResult(
         status = root.int("status"),
         message = root.stringOrNull("message"),
         url = root.stringOrNull("url")?.takeIf { it.isNotBlank() },
-        refreshToken = root.stringOrNull("refresh_token")?.takeIf { it.isNotBlank() },
+        refreshToken = root.stringOrNull("refresh_token")?.takeIf { it.isNotBlank() }
+            ?: tokenInfo?.stringOrNull("refresh_token")?.takeIf { it.isNotBlank() },
         timestamp = root.longOrNull("timestamp"),
+        accessToken = tokenInfo?.stringOrNull("access_token")?.takeIf { it.isNotBlank() }
+            ?: root.stringOrNull("access_token")?.takeIf { it.isNotBlank() },
     )
 }
 

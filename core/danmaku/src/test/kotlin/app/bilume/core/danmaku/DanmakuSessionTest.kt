@@ -984,6 +984,79 @@ class DanmakuSessionTest {
         assertEquals(6000L, first.spawnedCount + first.droppedCount)
     }
 
+    @Test
+    fun `overlong display content is truncated without touching the source`() {
+        val session = newSession()
+        val original = "😀".repeat(DanmakuDisplayLimits.MAX_CONTENT_CODE_POINTS + 50)
+        val item = testDanmaku(1, progressMs = 0, content = original)
+        session.loadSegment(0, listOf(item))
+        val frame = session.frameAt(0L, viewport(), fullConfig)
+        val active = frame.items.single()
+        assertEquals(DanmakuDisplayLimits.MAX_CONTENT_CODE_POINTS, active.content.codePointCount(0, active.content.length))
+        assertTrue(active.content.startsWith("😀"))
+        assertEquals(original, item.content)
+    }
+
+    @Test
+    fun `same segment with identical data version keeps active entries`() {
+        val session = newSession()
+        val items = listOf(testDanmaku(1, progressMs = 0, content = "keep"))
+        session.loadSegment(0, items)
+        session.frameAt(0L, viewport(), fullConfig)
+        assertEquals(1, session.activeCount)
+        val xAfterFirst = session.frameAt(16L, viewport(), fullConfig).items.single().x
+
+        // 同分段同内容的新列表实例：不重置调度与活跃条目。
+        session.loadSegment(0, listOf(testDanmaku(1, progressMs = 0, content = "keep")))
+        assertEquals(1, session.activeCount)
+        val xContinued = session.frameAt(32L, viewport(), fullConfig).items.single().x
+        assertTrue(xContinued < xAfterFirst, "x should continue: $xAfterFirst -> $xContinued")
+
+        // 内容变化导致数据版本变化：重置并从当前位置重新调度。
+        session.loadSegment(0, listOf(testDanmaku(1, progressMs = 0, content = "changed")))
+        assertEquals(0, session.activeCount)
+    }
+
+    @Test
+    fun `slow measurement time is reported per frame`() {
+        val slow = object : DanmakuTextMetrics {
+            private val delegate = DanmakuWidthCache(StubTextMeasurer())
+            override fun beginFrame(maxNewPerFrame: Int) = delegate.beginFrame(maxNewPerFrame)
+            override fun widthPx(content: String, fontSizePx: Float): Float? {
+                Thread.sleep(5L)
+                return delegate.widthPx(content, fontSizePx)
+            }
+            override fun heightPx(fontSizePx: Float): Float = delegate.heightPx(fontSizePx)
+            override fun clear() = delegate.clear()
+        }
+        val session = DanmakuSession(slow)
+        session.loadSegment(0, listOf(testDanmaku(1, progressMs = 0, content = "slow")))
+        session.frameAt(0L, viewport(), fullConfig)
+        assertTrue(
+            session.lastFrameMeasurementNanos >= 4_000_000L,
+            "measurement nanos=${session.lastFrameMeasurementNanos}",
+        )
+    }
+
+    @Test
+    fun `dense segment stays capped and truncated under high load`() {
+        val session = newSession()
+        val items = List(DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES + 500) { index ->
+            testDanmaku(index.toLong() + 1, progressMs = index / 10, content = "dense$index")
+        }
+        session.loadSegment(0, items)
+        assertEquals(DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES, session.itemCount)
+        val vp = viewport()
+        val config = fullConfig.copy(maxActive = 300, maxSpawnPerFrame = 64)
+        var time = 0L
+        repeat(120) {
+            val frame = session.frameAt(time, vp, config)
+            assertTrue(frame.activeCount <= 300, "active=${frame.activeCount}")
+            time += 16L
+        }
+        assertTrue(session.activeCount <= 300)
+    }
+
     private fun assertFrameInvariants(frame: FrameSnapshot, widthPx: Int) {
         val byLane = HashMap<Int, MutableList<ActiveDanmaku>>()
         for (entry in frame) {

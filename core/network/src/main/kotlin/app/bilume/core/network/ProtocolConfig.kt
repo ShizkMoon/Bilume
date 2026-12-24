@@ -17,6 +17,15 @@ object ProtocolConfig {
     const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/131.0.0.0 Safari/537.36"
+    /** App 端（android_hd）UA，与 App 签名 appkey 配套；来源 PiliPlus/Bilby。 */
+    const val APP_USER_AGENT =
+        "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) os/android model/android_hd " +
+            "mobi_app/android_hd build/2001100 channel/master innerVer/2001100 osVer/15 network/2"
+
+    /** Android 版 UA，用于 App 密码登录与风控换票。 */
+    const val ANDROID_APP_USER_AGENT =
+        "Mozilla/5.0 BiliDroid/8.43.0 (bbcallen@gmail.com) os/android model/android " +
+            "mobi_app/android build/8430300 channel/master innerVer/8430300 osVer/15 network/2"
     const val DEFAULT_REFERER = "https://www.bilibili.com/"
     const val DEFAULT_ORIGIN = "https://www.bilibili.com"
 
@@ -78,6 +87,10 @@ object ProtocolConfig {
 
         const val QR_GENERATE = "/x/passport-login/web/qrcode/generate"
         const val QR_POLL = "/x/passport-login/web/qrcode/poll"
+        const val TV_QR_AUTH_CODE = "/x/passport-tv-login/qrcode/auth_code"
+        const val TV_QR_POLL = "/x/passport-tv-login/qrcode/poll"
+        const val APP_PASSWORD_LOGIN = "/x/passport-login/oauth2/login"
+        const val APP_ACCESS_TOKEN = "/x/passport-login/oauth2/access_token"
         const val CAPTCHA = "/x/passport-login/captcha"
         const val PASSWORD_KEY = "/x/passport-login/web/key"
         const val PASSWORD_LOGIN = "/x/passport-login/web/login"

@@ -108,4 +108,36 @@ class DanmakuConfigTest {
         assertEquals(0, DanmakuProtocolConfig.segmentIndexAt(-1L))
         assertEquals(1, DanmakuProtocolConfig.SEGMENT_BASE)
     }
+
+    @Test
+    fun `sanitize clamps caps and deduplicates bounded collections`() {
+        val raw = DanmakuConfig(
+            maxActive = 5_000,
+            maxSpawnPerFrame = -1,
+            minWeight = -3,
+            blockedKeywords = List(150) { "dup" },
+            blockedRegex = List(30) { "a+" },
+            blockedColors = List(100) { 0xFF000000.toInt() or (it % 80) }.toSet(),
+            allowedPools = (0 until 40).map { it }.toSet(),
+        )
+        val sanitized = raw.sanitized()
+
+        assertEquals(DanmakuConfig.MAX_ACTIVE_LIMIT, sanitized.maxActive)
+        assertEquals(0, sanitized.maxSpawnPerFrame)
+        assertEquals(0, sanitized.minWeight)
+        assertEquals(1, sanitized.blockedKeywords.size)
+        assertEquals(1, sanitized.blockedRegex.size)
+        assertEquals(DanmakuFilter.MAX_BLOCKED_COLORS, sanitized.blockedColors.size)
+        assertEquals(DanmakuFilter.MAX_ALLOWED_POOLS, sanitized.allowedPools.size)
+        assertTrue(sanitized.blockedColors.all { it and 0xFF000000.toInt() == 0 })
+        assertSame(sanitized, sanitized.sanitized())
+        val uniqueKeywords = DanmakuConfig(blockedKeywords = List(150) { "k$it" }).sanitized()
+        assertEquals(DanmakuFilter.MAX_KEYWORDS, uniqueKeywords.blockedKeywords.size)
+        val uniqueRegex = DanmakuConfig(blockedRegex = List(30) { "r$it" }).sanitized()
+        assertEquals(DanmakuFilter.MAX_REGEXES, uniqueRegex.blockedRegex.size)
+
+        val low = DanmakuConfig(maxActive = -10, maxSpawnPerFrame = 999).sanitized()
+        assertEquals(0, low.maxActive)
+        assertEquals(DanmakuConfig.MAX_SPAWN_PER_FRAME_LIMIT, low.maxSpawnPerFrame)
+    }
 }

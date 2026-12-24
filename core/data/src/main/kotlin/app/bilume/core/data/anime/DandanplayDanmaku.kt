@@ -5,6 +5,7 @@ import app.bilume.core.common.DefaultDispatcherProvider
 import app.bilume.core.common.DispatcherProvider
 import app.bilume.core.common.toAppError
 import app.bilume.core.danmaku.Danmaku
+import app.bilume.core.danmaku.DanmakuDisplayLimits
 import app.bilume.core.danmaku.DanmakuMode
 import app.bilume.core.danmaku.DanmakuProtocolConfig
 import app.bilume.core.network.anime.DandanplayComment
@@ -18,10 +19,11 @@ import kotlinx.coroutines.async
 /**
  * 弹弹play 弹幕按 episodeId 的有界缓存。
  *
- * - 每个 episode 缓存整份已映射弹幕列表，最多 [maxEpisodes] 个，超限按 LRU 淘汰；
+ * - 每个 episode 缓存整份已映射弹幕列表（按段分桶、排序规范化），最多 [maxEpisodes] 个，
+ *   超限按 LRU 淘汰；过期条目在读写时清除，不占用新鲜条目的容量；
  * - 超过 [ttlMs]（默认 10 分钟）视为未命中并重新拉取，`<= 0` 不启用 TTL；
- * - 同一 episodeId 的并发请求合并为一个，失败不缓存；
- * - 配置变更调用 [invalidate]，在途旧请求完成后不会写回缓存。
+ * - 同一 episodeId 的并发请求合并为一个，失败不缓存；映射、分桶与排序在 IO 线程完成；
+ * - 配置变更调用 [invalidate]，在途旧请求不会写回缓存。
  */
 internal class DandanplayDanmakuCache(
     private val scope: CoroutineScope,
@@ -43,11 +45,8 @@ internal class DandanplayDanmakuCache(
     private var generation: Long = 0L
 
     fun cached(episodeId: Long): List<Danmaku>? = synchronized(cacheLock) {
+        purgeExpiredLocked(clockMs())
         val entry = cache[episodeId] ?: return@synchronized null
-        if (isExpired(entry, clockMs())) {
-            cache.remove(episodeId)
-            return@synchronized null
-        }
         entry.items
     }
 
@@ -71,9 +70,12 @@ internal class DandanplayDanmakuCache(
             cache.clear()
             generation += 1L
         }
-        synchronized(inFlightLock) {
+        val pending = synchronized(inFlightLock) {
+            val active = inFlight.values.toList()
             inFlight.clear()
+            active
         }
+        pending.forEach { it.cancel() }
     }
 
     private fun createInFlight(
@@ -89,10 +91,14 @@ internal class DandanplayDanmakuCache(
             } catch (throwable: Throwable) {
                 AppResult.Failure(throwable.toAppError())
             }
-            if (result is AppResult.Success) {
-                store(episodeId, result.value, loadGeneration)
+            when (result) {
+                is AppResult.Success -> {
+                    val segmented = buildSegmentedList(result.value)
+                    store(episodeId, segmented, loadGeneration)
+                    AppResult.Success(segmented)
+                }
+                is AppResult.Failure -> result
             }
-            result
         }
         inFlight[episodeId] = created
         created.invokeOnCompletion {
@@ -106,13 +112,24 @@ internal class DandanplayDanmakuCache(
     private fun store(episodeId: Long, items: List<Danmaku>, loadGeneration: Long) {
         synchronized(cacheLock) {
             if (loadGeneration != generation) return
-            cache[episodeId] = Entry(items = items, fetchedAtMs = clockMs())
+            val now = clockMs()
+            purgeExpiredLocked(now)
+            cache[episodeId] = Entry(items = items, fetchedAtMs = now)
             while (cache.size > capacity) {
                 val iterator = cache.entries.iterator()
                 if (!iterator.hasNext()) break
                 iterator.next()
                 iterator.remove()
             }
+        }
+    }
+
+    private fun purgeExpiredLocked(nowMs: Long) {
+        if (ttlMs <= 0L) return
+        val iterator = cache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.fetchedAtMs >= ttlMs) iterator.remove()
         }
     }
 
@@ -125,13 +142,64 @@ internal class DandanplayDanmakuCache(
     }
 }
 
+/** 弹弹play 未提供权重；中性权重使最低权重过滤不会整源屏蔽。 */
+internal const val DANDANPLAY_NEUTRAL_WEIGHT: Int = 5
+
+/** 单集映射条目上限，防止超长剧集/异常响应占用过多内存。 */
+internal const val DANDANPLAY_MAX_EPISODE_ITEMS: Int = 20_000
+
+/** 单段条目上限，与 B 站协议解码上限一致。 */
+internal const val DANDANPLAY_MAX_SEGMENT_ITEMS: Int = DanmakuProtocolConfig.MAX_SEGMENT_ENTRIES
+
+/** 按时间桶索引的弹幕列表：切片 O(1) 取预分桶结果，不再每次全量过滤。 */
+private class SegmentedDanmakuList(
+    private val items: List<Danmaku>,
+    private val buckets: Map<Int, List<Danmaku>>,
+) : AbstractList<Danmaku>() {
+    override val size: Int
+        get() = items.size
+
+    override fun get(index: Int): Danmaku = items[index]
+
+    fun bucket(segmentIndex: Int): List<Danmaku> = buckets[segmentIndex] ?: emptyList()
+}
+
+/** 排序、按段分桶并应用单集/单段上限；只在 IO 线程调用一次。 */
+private fun buildSegmentedList(items: List<Danmaku>): List<Danmaku> {
+    if (items.isEmpty()) return items
+    val sorted = items.sortedWith(DANMAKU_ORDER)
+    val buckets = LinkedHashMap<Int, MutableList<Danmaku>>()
+    var total = 0
+    for (index in sorted.indices) {
+        if (total >= DANDANPLAY_MAX_EPISODE_ITEMS) break
+        val item = sorted[index]
+        val segmentIndex = (item.progressMs.toLong() / DanmakuProtocolConfig.SEGMENT_DURATION_MS).toInt()
+        val bucket = buckets.getOrPut(segmentIndex) { ArrayList() }
+        if (bucket.size >= DANDANPLAY_MAX_SEGMENT_ITEMS) continue
+        bucket.add(item)
+        total++
+    }
+    if (total == 0) return emptyList()
+    val flat = ArrayList<Danmaku>(total)
+    val frozen = HashMap<Int, List<Danmaku>>(buckets.size * 2)
+    for ((segmentIndex, bucket) in buckets) {
+        flat.addAll(bucket)
+        frozen[segmentIndex] = bucket
+    }
+    return SegmentedDanmakuList(flat, frozen)
+}
+
 internal fun mapDandanplayComments(
     episodeId: Long,
     comments: List<DandanplayComment>,
+    maxItems: Int = DANDANPLAY_MAX_EPISODE_ITEMS,
 ): List<Danmaku> {
-    val usedIds = HashSet<Long>(comments.size * 2)
-    val result = ArrayList<Danmaku>(comments.size)
+    val limit = maxItems.coerceAtLeast(0)
+    if (limit == 0) return emptyList()
+    val usedIds = HashSet<Long>(minOf(comments.size, limit) * 2)
+    val result = ArrayList<Danmaku>(minOf(comments.size, limit))
     comments.forEachIndexed { index, comment ->
+        if (result.size >= limit) return@forEachIndexed
         val content = comment.text
         if (content.isBlank()) return@forEachIndexed
         val timeSec = comment.timeSec
@@ -146,8 +214,9 @@ internal fun mapDandanplayComments(
             id = id,
             progressMs = progressLong.toInt(),
             mode = mode,
-            content = content,
+            content = DanmakuDisplayLimits.truncate(content),
             colorRgb = comment.color and 0xFFFFFF,
+            weight = DANDANPLAY_NEUTRAL_WEIGHT,
         )
     }
     return result
@@ -158,6 +227,9 @@ internal fun sliceDanmakuSegment(
     segmentIndex: Int,
     durationMs: Long = 0L,
 ): List<Danmaku> {
+    if (items is SegmentedDanmakuList) {
+        return clipToDuration(items.bucket(segmentIndex), durationMs)
+    }
     val startMs = segmentIndex.toLong() * DanmakuProtocolConfig.SEGMENT_DURATION_MS
     val endMs = startMs + DanmakuProtocolConfig.SEGMENT_DURATION_MS
     return items.filter { item ->
@@ -167,6 +239,15 @@ internal fun sliceDanmakuSegment(
             (durationMs <= 0L || progressMs <= durationMs)
     }
 }
+
+private fun clipToDuration(items: List<Danmaku>, durationMs: Long): List<Danmaku> {
+    if (durationMs <= 0L || items.isEmpty()) return items
+    if (items[items.size - 1].progressMs.toLong() <= durationMs) return items
+    return items.filter { it.progressMs.toLong() <= durationMs }
+}
+
+private val DANMAKU_ORDER: Comparator<Danmaku> =
+    compareBy<Danmaku> { it.progressMs }.thenBy { it.id }
 
 private fun mapDandanplayMode(mode: Int): DanmakuMode? = when (mode) {
     in 1..3 -> DanmakuMode.Scroll

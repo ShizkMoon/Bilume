@@ -43,7 +43,8 @@ data class DanmakuSegment(
  *   调用接口时加上 [DanmakuProtocolConfig.SEGMENT_BASE]。该基准来自引擎常量，实际服务端是否从 1 起
  *   仍需 T26 真机抓包校验（docs/danmaku-engine.md §3.1 标注待实网验证）。
  * - 每个 cid 内存 LRU 最多保留 [maxSegmentsPerCid] 段（默认 [DanmakuProtocolConfig.SEGMENT_LRU_CAPACITY]）；
- * - 全局分段缓存最多保留 [maxTotalSegments] 段（默认 [DEFAULT_MAX_TOTAL_SEGMENTS]），超出按全局 LRU 淘汰；
+ * - 全局分段缓存最多保留 [maxTotalSegments] 段（默认 [DEFAULT_MAX_TOTAL_SEGMENTS]），
+ *   同时受总条目数 [maxTotalItems] 与估算字节数 [maxTotalBytes] 约束，超出均按全局 LRU 淘汰；
  * - 缓存条目超过 [segmentTtlMs]（默认 [DEFAULT_SEGMENT_TTL_MS]）后读取视为未命中并触发重新拉取，`<= 0` 表示不启用 TTL；
  * - 同一 `(cid, segmentIndex)` 的并发请求合并为一个，调用方取消只取消自己的等待；
  * - 失败不写缓存，成功后通过 [updates] 通知订阅方，可直接交给 `DanmakuSession.loadSegment`。
@@ -56,15 +57,24 @@ class DanmakuRepository(
     private val maxSegmentsPerCid: Int = DanmakuProtocolConfig.SEGMENT_LRU_CAPACITY,
     private val maxTotalSegments: Int = DEFAULT_MAX_TOTAL_SEGMENTS,
     private val segmentTtlMs: Long = DEFAULT_SEGMENT_TTL_MS,
+    private val maxTotalItems: Int = DEFAULT_MAX_TOTAL_ITEMS,
+    private val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
 ) {
     private data class CacheKey(
         val cid: Long,
         val segmentIndex: Int,
     )
 
+    private data class CachedSegment(
+        val segment: DanmakuSegment,
+        val estimatedBytes: Long,
+    )
+
     private val cacheLock = Any()
-    private val cache = LinkedHashMap<CacheKey, DanmakuSegment>(64, 0.75f, true)
+    private val cache = LinkedHashMap<CacheKey, CachedSegment>(64, 0.75f, true)
     private val cachedPerCid = HashMap<Long, Int>()
+    private var totalItems: Int = 0
+    private var totalBytes: Long = 0L
     private val inFlightLock = Any()
     private val inFlight = HashMap<Pair<Long, Int>, Deferred<AppResult<DanmakuSegment>>>()
     private val requestPermits = Semaphore(DanmakuProtocolConfig.MAX_CONCURRENT_REQUESTS)
@@ -74,7 +84,8 @@ class DanmakuRepository(
 
     fun cached(cid: Long, segmentIndex: Int): DanmakuSegment? = synchronized(cacheLock) {
         val key = CacheKey(cid, segmentIndex)
-        val segment = cache[key] ?: return@synchronized null
+        val entry = cache[key] ?: return@synchronized null
+        val segment = entry.segment
         if (isExpired(segment, clockMs())) {
             removeLocked(key)
             return@synchronized null
@@ -89,11 +100,11 @@ class DanmakuRepository(
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (entry.key.cid != cid) continue
-            if (isExpired(entry.value, now)) {
+            if (isExpired(entry.value.segment, now)) {
                 iterator.remove()
-                decrementCidLocked(cid)
+                removeEntryLocked(entry.key, entry.value)
             } else {
-                result[entry.key.segmentIndex] = entry.value.items
+                result[entry.key.segmentIndex] = entry.value.segment.items
             }
         }
         if ((cachedPerCid[cid] ?: 0) <= 0) cachedPerCid.remove(cid)
@@ -107,11 +118,11 @@ class DanmakuRepository(
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (entry.key.cid != cid) continue
-            if (isExpired(entry.value, now)) {
+            if (isExpired(entry.value.segment, now)) {
                 iterator.remove()
-                decrementCidLocked(cid)
+                removeEntryLocked(entry.key, entry.value)
             } else {
-                count += entry.value.items.size
+                count += entry.value.segment.items.size
             }
         }
         if ((cachedPerCid[cid] ?: 0) <= 0) cachedPerCid.remove(cid)
@@ -207,12 +218,12 @@ class DanmakuRepository(
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (entry.key.cid != cid) continue
-            if (isExpired(entry.value, now)) {
+            if (isExpired(entry.value.segment, now)) {
                 iterator.remove()
-                decrementCidLocked(cid)
+                removeEntryLocked(entry.key, entry.value)
                 continue
             }
-            for (item in entry.value.items) {
+            for (item in entry.value.segment.items) {
                 if (item.mode == DanmakuMode.Scroll ||
                     item.mode == DanmakuMode.Bottom ||
                     item.mode == DanmakuMode.Top ||
@@ -230,7 +241,11 @@ class DanmakuRepository(
         synchronized(cacheLock) {
             val iterator = cache.entries.iterator()
             while (iterator.hasNext()) {
-                if (iterator.next().key.cid == cid) iterator.remove()
+                val entry = iterator.next()
+                if (entry.key.cid == cid) {
+                    iterator.remove()
+                    removeEntryLocked(entry.key, entry.value)
+                }
             }
             cachedPerCid.remove(cid)
         }
@@ -241,6 +256,8 @@ class DanmakuRepository(
         synchronized(cacheLock) {
             cache.clear()
             cachedPerCid.clear()
+            totalItems = 0
+            totalBytes = 0L
         }
         cancelInFlight { true }
     }
@@ -292,8 +309,11 @@ class DanmakuRepository(
         synchronized(cacheLock) {
             val key = CacheKey(segment.cid, segment.segmentIndex)
             removeLocked(key)
-            cache[key] = segment
+            val entry = CachedSegment(segment, estimateBytes(segment.items))
+            cache[key] = entry
             cachedPerCid[segment.cid] = (cachedPerCid[segment.cid] ?: 0) + 1
+            totalItems += segment.items.size
+            totalBytes += entry.estimatedBytes
             evictLocked()
         }
     }
@@ -301,10 +321,18 @@ class DanmakuRepository(
     private fun isExpired(segment: DanmakuSegment, nowMs: Long): Boolean =
         segmentTtlMs > 0L && nowMs - segment.fetchedAtMs >= segmentTtlMs
 
-    private fun removeLocked(key: CacheKey): DanmakuSegment? {
+    private fun removeLocked(key: CacheKey): CachedSegment? {
         val removed = cache.remove(key) ?: return null
-        decrementCidLocked(key.cid)
+        removeEntryLocked(key, removed)
         return removed
+    }
+
+    private fun removeEntryLocked(key: CacheKey, entry: CachedSegment) {
+        decrementCidLocked(key.cid)
+        totalItems -= entry.segment.items.size
+        totalBytes -= entry.estimatedBytes
+        if (totalItems < 0) totalItems = 0
+        if (totalBytes < 0L) totalBytes = 0L
     }
 
     private fun decrementCidLocked(cid: Long) {
@@ -319,16 +347,31 @@ class DanmakuRepository(
             val entry = perCidIterator.next()
             if ((cachedPerCid[entry.key.cid] ?: 0) > perCidLimit) {
                 perCidIterator.remove()
-                decrementCidLocked(entry.key.cid)
+                removeEntryLocked(entry.key, entry.value)
             }
         }
         val totalLimit = maxTotalSegments.coerceAtLeast(1)
+        val itemLimit = maxTotalItems.coerceAtLeast(0)
+        val byteLimit = maxTotalBytes.coerceAtLeast(0L)
         val totalIterator = cache.entries.iterator()
-        while (cache.size > totalLimit && totalIterator.hasNext()) {
+        while (totalIterator.hasNext() &&
+            (cache.size > totalLimit || totalItems > itemLimit || totalBytes > byteLimit)
+        ) {
             val entry = totalIterator.next()
             totalIterator.remove()
-            decrementCidLocked(entry.key.cid)
+            removeEntryLocked(entry.key, entry.value)
         }
+    }
+
+    private fun estimateBytes(items: List<Danmaku>): Long {
+        var bytes = SEGMENT_OVERHEAD_BYTES
+        for (index in items.indices) {
+            val item = items[index]
+            bytes += ENTRY_OVERHEAD_BYTES +
+                (item.content.length + item.midHash.length + item.action.length +
+                    item.idStr.length + (item.animationJson?.length ?: 0)) * 2L
+        }
+        return bytes
     }
 
     private fun cancelInFlight(predicate: (Pair<Long, Int>) -> Boolean) {
@@ -355,5 +398,14 @@ class DanmakuRepository(
 
         /** 缓存分段有效期 10 分钟；过期后重新拉取，避免长时间停留拿到陈旧弹幕池。 */
         const val DEFAULT_SEGMENT_TTL_MS: Long = 10 * 60 * 1000L
+
+        /** 全局缓存条目上限：默认 48 段 × 500 条的平均占用。 */
+        const val DEFAULT_MAX_TOTAL_ITEMS: Int = 24_000
+
+        /** 全局缓存估算字节上限（8MB）：按对象头与字符串内容估算。 */
+        const val DEFAULT_MAX_TOTAL_BYTES: Long = 8L * 1024 * 1024
+
+        private const val SEGMENT_OVERHEAD_BYTES: Long = 128L
+        private const val ENTRY_OVERHEAD_BYTES: Long = 160L
     }
 }

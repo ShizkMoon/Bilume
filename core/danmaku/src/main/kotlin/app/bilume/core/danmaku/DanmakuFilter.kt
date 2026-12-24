@@ -8,9 +8,17 @@ package app.bilume.core.danmaku
  */
 class DanmakuFilter(config: DanmakuConfig) {
 
-    private val blockedModes: Set<DanmakuMode> = config.blockedModes
+    private val blockedModes: Set<DanmakuMode> = if (config.blockedModes.size > MAX_BLOCKED_MODES) {
+        config.blockedModes.take(MAX_BLOCKED_MODES).toSet()
+    } else {
+        config.blockedModes
+    }
     private val minWeight: Int = config.minWeight.coerceAtLeast(0)
-    private val allowedPools: Set<Int> = config.allowedPools
+    private val allowedPools: Set<Int> = if (config.allowedPools.size > MAX_ALLOWED_POOLS) {
+        config.allowedPools.take(MAX_ALLOWED_POOLS).toSet()
+    } else {
+        config.allowedPools
+    }
     private val blockedColors: Set<Int>
     private val keywords: List<String>
     private val regexes: List<Regex>
@@ -22,8 +30,9 @@ class DanmakuFilter(config: DanmakuConfig) {
     val invalidPatterns: List<String>
 
     init {
-        val colorSet = HashSet<Int>(config.blockedColors.size * 2)
+        val colorSet = HashSet<Int>(minOf(config.blockedColors.size, MAX_BLOCKED_COLORS) * 2)
         for (color in config.blockedColors) {
+            if (colorSet.size >= MAX_BLOCKED_COLORS) break
             colorSet.add(color and Danmaku.RGB_MASK)
         }
         blockedColors = colorSet
@@ -63,6 +72,18 @@ class DanmakuFilter(config: DanmakuConfig) {
         invalidPatterns = invalid
     }
 
+    /**
+     * 分段准备阶段批量判定：关键词小写与正则匹配在此执行一次，
+     * 返回与 [items] 等长的结果数组，绘制帧的 `spawnDue` 直接读取而不重复计算。
+     */
+    fun prepare(items: List<Danmaku>): BooleanArray {
+        val result = BooleanArray(items.size)
+        for (index in items.indices) {
+            result[index] = allows(items[index])
+        }
+        return result
+    }
+
     /** 判断单条弹幕是否允许渲染与调度。 */
     fun allows(danmaku: Danmaku): Boolean {
         val mode = danmaku.mode
@@ -89,5 +110,8 @@ class DanmakuFilter(config: DanmakuConfig) {
         const val MAX_KEYWORDS = 100
         const val MAX_REGEXES = 20
         const val MAX_REGEX_LENGTH = 64
+        const val MAX_BLOCKED_COLORS = 64
+        const val MAX_ALLOWED_POOLS = 16
+        const val MAX_BLOCKED_MODES = 8
     }
 }

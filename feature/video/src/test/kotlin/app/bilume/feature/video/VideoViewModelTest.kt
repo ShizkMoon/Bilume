@@ -7,6 +7,7 @@ import app.bilume.core.common.MediaErrorKind
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.action.ActionState
 import app.bilume.core.data.comment.CommentInteraction
+import app.bilume.core.data.danmaku.DanmakuDraft
 import app.bilume.core.data.danmaku.DanmakuSendPhase
 import app.bilume.core.data.danmaku.DanmakuSendState
 import app.bilume.core.data.danmaku.PendingDanmaku
@@ -574,31 +575,52 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `onLeave keeps position and paused state so returning can resume without reload`() =
+    fun `onLeave releases engine and onEnter restores position without autoplay`() =
         runTest(mainRule.dispatcher) {
-            val h = VideoTestHarness()
+            val first = FakePlayerEngine()
+            val engines = mutableListOf(first)
+            var created = 0
+            val factory = VideoPlayerFactory {
+                if (created++ == 0) first else FakePlayerEngine().also { engines += it }
+            }
+            val h = VideoTestHarness(engine = first, playerFactoryOverride = factory)
             val vm = createViewModel(h)
             advanceUntilIdle()
-            h.engine.emitReady()
-            h.engine.emitPosition(42_000L)
+            first.emitReady()
+            first.emitPosition(42_000L)
             advanceUntilIdle()
-            val loadsBefore = h.engine.loaded.size
-            val pausesBefore = h.engine.pauseCalls
+            val loadsBefore = first.loaded.size
 
             vm.onLeave()
             advanceUntilIdle()
 
-            assertTrue(h.engine.pauseCalls > pausesBefore)
-            assertFalse(vm.playerState.value.isPlayingState())
+            assertEquals(1, first.releaseCalls)
+            assertTrue(vm.playerState.value is PlayerState.Released)
             assertEquals(42_000L, vm.positionMs.value)
-            assertEquals(loadsBefore, h.engine.loaded.size)
+            assertEquals(loadsBefore, first.loaded.size)
 
             vm.play()
             advanceUntilIdle()
+            assertFalse(vm.playerState.value.isPlayingState())
 
-            assertTrue(vm.playerState.value.isPlayingState())
-            assertEquals(loadsBefore, h.engine.loaded.size)
+            vm.onEnter()
+            advanceUntilIdle()
+
+            assertEquals(2, engines.size)
+            val second = engines[1]
+            assertEquals(1, second.loaded.size)
+            assertEquals(42_000L, second.loaded.single().startPositionMs)
+            assertFalse(second.loaded.single().playWhenReady)
+            assertFalse(vm.playerState.value.isPlayingState())
             assertEquals(42_000L, vm.positionMs.value)
+
+            second.emitReady(durationMs = 600_000L, playWhenReady = false, isPlaying = false)
+            advanceUntilIdle()
+            val loadsAfterEnter = second.loaded.size
+            vm.play()
+            advanceUntilIdle()
+            assertTrue(vm.playerState.value.isPlayingState())
+            assertEquals(loadsAfterEnter, second.loaded.size)
         }
 
     @Test
@@ -724,7 +746,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `danmaku send failure keeps draft and success reports sent`() = runTest(mainRule.dispatcher) {
+    fun `danmaku send is disabled with concise message and no network call`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
         val vm = createViewModel(h)
         val events = mutableListOf<VideoEvent>()
@@ -734,36 +756,61 @@ class VideoViewModelTest {
         vm.sendDanmaku("好耶", DanmakuMode.Scroll)
         advanceUntilIdle()
 
-        assertEquals(1, h.danmakuSend.submitCalls)
-        assertEquals("好耶", h.danmakuSend.draftUpdates.last().content)
-        assertEquals(1001L, h.danmakuSend.draftUpdates.last().cid)
-        assertTrue(events.contains(VideoEvent.Message("弹幕发送暂不可用，草稿已保留")))
+        assertEquals(0, h.danmakuSend.submitCalls)
+        assertEquals(0, h.danmakuSend.draftUpdates.size)
+        assertTrue(events.contains(VideoEvent.Message("弹幕发送暂不可用")))
         assertFalse(events.contains(VideoEvent.Message("弹幕已发送")))
+        collector.cancel()
+    }
 
-        h.danmakuSend.submitHandler = { cid, content, progress, mode ->
+    @Test
+    fun `related videos are deduplicated by bvid on load and refresh`() = runTest(mainRule.dispatcher) {
+        val first = VideoSummary(bvid = "BV1dup000001", aid = 201L, cid = 0L, title = "第一个")
+        val second = VideoSummary(bvid = "BV1dup000002", aid = 202L, cid = 0L, title = "第二个")
+        val h = VideoTestHarness()
+        h.detailSource.handler = { bvid, _ ->
             AppResult.Success(
-                PendingDanmaku(
-                    localId = -5L,
-                    cid = cid,
-                    content = content,
-                    progressMs = progress,
-                    mode = mode,
-                    createdAtMs = 0L,
-                    expiresAtMs = 60_000L,
-                    phase = DanmakuSendPhase.Confirmed,
-                    dmid = 9001L,
+                testDetail(
+                    bvid = bvid,
+                    related = if (bvid == "BV1test00001") listOf(first, first, second, first) else emptyList(),
                 ),
             )
         }
-        vm.sendDanmaku("成功", DanmakuMode.Top)
+        val vm = createViewModel(h)
         advanceUntilIdle()
-        assertTrue(events.contains(VideoEvent.Message("弹幕已发送")))
 
-        h.danmakuSend.submitHandler = { _, _, _, _ -> AppResult.Failure(AppError.LoginRequired) }
-        vm.sendDanmaku("登录", DanmakuMode.Scroll)
+        assertEquals(listOf("BV1dup000001", "BV1dup000002"), vm.uiState.value.related.map { it.bvid })
+
+        h.detailSource.handler = { bvid, _ ->
+            AppResult.Success(
+                testDetail(
+                    bvid = bvid,
+                    related = listOf(second, first, second),
+                ),
+            )
+        }
+        vm.refreshRelated()
         advanceUntilIdle()
-        assertTrue(events.contains(VideoEvent.RequestLogin))
-        collector.cancel()
+        assertEquals(listOf("BV1dup000002", "BV1dup000001"), vm.uiState.value.related.map { it.bvid })
+    }
+
+    @Test
+    fun `danmaku draft change keeps merged segment map and lists unchanged`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        val segment0 = listOf(Danmaku(id = 1L, progressMs = 1_000, mode = DanmakuMode.Scroll, content = "a"))
+        val segment1 = listOf(Danmaku(id = 2L, progressMs = 60_000, mode = DanmakuMode.Scroll, content = "b"))
+        h.danmaku.emitCache(mapOf(0 to segment0, 1 to segment1))
+        advanceUntilIdle()
+        val beforeMap = vm.danmakuSegments.value
+        val beforeSegment1 = beforeMap[1]
+
+        h.danmakuSend.emit(DanmakuSendState(cid = 1001L, draft = DanmakuDraft(cid = 1001L, content = "草稿", mode = DanmakuMode.Scroll)))
+        advanceUntilIdle()
+
+        assertTrue(vm.danmakuSegments.value === beforeMap)
+        assertTrue(vm.danmakuSegments.value[1] === beforeSegment1)
     }
 
     @Test

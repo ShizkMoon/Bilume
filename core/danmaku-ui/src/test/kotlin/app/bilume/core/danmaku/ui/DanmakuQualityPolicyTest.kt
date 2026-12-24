@@ -1,10 +1,17 @@
 package app.bilume.core.danmaku.ui
 
+import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuConfig
+import app.bilume.core.danmaku.DanmakuMode
+import app.bilume.core.danmaku.DanmakuSession
+import app.bilume.core.danmaku.DanmakuTextMetrics
+import app.bilume.core.danmaku.DanmakuViewport
+import app.bilume.core.danmaku.DanmakuWidthCache
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 
 class DanmakuQualityPolicyTest {
 
@@ -96,5 +103,45 @@ class DanmakuQualityPolicyTest {
         val config = DanmakuConfig(shadow = false)
         assertSame(config, policy.effectiveConfig(config))
         assertFalse(config.shadow)
+    }
+
+    @Test
+    fun `slow measurement samples degrade level and lower the active cap`() {
+        val delegate = DanmakuWidthCache()
+        val slowMetrics = object : DanmakuTextMetrics {
+            override fun beginFrame(maxNewPerFrame: Int) = delegate.beginFrame(maxNewPerFrame)
+            override fun widthPx(content: String, fontSizePx: Float): Float? {
+                Thread.sleep(4L)
+                return delegate.widthPx(content, fontSizePx)
+            }
+            override fun heightPx(fontSizePx: Float): Float = delegate.heightPx(fontSizePx)
+            override fun clear() = delegate.clear()
+        }
+        val session = DanmakuSession(slowMetrics)
+        val viewport = DanmakuViewport.full(1000, 1500, 1f)
+        val config = DanmakuConfig(areaFraction = 1f, maxActive = 18)
+        val items = (1..20).map { index ->
+            Danmaku(index.toLong(), (index - 1) * 100, DanmakuMode.Scroll, "slow-$index")
+        }
+        session.loadSegment(0, items)
+        val policy = DanmakuQualityPolicy()
+        val frames = DanmakuQualityPolicy.DEFAULT_SLOW_FRAMES_TO_DEGRADE
+        var now = 0L
+        var time = 0L
+
+        repeat(frames) {
+            session.frameAt(time, viewport, config)
+            assertTrue(session.lastFrameMeasurementNanos >= 4_000_000L)
+            policy.recordFrame(fast, now)
+            policy.recordMeasurement(session.lastFrameMeasurementNanos, now)
+            session.setQualityLevel(policy.level)
+            now += 16_000_000L
+            time += 100L
+        }
+
+        assertEquals(1, policy.level)
+        assertEquals(8, session.measurementBudget)
+        assertEquals(13, session.activeCount)
+        assertTrue(session.frameAt(time, viewport, config).activeCount <= 13)
     }
 }

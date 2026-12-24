@@ -1,6 +1,7 @@
 package app.bilume.feature.login
 
 import androidx.compose.runtime.Immutable
+import app.bilume.core.auth.QrLoginMode
 import app.bilume.core.ui.UiMessage
 
 /** 登录方式的三个选项（扫码、密码、短信）；默认使用扫码登录（docs/PRD.md AUTH-01）。 */
@@ -115,12 +116,28 @@ data class SecurityChallengeState(
     val solverUnavailable: Boolean,
 )
 
+/** 密码登录触发风控后的原生二次验证状态（safecenter 手机号校验）。 */
+data class RiskVerificationState(
+    val tmpToken: String,
+    val requestId: String,
+    val source: String = "risk",
+    val code: String = "",
+    val captchaKey: String? = null,
+    val isSending: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val countdownSeconds: Int = 0,
+    val notice: String? = null,
+    val error: UiMessage? = null,
+)
+
 data class LoginUiState(
     val selectedTab: LoginTab = LoginTab.Qr,
+    val qrMode: QrLoginMode = QrLoginMode.Tv,
     val qr: QrCodeState = QrCodeState.Idle,
     val password: PasswordFormState = PasswordFormState(),
     val sms: SmsFormState = SmsFormState(),
     val securityChallenge: SecurityChallengeState? = null,
+    val riskVerification: RiskVerificationState? = null,
 )
 
 /** 一次性登录事件，由页面消费后执行导航。 */

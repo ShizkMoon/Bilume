@@ -6,6 +6,7 @@ import app.bilume.core.auth.AuthResult
 import app.bilume.core.auth.AuthState
 import app.bilume.core.auth.QR_LOGIN_TIMEOUT_MS
 import app.bilume.core.auth.QR_POLL_INTERVAL_MS
+import app.bilume.core.auth.QrLoginMode
 import app.bilume.core.auth.QrLoginState
 import app.bilume.core.common.AppError
 import app.bilume.core.common.ApiErrorKind
@@ -301,7 +302,7 @@ class LoginViewModelTest {
         viewModel.onTabSelected(LoginTab.Qr)
         runCurrent()
         assertEquals(2, repository.awaitCalls.size)
-        assertEquals(repository.qrTicketFor(1), repository.awaitCalls[1].ticket)
+        assertEquals(repository.qrTicketFor(1, QrLoginMode.Tv), repository.awaitCalls[1].ticket)
         assertEquals(1, repository.qrRequestCount)
 
         viewModel.onScreenStopped()
@@ -415,7 +416,7 @@ class LoginViewModelTest {
         assertEquals(SecurityChallengeReason.Captcha, challenge.reason)
         assertTrue(challenge.solverUnavailable)
         assertEquals(LoginErrorMapper.CHALLENGE_TITLE, challenge.title)
-        assertTrue(challenge.description.contains("暂不支持"))
+        assertTrue(challenge.description.contains("无法"))
         assertTrue(challenge.description.contains("扫码"))
         assertFalse(challenge.description.contains("raw-secret"))
         assertNull(viewModel.uiState.value.password.error)
@@ -472,7 +473,7 @@ class LoginViewModelTest {
         val challenge = assertNotNull(viewModel.uiState.value.securityChallenge)
         assertEquals(SecurityChallengeReason.RiskControl, challenge.reason)
         assertTrue(challenge.solverUnavailable)
-        assertTrue(challenge.description.contains("暂不支持"))
+        assertTrue(challenge.description.contains("手机号验证"))
         assertTrue(challenge.description.contains("扫码"))
         assertFalse(challenge.description.contains("risk-raw"))
         assertNull(viewModel.uiState.value.password.error)
@@ -719,7 +720,7 @@ class LoginViewModelTest {
         assertNull(sms.captchaKey)
         assertEquals(0, sms.countdownSeconds)
         val challenge = assertNotNull(viewModel.uiState.value.securityChallenge)
-        assertTrue(challenge.description.contains("暂不支持"))
+        assertTrue(challenge.description.contains("无法") || challenge.description.contains("手机号验证"))
         assertTrue(challenge.description.contains("扫码"))
         advanceTimeBy(10_000)
         runCurrent()
@@ -873,7 +874,7 @@ class LoginViewModelTest {
         val challenge = assertNotNull(viewModel.uiState.value.securityChallenge)
         assertEquals(SecurityChallengeReason.RiskControl, challenge.reason)
         assertTrue(challenge.solverUnavailable)
-        assertTrue(challenge.description.contains("暂不支持"))
+        assertTrue(challenge.description.contains("无法") || challenge.description.contains("手机号验证"))
         assertTrue(challenge.description.contains("扫码"))
         assertNull(viewModel.uiState.value.sms.error)
         assertFalse(viewModel.uiState.value.sms.isSubmitting)
@@ -904,6 +905,194 @@ class LoginViewModelTest {
         assertNull(sms.notice)
         assertEquals(0, sms.countdownSeconds)
         assertEquals(1, repository.smsSendCalls.size)
+    }
+
+    @Test
+    fun `qr defaults to tv mode and switching mode requests new ticket`() = runTest(dispatcher) {
+        viewModel.onScreenStarted()
+        runCurrent()
+        assertEquals(QrLoginMode.Tv, viewModel.uiState.value.qrMode)
+        assertEquals(listOf(QrLoginMode.Tv), repository.qrRequestModes)
+        assertIs<QrCodeState.QrReady>(viewModel.uiState.value.qr)
+
+        viewModel.onQrModeSelected(QrLoginMode.Web)
+        runCurrent()
+        assertEquals(QrLoginMode.Web, viewModel.uiState.value.qrMode)
+        assertEquals(listOf(QrLoginMode.Tv, QrLoginMode.Web), repository.qrRequestModes)
+        assertIs<QrCodeState.QrReady>(viewModel.uiState.value.qr)
+        assertTrue(repository.qrPollModes.contains(QrLoginMode.Web))
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `password risk response with risk url opens native risk verification`() = runTest(dispatcher) {
+        collectEffects()
+        val riskUrl = "https://passport.bilibili.com/h5-app/passport/risk/verify?tmp_token=tmp-1&request_id=req-1&source=risk"
+        repository.passwordResult = AuthResult.Failure(
+            AuthError.TypedError(
+                kind = AuthErrorKind.RiskChallenge,
+                error = AppError.Api(0, "risk-raw", ApiErrorKind.RiskControl),
+                message = "risk-raw",
+                riskUrl = riskUrl,
+            ),
+        )
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onScreenStarted()
+        runCurrent()
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        advanceUntilIdle()
+
+        val risk = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertEquals("tmp-1", risk.tmpToken)
+        assertEquals("req-1", risk.requestId)
+        assertEquals("risk", risk.source)
+        assertNull(viewModel.uiState.value.securityChallenge)
+        assertNull(viewModel.uiState.value.password.error)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+        assertTrue(effects.isEmpty())
+        assertEquals(1, repository.passwordCalls.size)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `risk verification sends code verifies and exchanges then emits logged in`() = runTest(dispatcher) {
+        collectEffects()
+        openRiskFlow()
+        viewModel.onRiskSendCode()
+        runCurrent()
+
+        val sent = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertFalse(sent.isSending)
+        assertEquals("risk-captcha-key", sent.captchaKey)
+        assertTrue(assertNotNull(sent.notice).contains("验证码"))
+        assertEquals(60, sent.countdownSeconds)
+        assertEquals(
+            listOf(listOf("tmp-1", "recaptcha-token", "gee-challenge", "", "")),
+            repository.riskSmsSendCalls,
+        )
+
+        viewModel.onRiskCodeChange("123456")
+        viewModel.onRiskVerifySubmit()
+        runCurrent()
+
+        assertNull(viewModel.uiState.value.riskVerification)
+        assertEquals(1, repository.riskTelVerifyCalls.size)
+        assertEquals(
+            listOf("tmp-1", "risk-captcha-key", "123456", "req-1"),
+            repository.riskTelVerifyCalls.single(),
+        )
+        assertEquals(listOf("exchange-code"), repository.exchangeRiskCodes)
+        assertEquals(listOf<LoginEffect>(LoginEffect.LoggedIn), effects)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `risk send captcha failure maps to actionable error and allows qr fallback`() = runTest(dispatcher) {
+        openRiskFlow()
+        repository.riskSmsSendResult = AppResult.Failure(serverError(-105, "raw-captcha-needed"))
+        viewModel.onRiskSendCode()
+        runCurrent()
+
+        val risk = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertFalse(risk.isSending)
+        assertEquals(0, risk.countdownSeconds)
+        assertEquals("需要完成安全验证", assertNotNull(risk.error).title)
+        assertFalse(risk.error.displayText().contains("raw-captcha-needed"))
+
+        viewModel.onUseQrInstead()
+        runCurrent()
+        assertNull(viewModel.uiState.value.riskVerification)
+        assertNull(viewModel.uiState.value.securityChallenge)
+        assertEquals(LoginTab.Qr, viewModel.uiState.value.selectedTab)
+        assertIs<QrCodeState.QrReady>(viewModel.uiState.value.qr)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `risk verification validates fields and keeps native sheet on sms error`() = runTest(dispatcher) {
+        openRiskFlow()
+        viewModel.onRiskVerifySubmit()
+        runCurrent()
+        assertEquals("请输入验证码", assertNotNull(viewModel.uiState.value.riskVerification?.error).title)
+        assertTrue(repository.riskTelVerifyCalls.isEmpty())
+
+        viewModel.onRiskSendCode()
+        runCurrent()
+        viewModel.onRiskCodeChange("000000")
+        repository.riskTelVerifyResult = AppResult.Failure(serverError(1006, "raw-invalid-code"))
+        viewModel.onRiskVerifySubmit()
+        runCurrent()
+
+        val risk = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertFalse(risk.isSubmitting)
+        assertEquals("验证码错误", assertNotNull(risk.error).title)
+        assertTrue(repository.exchangeRiskCodes.isEmpty())
+
+        viewModel.onRiskCancel()
+        assertNull(viewModel.uiState.value.riskVerification)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `risk exchange failure keeps sheet and does not emit logged in`() = runTest(dispatcher) {
+        collectEffects()
+        openRiskFlow()
+        viewModel.onRiskSendCode()
+        runCurrent()
+        viewModel.onRiskCodeChange("123456")
+        repository.exchangeRiskResult = AuthResult.Failure(
+            AuthError.TypedError(AuthErrorKind.Unauthorized, serverError(-101, "raw-unauthorized")),
+        )
+        viewModel.onRiskVerifySubmit()
+        runCurrent()
+
+        val risk = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertEquals("登录状态已失效", assertNotNull(risk.error).title)
+        assertTrue(effects.isEmpty())
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `risk countdown pauses when screen stops and resumes on start`() = runTest(dispatcher) {
+        openRiskFlow()
+        viewModel.onRiskSendCode()
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(50, viewModel.uiState.value.riskVerification?.countdownSeconds)
+
+        viewModel.onScreenStopped()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(50, viewModel.uiState.value.riskVerification?.countdownSeconds)
+
+        viewModel.onScreenStarted()
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(45, viewModel.uiState.value.riskVerification?.countdownSeconds)
+        viewModel.onScreenStopped()
+    }
+
+    private suspend fun TestScope.openRiskFlow() {
+        val riskUrl = "https://passport.bilibili.com/h5-app/passport/risk/verify?tmp_token=tmp-1&request_id=req-1&source=risk"
+        repository.passwordResult = AuthResult.Failure(
+            AuthError.TypedError(
+                kind = AuthErrorKind.RiskChallenge,
+                error = AppError.Api(0, "risk-raw", ApiErrorKind.RiskControl),
+                riskUrl = riskUrl,
+            ),
+        )
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onScreenStarted()
+        runCurrent()
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        advanceUntilIdle()
+        assertNotNull(viewModel.uiState.value.riskVerification)
     }
 
     @Test

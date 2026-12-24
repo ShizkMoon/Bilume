@@ -1,6 +1,7 @@
 package app.bilume.feature.bangumi
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,15 +25,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +49,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,13 +64,12 @@ import app.bilume.core.data.anime.RulePlayOption
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeIcon
-import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeSnackbarHost
+import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
-import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.model.AnimeEpisode
 import app.bilume.core.model.AnimeSubject
@@ -98,25 +105,29 @@ fun AnimeDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         viewModel.onDismissMessage()
     }
     Scaffold(
-        modifier = modifier,
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            BilumeTopAppBar(
+            AnimeDetailTopAppBar(
                 title = "番剧详情",
-                onNavigationClick = onBack,
-                navigationContentDescription = "返回",
+                onBack = onBack,
+                scrollBehavior = scrollBehavior,
                 actions = {
-                    BilumeIconButton(
-                        icon = BilumeIcons.Tune,
-                        contentDescription = "播放源规则",
-                        onClick = onOpenRules,
-                    )
+                    IconButton(onClick = onOpenRules) {
+                        Icon(
+                            imageVector = BilumeIcons.Tune,
+                            contentDescription = "播放源规则",
+                        )
+                    }
                 },
             )
         },
@@ -139,7 +150,6 @@ fun AnimeDetailScreen(
                 is AnimeDetailPhase.Error -> DetailErrorContent(
                     message = phase.message,
                     onRetry = viewModel::retryDetail,
-                    onBack = onBack,
                 )
 
                 is AnimeDetailPhase.Success -> DetailLoadedContent(
@@ -182,35 +192,18 @@ fun AnimeDetailScreen(
 private fun DetailErrorContent(
     message: String,
     onRetry: () -> Unit,
-    onBack: () -> Unit,
 ) {
-    Column(
+    BilumeStateMessage(
+        state = BilumeState.Error(
+            title = "番剧详情加载失败",
+            description = message,
+            canRetry = true,
+        ),
+        onRetry = onRetry,
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            BilumeStateMessage(
-                state = BilumeState.Error(
-                    title = "番剧详情加载失败",
-                    description = message,
-                    canRetry = true,
-                ),
-                onRetry = onRetry,
-            )
-        }
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(bottom = 24.dp),
-        ) {
-            Text("返回")
-        }
-    }
+    )
 }
 
 @Composable
@@ -336,7 +329,7 @@ private fun DetailHeader(
             url = subject.coverUrl,
             contentDescription = "${subject.displayTitle()}封面",
             modifier = Modifier.size(108.dp, 152.dp),
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
         )
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -402,7 +395,7 @@ private fun DetailHeader(
                 ) {
                     tags.forEach { tag ->
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ) {
@@ -435,34 +428,35 @@ private fun DetailSummarySection(
 ) {
     var expanded by rememberSaveable(subjectId) { mutableStateOf(false) }
     var hasOverflow by remember(summary) { mutableStateOf(false) }
-    Column(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
             .padding(top = 24.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        SectionHeader(
-            title = "简介",
-            modifier = Modifier.padding(horizontal = horizontalPadding),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = if (expanded) Int.MAX_VALUE else 4,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { result ->
-                if (!expanded) hasOverflow = result.hasVisualOverflow
-            },
-            modifier = Modifier.padding(horizontal = horizontalPadding),
-        )
-        if (hasOverflow || expanded) {
-            TextButton(
-                onClick = { expanded = !expanded },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.padding(horizontal = horizontalPadding - 12.dp),
-            ) {
-                Text(if (expanded) "收起" else "展开")
+        Column(modifier = Modifier.padding(BilumeSpacing.CardPadding)) {
+            SectionHeader(title = "简介")
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = if (expanded) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    if (!expanded) hasOverflow = result.hasVisualOverflow
+                },
+            )
+            if (hasOverflow || expanded) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(start = 0.dp),
+                ) {
+                    Text(if (expanded) "收起" else "展开")
+                }
             }
         }
     }
@@ -474,67 +468,59 @@ private fun EpisodeRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    val meta = listOf(episode.airDate.trim(), episode.duration.trim())
+        .filter { it.isNotEmpty() }
+        .joinToString(" · ")
+    ListItem(
+        headlineContent = {
+            Text(
+                text = animeEpisodeDisplayTitle(episode),
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingContent = {
             Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = animeEpisodeBadge(episode),
                     style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+        },
+        supportingContent = if (meta.isNotEmpty()) {
+            {
                 Text(
-                    text = animeEpisodeDisplayTitle(episode),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val meta = listOf(episode.airDate.trim(), episode.duration.trim())
-                    .filter { it.isNotEmpty() }
-                    .joinToString(" · ")
-                if (meta.isNotEmpty()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-            Spacer(Modifier.width(8.dp))
-            BilumeIcon(
-                icon = BilumeIcons.PlayArrow,
+        } else {
+            null
+        },
+        trailingContent = {
+            Icon(
+                imageVector = BilumeIcons.PlayArrow,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-    }
+        },
+        colors = ListItemDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button, onClick = onClick),
+    )
 }
 
 @Composable
@@ -743,50 +729,48 @@ private fun RuleRow(
     rule: AnimeRule,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+    val meta = buildList {
+        if (rule.version.isNotBlank()) add("v${rule.version.trim()}")
+        if (rule.author.isNotBlank()) add(rule.author.trim())
+    }.joinToString(" ")
+    ListItem(
+        headlineContent = {
+            Text(
+                text = rule.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = if (meta.isNotEmpty()) {
+            {
                 Text(
-                    text = rule.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val meta = buildList {
-                    if (rule.version.isNotBlank()) add("v${rule.version.trim()}")
-                    if (rule.author.isNotBlank()) add(rule.author.trim())
-                }.joinToString(" ")
-                if (meta.isNotEmpty()) {
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-            Spacer(Modifier.width(8.dp))
-            BilumeIcon(
-                icon = BilumeIcons.ChevronRight,
+        } else {
+            null
+        },
+        trailingContent = {
+            Icon(
+                imageVector = BilumeIcons.ChevronRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-    }
+        },
+        colors = ListItemDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button, onClick = onClick),
+    )
 }
 
 @Composable
@@ -820,44 +804,39 @@ private fun OptionRow(
     option: RulePlayOption,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = option.chapterTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "线路：${option.roadName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            BilumeIcon(
-                icon = BilumeIcons.PlayArrow,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    ListItem(
+        headlineContent = {
+            Text(
+                text = option.chapterTitle,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
+        },
+        supportingContent = {
+            Text(
+                text = "线路：${option.roadName}",
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = {
+            RadioButton(
+                selected = false,
+                onClick = null,
+            )
+        },
+        colors = ListItemDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.RadioButton, onClick = onClick),
+    )
 }
 
 @Composable

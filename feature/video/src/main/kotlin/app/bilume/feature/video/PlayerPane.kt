@@ -61,6 +61,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -185,8 +186,30 @@ fun VideoPlayerPane(
     val session = rememberDanmakuSession()
     val danmakuClock = remember(engine) { PlayerDanmakuClock(engine) }
     val currentItems = danmakuSegments[currentDanmakuSegment]
-    LaunchedEffect(currentDanmakuSegment, currentItems) {
-        if (currentItems != null) session.loadSegment(currentDanmakuSegment, currentItems)
+    var boundDanmakuCid by remember { mutableLongStateOf(0L) }
+    var boundDanmakuIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    LaunchedEffect(uiState.selectedCid, currentDanmakuSegment, currentItems) {
+        if (currentItems == null) {
+            if (session.loadedSegmentIndex != NO_DANMAKU_SEGMENT) {
+                session.clear()
+                boundDanmakuCid = 0L
+                boundDanmakuIds = emptySet()
+            }
+            return@LaunchedEffect
+        }
+        val sameSource = boundDanmakuCid == uiState.selectedCid
+        val sameSegment = session.loadedSegmentIndex == currentDanmakuSegment
+        val currentIds = currentItems.mapTo(HashSet(currentItems.size)) { it.id }
+        if (sameSource && sameSegment && boundDanmakuIds.all { it in currentIds }) {
+            // 同分段增量（如刚发送的弹幕进入对应分段）只追加，不重置正在飞行的条目。
+            session.append(currentItems)
+            boundDanmakuIds = currentIds
+        } else {
+            if (!sameSource && boundDanmakuCid != 0L) session.clear()
+            session.loadSegment(currentDanmakuSegment, currentItems)
+            boundDanmakuCid = uiState.selectedCid
+            boundDanmakuIds = currentIds
+        }
     }
     LaunchedEffect(danmakuConfig) {
         session.updateConfig(danmakuConfig)
@@ -394,6 +417,12 @@ fun VideoPlayerPane(
 
     val playerWidthDp = with(density) { playerWidthPx.toDp().value }
     val fontScale = density.fontScale
+    val barMetrics = rememberPlayerBarMetrics(
+        playerWidthDp = playerWidthDp,
+        fontScale = fontScale,
+        speed = uiState.speed,
+        durationMs = durationMs,
+    )
 
     Box(
         modifier = modifier
@@ -700,6 +729,11 @@ fun VideoPlayerPane(
                                 quality = uiState.selectedQuality,
                                 marksAvailable = uiState.timelineMarks.isNotEmpty(),
                                 isFullscreen = isFullscreen,
+                                compactControls = barMetrics.compactControls,
+                                inlineSpeed = barMetrics.inlineSpeed,
+                                speed = uiState.speed,
+                                temporarySpeed = uiState.temporarySpeed,
+                                volume = volume,
                                 actions = actions,
                                 onToggleDanmaku = {
                                     resetHide()
@@ -712,6 +746,22 @@ fun VideoPlayerPane(
                                 onOpenSubtitleSettings = {
                                     resetHide()
                                     showSubtitleSheet = true
+                                },
+                                onOpenSpeedSheet = {
+                                    resetHide()
+                                    showSpeedSheet = true
+                                },
+                                onToggleVolume = {
+                                    resetHide()
+                                    if (volume <= 0.01f) {
+                                        setPlayerVolume(volumeBeforeMute.coerceAtLeast(0.2f))
+                                    } else {
+                                        setPlayerVolume(0f)
+                                    }
+                                },
+                                onLock = {
+                                    resetHide()
+                                    onLockedChange(true)
                                 },
                                 onResetHide = resetHide,
                                 onMenuOpenChange = { menuOpen = it },
@@ -784,11 +834,10 @@ fun VideoPlayerPane(
                                 marks = uiState.timelineMarks,
                                 speed = uiState.speed,
                                 temporarySpeed = uiState.temporarySpeed,
-                                danmakuEnabled = uiState.danmakuEnabled,
                                 volume = volume,
                                 isFullscreen = isFullscreen,
-                                playerWidthDp = playerWidthDp,
-                                fontScale = fontScale,
+                                compactControls = barMetrics.compactControls,
+                                inlineSpeed = barMetrics.inlineSpeed,
                                 actions = actions,
                                 onToggleFullscreen = {
                                     resetHide()
@@ -797,10 +846,6 @@ fun VideoPlayerPane(
                                 onOpenSpeedSheet = {
                                     resetHide()
                                     showSpeedSheet = true
-                                },
-                                onOpenSubtitleSettings = {
-                                    resetHide()
-                                    showSubtitleSheet = true
                                 },
                                 onToggleVolume = {
                                     resetHide()
@@ -814,12 +859,7 @@ fun VideoPlayerPane(
                                     resetHide()
                                     onLockedChange(true)
                                 },
-                                onToggleDanmaku = {
-                                    resetHide()
-                                    actions.onToggleDanmaku()
-                                },
                                 onDragHoldChange = { sliderDragging = it },
-                                onMenuOpenChange = { menuOpen = it },
                                 onResetHide = resetHide,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -948,10 +988,18 @@ private fun PlayerTopBar(
     quality: VideoQuality,
     marksAvailable: Boolean,
     isFullscreen: Boolean,
+    compactControls: Boolean,
+    inlineSpeed: Boolean,
+    speed: Float,
+    temporarySpeed: Boolean,
+    volume: Float,
     actions: PlayerActions,
     onToggleDanmaku: () -> Unit,
     onOpenQuality: () -> Unit,
     onOpenSubtitleSettings: () -> Unit,
+    onOpenSpeedSheet: () -> Unit,
+    onToggleVolume: () -> Unit,
+    onLock: () -> Unit,
     onResetHide: () -> Unit,
     onMenuOpenChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -1016,6 +1064,57 @@ private fun PlayerTopBar(
                 expanded = moreExpanded,
                 onDismissRequest = closeMenu,
             ) {
+                if (compactControls && !inlineSpeed) {
+                    DropdownMenuItem(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .bilumeFocusBorder(MaterialTheme.shapes.small),
+                        text = {
+                            Text(
+                                if (temporarySpeed) {
+                                    "倍速 ${formatSpeed(MAX_PLAYBACK_SPEED)}"
+                                } else {
+                                    "倍速 ${formatSpeed(speed)}"
+                                },
+                            )
+                        },
+                        leadingIcon = { BilumeIcon(BilumeIcons.Speed, contentDescription = null) },
+                        onClick = {
+                            closeMenu()
+                            onResetHide()
+                            onOpenSpeedSheet()
+                        },
+                    )
+                }
+                if (compactControls) {
+                    DropdownMenuItem(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .bilumeFocusBorder(MaterialTheme.shapes.small),
+                        text = { Text(if (volume <= 0.01f) "取消静音" else "静音") },
+                        leadingIcon = {
+                            BilumeIcon(
+                                if (volume <= 0.01f) BilumeIcons.VolumeOff else BilumeIcons.VolumeUp,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            closeMenu()
+                            onToggleVolume()
+                        },
+                    )
+                    DropdownMenuItem(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .bilumeFocusBorder(MaterialTheme.shapes.small),
+                        text = { Text("锁定屏幕") },
+                        leadingIcon = { BilumeIcon(BilumeIcons.Lock, contentDescription = null) },
+                        onClick = {
+                            closeMenu()
+                            onLock()
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -1078,6 +1177,56 @@ private fun PlayerTopBar(
     }
 }
 
+private data class PlayerBarMetrics(
+    val compactControls: Boolean,
+    val inlineSpeed: Boolean,
+)
+
+/**
+ * 仅在宽度、字体缩放、倍速或时长档位变化时测量进度时间与倍速文案，避免每次重组重复测量。
+ */
+@Composable
+private fun rememberPlayerBarMetrics(
+    playerWidthDp: Float,
+    fontScale: Float,
+    speed: Float,
+    durationMs: Long,
+): PlayerBarMetrics {
+    val density = LocalDensity.current
+    val compactControls = playerWidthDp < 440f || fontScale >= 1.5f
+    val textMeasurer = rememberTextMeasurer()
+    val timeStyle = MaterialTheme.typography.labelSmallEmphasized
+    val speedStyle = MaterialTheme.typography.labelMediumEmphasized
+    val timeSample = if (durationMs >= 3_600_000L) "00:00:00" else "00:00"
+    val timeWidthDp = remember(density, textMeasurer, timeStyle, timeSample) {
+        with(density) {
+            textMeasurer.measure(timeSample, timeStyle).size.width.toDp().value
+        } + 4f
+    }
+    val speedSamples = remember(speed) {
+        listOf(formatSpeed(speed), formatSpeed(MAX_PLAYBACK_SPEED))
+    }
+    val speedWidthDp = remember(density, textMeasurer, speedStyle, speedSamples) {
+        speedSamples.maxOf { sample ->
+            with(density) {
+                textMeasurer.measure(sample, speedStyle).size.width.toDp().value
+            }
+        }
+    }
+    val inlineSpeed = remember(compactControls, playerWidthDp, fontScale, timeWidthDp, speedWidthDp) {
+        shouldShowInlineSpeed(
+            compactControls = compactControls,
+            playerWidthDp = playerWidthDp,
+            fontScale = fontScale,
+            timeWidthDp = timeWidthDp,
+            speedButtonWidthDp = maxOf(48f, speedWidthDp + 14f),
+        )
+    }
+    return remember(compactControls, inlineSpeed) {
+        PlayerBarMetrics(compactControls = compactControls, inlineSpeed = inlineSpeed)
+    }
+}
+
 @Composable
 private fun PlayerBottomBar(
     positionMs: StateFlow<Long>,
@@ -1086,20 +1235,16 @@ private fun PlayerBottomBar(
     marks: List<TimelineMark>,
     speed: Float,
     temporarySpeed: Boolean,
-    danmakuEnabled: Boolean,
     volume: Float,
     isFullscreen: Boolean,
-    playerWidthDp: Float,
-    fontScale: Float,
+    compactControls: Boolean,
+    inlineSpeed: Boolean,
     actions: PlayerActions,
     onToggleFullscreen: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
-    onOpenSubtitleSettings: () -> Unit,
     onToggleVolume: () -> Unit,
     onLock: () -> Unit,
-    onToggleDanmaku: () -> Unit,
     onDragHoldChange: (Boolean) -> Unit,
-    onMenuOpenChange: (Boolean) -> Unit,
     onResetHide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1112,32 +1257,6 @@ private fun PlayerBottomBar(
         activeTickColor = Color.Transparent,
         inactiveTickColor = Color.Transparent,
     )
-    val compactControls = playerWidthDp < 440f || fontScale >= 1.5f
-    val wideControls = playerWidthDp >= 520f && fontScale < 1.5f
-    val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
-    val timeStyle = MaterialTheme.typography.labelSmallEmphasized
-    val speedStyle = MaterialTheme.typography.labelMediumEmphasized
-    val timeSample = if (durationMs >= 3_600_000L) "00:00:00" else "00:00"
-    val timeTextWidth = with(density) {
-        textMeasurer.measure(timeSample, timeStyle).size.width.toDp()
-    } + 4.dp
-    val speedTextWidth = listOf(formatSpeed(speed), formatSpeed(MAX_PLAYBACK_SPEED)).maxOf { sample ->
-        with(density) { textMeasurer.measure(sample, speedStyle).size.width.toDp() }
-    }
-    val speedButtonWidth = maxOf(48.dp, speedTextWidth + 14.dp)
-    val inlineSpeed = shouldShowInlineSpeed(
-        compactControls = compactControls,
-        playerWidthDp = playerWidthDp,
-        fontScale = fontScale,
-        timeWidthDp = timeTextWidth.value,
-        speedButtonWidthDp = speedButtonWidth.value,
-    )
-    var overflowExpanded by remember { mutableStateOf(false) }
-    val closeOverflow = {
-        overflowExpanded = false
-        onMenuOpenChange(false)
-    }
 
     Row(
         modifier = modifier
@@ -1219,23 +1338,6 @@ private fun PlayerBottomBar(
                 onClick = onLock,
                 compact = true,
             )
-            PlayerIconButton(
-                icon = BilumeIcons.Chat,
-                contentDescription = if (danmakuEnabled) "关闭弹幕" else "开启弹幕",
-                onClick = onToggleDanmaku,
-                compact = true,
-            )
-        }
-        if (wideControls) {
-            PlayerIconButton(
-                icon = BilumeIcons.Subtitles,
-                contentDescription = "字幕设置",
-                onClick = {
-                    onResetHide()
-                    onOpenSubtitleSettings()
-                },
-                compact = true,
-            )
         }
         PlayerIconButton(
             icon = if (isFullscreen) BilumeIcons.FullscreenExit else BilumeIcons.Fullscreen,
@@ -1243,69 +1345,6 @@ private fun PlayerBottomBar(
             onClick = onToggleFullscreen,
             compact = true,
         )
-        if (compactControls) {
-            Box {
-                PlayerIconButton(
-                    icon = BilumeIcons.MoreVert,
-                    contentDescription = "更多播放控制",
-                    onClick = {
-                        onResetHide()
-                        overflowExpanded = true
-                        onMenuOpenChange(true)
-                    },
-                    compact = true,
-                )
-                DropdownMenu(
-                    expanded = overflowExpanded,
-                    onDismissRequest = closeOverflow,
-                ) {
-                    if (!inlineSpeed) {
-                        PlayerOverflowMenuItem(
-                            text = "倍速 ${formatSpeed(speed)}",
-                            icon = BilumeIcons.Speed,
-                            onClick = {
-                                closeOverflow()
-                                onResetHide()
-                                onOpenSpeedSheet()
-                            },
-                        )
-                    }
-                    PlayerOverflowMenuItem(
-                        text = if (volume <= 0.01f) "取消静音" else "静音",
-                        icon = if (volume <= 0.01f) BilumeIcons.VolumeOff else BilumeIcons.VolumeUp,
-                        onClick = {
-                            closeOverflow()
-                            onToggleVolume()
-                        },
-                    )
-                    PlayerOverflowMenuItem(
-                        text = "锁定屏幕",
-                        icon = BilumeIcons.Lock,
-                        onClick = {
-                            closeOverflow()
-                            onLock()
-                        },
-                    )
-                    PlayerOverflowMenuItem(
-                        text = if (danmakuEnabled) "关闭弹幕" else "开启弹幕",
-                        icon = BilumeIcons.Chat,
-                        onClick = {
-                            closeOverflow()
-                            onToggleDanmaku()
-                        },
-                    )
-                    PlayerOverflowMenuItem(
-                        text = "字幕设置",
-                        icon = BilumeIcons.Subtitles,
-                        onClick = {
-                            closeOverflow()
-                            onResetHide()
-                            onOpenSubtitleSettings()
-                        },
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -1720,3 +1759,5 @@ private fun Key.toPlaybackKeyCode(): PlaybackKeyCode? = when (this) {
     Key.Nine -> PlaybackKeyCode.Digit9
     else -> null
 }
+
+private const val NO_DANMAKU_SEGMENT = -1

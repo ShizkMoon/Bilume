@@ -4,7 +4,6 @@ import app.bilume.core.auth.AuthError
 import app.bilume.core.auth.AuthErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.ui.UiMessage
-import app.bilume.core.ui.toUiMessage
 
 /** 登录失败在页面上的两种呈现：表单错误文案，或二次安全验证说明。 */
 sealed interface AuthFailurePresentation {
@@ -21,11 +20,11 @@ sealed interface AuthFailurePresentation {
 object LoginErrorMapper {
     const val CHALLENGE_TITLE: String = "需要安全验证"
     const val SOLVER_UNAVAILABLE_DESCRIPTION: String =
-        "当前版本暂不支持在应用内完成安全验证，请改用扫码登录。"
+        "当前无法在应用内完成极验验证，请改用扫码登录。"
     const val CAPTCHA_DESCRIPTION: String =
         "需要完成安全验证后重试，或改用扫码登录。"
     const val RISK_DESCRIPTION: String =
-        "登录环境存在风险，需要完成安全验证。当前版本暂不支持该验证方式，请使用扫码登录。"
+        "登录环境存在风险，请完成手机号验证或改用扫码登录。"
 
     fun present(error: AuthError): AuthFailurePresentation = when (error) {
         is AuthError.CaptchaRequired -> AuthFailurePresentation.Challenge(
@@ -190,6 +189,104 @@ object LoginErrorMapper {
             canRetry = true,
         )
 
-        AuthErrorKind.Unknown -> error.toUiMessage()
+        AuthErrorKind.Unknown -> UiMessage(
+            title = "登录失败",
+            description = "请稍后重试，或改用扫码登录",
+            canRetry = true,
+        )
+    }
+
+    /** 风控短信发送阶段失败：不展示服务端原始 message，引导改用扫码。 */
+    fun riskSendFailure(error: AppError): UiMessage = when (error) {
+        AppError.NetworkUnavailable -> UiMessage(
+            title = "网络不可用",
+            description = "检查网络连接后重试",
+            canRetry = true,
+        )
+
+        AppError.Timeout -> UiMessage(
+            title = "请求超时",
+            description = "检查网络后重试",
+            canRetry = true,
+        )
+
+        is AppError.Api -> when (error.code) {
+            -105, 2406 -> UiMessage(
+                title = "需要完成安全验证",
+                description = "改用扫码登录",
+                canRetry = true,
+            )
+
+            86203 -> UiMessage(
+                title = "发送过于频繁",
+                description = "稍后重试或改用扫码登录",
+                canRetry = true,
+            )
+
+            else -> UiMessage(
+                title = "验证码发送失败",
+                description = "稍后重试或改用扫码登录",
+                canRetry = true,
+            )
+        }
+
+        else -> UiMessage(
+            title = "验证码发送失败",
+            description = "稍后重试或改用扫码登录",
+            canRetry = true,
+        )
+    }
+
+    /** 风控校验（tel/verify 或换票）失败：不展示服务端原始 message。 */
+    fun riskVerifyFailure(error: AppError): UiMessage = when (error) {
+        AppError.NetworkUnavailable -> UiMessage(
+            title = "网络不可用",
+            description = "检查网络连接后重试",
+            canRetry = true,
+        )
+
+        AppError.Timeout -> UiMessage(
+            title = "请求超时",
+            description = "检查网络后重试",
+            canRetry = true,
+        )
+
+        is AppError.Api -> when (error.code) {
+            1006 -> UiMessage(
+                title = "验证码错误",
+                description = "检查验证码后重新输入",
+                canRetry = true,
+            )
+
+            1007 -> UiMessage(
+                title = "验证码已过期",
+                description = "重新获取验证码后再试",
+                canRetry = true,
+            )
+
+            86203 -> UiMessage(
+                title = "操作过于频繁",
+                description = "稍后重试或改用扫码登录",
+                canRetry = true,
+            )
+
+            -105, 2406 -> UiMessage(
+                title = "需要完成安全验证",
+                description = "改用扫码登录",
+                canRetry = true,
+            )
+
+            else -> UiMessage(
+                title = "安全验证失败",
+                description = "检查验证码后重试，或改用扫码登录",
+                canRetry = true,
+            )
+        }
+
+        else -> UiMessage(
+            title = "安全验证失败",
+            description = "检查验证码后重试，或改用扫码登录",
+            canRetry = true,
+        )
     }
 }

@@ -31,7 +31,7 @@ class LoginErrorMapperTest {
         assertEquals(SecurityChallengeReason.Captcha, challenge.reason)
         assertTrue(challenge.solverUnavailable)
         assertEquals("需要安全验证", challenge.title)
-        assertTrue(challenge.description.contains("暂不支持"))
+        assertTrue(challenge.description.contains("无法"))
         assertTrue(challenge.description.contains("扫码"))
         assertFalse(challenge.description.contains("raw-secret"))
     }
@@ -60,7 +60,8 @@ class LoginErrorMapperTest {
         val challenge = assertIs<AuthFailurePresentation.Challenge>(presentation).challenge
         assertEquals(SecurityChallengeReason.RiskControl, challenge.reason)
         assertTrue(challenge.solverUnavailable)
-        assertTrue(challenge.description.contains("暂不支持"))
+        assertTrue(challenge.description.contains("手机号验证"))
+        assertTrue(challenge.description.contains("扫码"))
         assertFalse(challenge.description.contains("raw-secret"))
     }
 
@@ -116,7 +117,45 @@ class LoginErrorMapperTest {
 
         assertEquals("需要安全验证", message.title)
         assertFalse(message.canRetry)
-        assertTrue(message.description.contains("暂不支持"))
+        assertTrue(message.description.contains("手机号验证"))
         assertTrue(message.description.contains("扫码"))
+    }
+
+    @Test
+    fun `unknown kind never leaks underlying app error message`() {
+        val error = AppError.Unknown(IllegalStateException("raw-stack-secret"))
+        val message = assertIs<AuthFailurePresentation.Message>(
+            LoginErrorMapper.present(AuthError.TypedError(AuthErrorKind.Unknown, error, "raw-server-message")),
+        ).message
+
+        assertEquals("登录失败", message.title)
+        assertFalse(message.displayText().contains("raw-"))
+        assertFalse(message.displayText().contains("Exception"))
+    }
+
+    @Test
+    fun `risk mapper converts captcha and risk codes without raw server text`() {
+        val captcha = LoginErrorMapper.riskSendFailure(
+            AppError.Api(-105, "raw-server-captcha", ApiErrorKind.Unknown),
+        )
+        assertEquals("需要完成安全验证", captcha.title)
+        assertTrue(captcha.description.contains("扫码"))
+        assertFalse(captcha.displayText().contains("raw-"))
+
+        val rate = LoginErrorMapper.riskSendFailure(
+            AppError.Api(86203, "raw-server-rate", ApiErrorKind.Unknown),
+        )
+        assertEquals("发送过于频繁", rate.title)
+
+        val invalid = LoginErrorMapper.riskVerifyFailure(
+            AppError.Api(1006, "raw-server-code", ApiErrorKind.Unknown),
+        )
+        assertEquals("验证码错误", invalid.title)
+        assertFalse(invalid.displayText().contains("raw-"))
+
+        val expired = LoginErrorMapper.riskVerifyFailure(
+            AppError.Api(-105, "raw-server-expired", ApiErrorKind.Unknown),
+        )
+        assertEquals("需要完成安全验证", expired.title)
     }
 }

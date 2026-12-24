@@ -43,6 +43,12 @@ internal data class PasswordLoginCall(
     val source: String,
 )
 
+internal data class AppPasswordLoginCall(
+    val username: String,
+    val password: String,
+    val passwordKey: PasswordKey?,
+)
+
 internal data class SmsSendCall(
     val cid: String,
     val tel: String,
@@ -70,10 +76,18 @@ internal class FakeBiliApi : BiliApi {
     var cookieRefreshHandler: suspend () -> AppResult<CookieRefreshResult> = { notConfigured("cookieRefresh") }
     var qrGenerateResult: AppResult<QrGenerate> = notConfigured("qrGenerate")
     var qrPollHandler: suspend (String) -> AppResult<QrPoll> = { notConfigured("qrPoll") }
+    var tvQrGenerateResult: AppResult<QrGenerate> = notConfigured("tvQrGenerate")
+    var tvQrPollHandler: suspend (String) -> AppResult<QrPoll> = { notConfigured("tvQrPoll") }
     var captchaResult: AppResult<CaptchaInfo> = notConfigured("captcha")
     var passwordKeyResult: AppResult<PasswordKey> = notConfigured("passwordKey")
     var passwordLoginHandler: suspend (PasswordLoginCall) -> AppResult<LoginResult> = {
         notConfigured("passwordLogin")
+    }
+    var appPasswordLoginHandler: suspend (AppPasswordLoginCall) -> AppResult<LoginResult> = {
+        notConfigured("appPasswordLogin")
+    }
+    var appAccessTokenHandler: suspend (String) -> AppResult<LoginResult> = {
+        notConfigured("appAccessToken")
     }
     var smsCountryListResult: AppResult<SmsCountries> = notConfigured("smsCountryList")
     var smsSendHandler: suspend (SmsSendCall) -> AppResult<SmsSendResult> = { notConfigured("smsSend") }
@@ -88,7 +102,10 @@ internal class FakeBiliApi : BiliApi {
     var exchangeCookieHandler: suspend (String) -> AppResult<Unit> = { notConfigured("exchangeCookie") }
 
     val qrPollKeys = mutableListOf<String>()
+    val tvQrPollCodes = mutableListOf<String>()
     val passwordLoginCalls = mutableListOf<PasswordLoginCall>()
+    val appPasswordLoginCalls = mutableListOf<AppPasswordLoginCall>()
+    val appAccessTokenCodes = mutableListOf<String>()
     val smsSendCalls = mutableListOf<SmsSendCall>()
     val smsLoginCalls = mutableListOf<SmsLoginCall>()
     val exchangeCookieCodes = mutableListOf<String>()
@@ -122,6 +139,13 @@ internal class FakeBiliApi : BiliApi {
         return qrPollHandler(key)
     }
 
+    override suspend fun tvQrGenerate(): AppResult<QrGenerate> = tvQrGenerateResult
+
+    override suspend fun tvQrPoll(authCode: String): AppResult<QrPoll> {
+        tvQrPollCodes += authCode
+        return tvQrPollHandler(authCode)
+    }
+
     override suspend fun captcha(): AppResult<CaptchaInfo> {
         captchaCalls++
         return captchaResult
@@ -152,6 +176,25 @@ internal class FakeBiliApi : BiliApi {
         )
         passwordLoginCalls += call
         return passwordLoginHandler(call)
+    }
+
+    override suspend fun appPasswordLogin(
+        username: String,
+        password: String,
+        passwordKey: PasswordKey?,
+    ): AppResult<LoginResult> {
+        val call = AppPasswordLoginCall(
+            username = username,
+            password = password,
+            passwordKey = passwordKey,
+        )
+        appPasswordLoginCalls += call
+        return appPasswordLoginHandler(call)
+    }
+
+    override suspend fun appAccessToken(code: String): AppResult<LoginResult> {
+        appAccessTokenCodes += code
+        return appAccessTokenHandler(code)
     }
 
     override suspend fun smsCountryList(): AppResult<SmsCountries> = smsCountryListResult

@@ -601,6 +601,7 @@ class VideoTestHarness(
     val subtitleLoader: FakeSubtitleLoader = FakeSubtitleLoader(),
     val isLoggedIn: MutableStateFlow<Boolean> = MutableStateFlow(true),
     var nowMs: Long = 0L,
+    val playerFactoryOverride: VideoPlayerFactory? = null,
 ) {
     val dependencies = VideoDependencies(
         detailSource = detailSource,
@@ -612,7 +613,7 @@ class VideoTestHarness(
         comments = comments,
         actions = actions,
         settings = settings,
-        playerFactory = VideoPlayerFactory { engine },
+        playerFactory = playerFactoryOverride ?: VideoPlayerFactory { engine },
         isLoggedIn = isLoggedIn,
         timelineMarks = timelineMarks,
         subtitleLoader = subtitleLoader,

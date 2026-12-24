@@ -34,26 +34,31 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -91,10 +96,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.auth.AuthRepository
-import app.bilume.core.designsystem.BilumeButton
-import app.bilume.core.designsystem.BilumeButtonStyle
+import app.bilume.core.auth.QrLoginMode
 import app.bilume.core.designsystem.BilumeCard
-import app.bilume.core.designsystem.BilumeChoiceToggleGroup
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
@@ -171,6 +174,7 @@ fun LoginScreen(
     val actions = remember(viewModel) {
         LoginActions(
             onTabSelected = viewModel::onTabSelected,
+            onQrModeSelected = viewModel::onQrModeSelected,
             onQrRefresh = viewModel::onQrRefresh,
             onUseQrInstead = viewModel::onUseQrInstead,
             onDismissSecurityChallenge = viewModel::onDismissSecurityChallenge,
@@ -184,6 +188,10 @@ fun LoginScreen(
             onSmsCodeChange = viewModel::onSmsCodeChange,
             onSendSmsCode = viewModel::onSendSmsCode,
             onSubmitSmsLogin = viewModel::onSubmitSmsLogin,
+            onRiskCodeChange = viewModel::onRiskCodeChange,
+            onRiskSendCode = viewModel::onRiskSendCode,
+            onRiskVerifySubmit = viewModel::onRiskVerifySubmit,
+            onRiskCancel = viewModel::onRiskCancel,
         )
     }
 
@@ -199,6 +207,7 @@ fun LoginScreen(
 @Stable
 internal class LoginActions(
     val onTabSelected: (LoginTab) -> Unit = {},
+    val onQrModeSelected: (QrLoginMode) -> Unit = {},
     val onQrRefresh: () -> Unit = {},
     val onUseQrInstead: () -> Unit = {},
     val onDismissSecurityChallenge: () -> Unit = {},
@@ -212,6 +221,10 @@ internal class LoginActions(
     val onSmsCodeChange: (String) -> Unit = {},
     val onSendSmsCode: () -> Unit = {},
     val onSubmitSmsLogin: () -> Unit = {},
+    val onRiskCodeChange: (String) -> Unit = {},
+    val onRiskSendCode: () -> Unit = {},
+    val onRiskVerifySubmit: () -> Unit = {},
+    val onRiskCancel: () -> Unit = {},
 )
 
 @Composable
@@ -256,6 +269,14 @@ internal fun LoginScreenContent(
             challenge = challenge,
             onUseQrInstead = actions.onUseQrInstead,
             onDismiss = actions.onDismissSecurityChallenge,
+        )
+    }
+
+    state.riskVerification?.let { risk ->
+        RiskVerificationSheet(
+            state = risk,
+            actions = actions,
+            onDismiss = actions.onRiskCancel,
         )
     }
 }
@@ -331,11 +352,6 @@ private fun CompactBrandHeader(modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.headlineMediumEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Text(
-            text = "扫码、密码或短信验证码均可登录。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -351,7 +367,7 @@ private fun BrandPanel(modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "扫码登录最快捷，也可以使用账号密码或短信验证码。登录后可同步收藏、历史与观看进度。",
+            text = "登录后可同步收藏、历史与观看进度。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -366,12 +382,16 @@ private fun LoginCard(
     modifier: Modifier = Modifier,
 ) {
     BilumeCard(modifier = modifier) {
-        BilumeChoiceToggleGroup(
-            options = LoginTab.entries,
-            selected = state.selectedTab,
-            onSelect = actions.onTabSelected,
-            label = { it.label() },
-        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            LoginTab.entries.forEachIndexed { index, tab ->
+                SegmentedButton(
+                    selected = state.selectedTab == tab,
+                    onClick = { actions.onTabSelected(tab) },
+                    shape = SegmentedButtonDefaults.itemShape(index, LoginTab.entries.size),
+                    label = { Text(tab.label()) },
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(16.dp))
         val reduceMotion = rememberReduceMotion()
         val motion = MaterialTheme.motionScheme
@@ -399,7 +419,12 @@ private fun LoginCard(
             label = "LoginTabContent",
         ) { tab ->
             when (tab) {
-                LoginTab.Qr -> QrPanel(qr = state.qr, actions = actions, onNotify = onNotify)
+                LoginTab.Qr -> QrPanel(
+                    qr = state.qr,
+                    qrMode = state.qrMode,
+                    actions = actions,
+                    onNotify = onNotify,
+                )
                 LoginTab.Password -> PasswordPanel(form = state.password, actions = actions)
                 LoginTab.Sms -> SmsPanel(form = state.sms, actions = actions)
             }
@@ -413,12 +438,18 @@ private fun LoginTab.label(): String = when (this) {
     LoginTab.Sms -> "短信登录"
 }
 
+private fun QrLoginMode.label(): String = when (this) {
+    QrLoginMode.Tv -> "TV 扫码"
+    QrLoginMode.Web -> "手机扫码"
+}
+
 // ---- 扫码面板 ----
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QrPanel(
     qr: QrCodeState,
+    qrMode: QrLoginMode,
     actions: LoginActions,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -432,11 +463,25 @@ private fun QrPanel(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            QrLoginMode.entries.forEachIndexed { index, mode ->
+                SegmentedButton(
+                    selected = qrMode == mode,
+                    onClick = { actions.onQrModeSelected(mode) },
+                    shape = SegmentedButtonDefaults.itemShape(index, QrLoginMode.entries.size),
+                    label = { Text(mode.label()) },
+                )
+            }
+        }
         when (qr) {
             QrCodeState.Idle, QrCodeState.LoadingQr -> QrLoading()
             is QrCodeState.QrReady -> {
                 val statusText = when (qr.status) {
-                    QrScanStatus.Waiting -> "打开哔哩哔哩客户端，扫一扫登录"
+                    QrScanStatus.Waiting -> if (qrMode == QrLoginMode.Tv) {
+                        "使用哔哩哔哩 App 扫码确认"
+                    } else {
+                        "打开哔哩哔哩客户端，扫一扫登录"
+                    }
                     QrScanStatus.Scanned -> "已扫码，请在手机上确认登录"
                     QrScanStatus.Confirmed -> "登录成功，正在返回"
                 }
@@ -472,15 +517,6 @@ private fun QrPanel(
                         .fillMaxWidth()
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                SelectionContainer {
-                    Text(
-                        text = qr.url,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -492,7 +528,7 @@ private fun QrPanel(
                                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("登录链接", qr.url)))
                                     onNotify("已复制链接")
                                 } catch (_: Exception) {
-                                    onNotify("无法复制链接，请长按选择链接")
+                                    onNotify("无法复制链接")
                                 }
                             }
                         },
@@ -500,7 +536,7 @@ private fun QrPanel(
                     ) {
                         Text("复制链接")
                     }
-                    if (LoginUrlPolicy.canOpenInBrowser(qr.url)) {
+                    if (qrMode == QrLoginMode.Web && LoginUrlPolicy.canOpenInBrowser(qr.url)) {
                         TextButton(
                             onClick = {
                                 try {
@@ -596,12 +632,13 @@ private fun QrTerminal(
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.heightIn(min = 4.dp))
-        BilumeButton(
-            text = actionLabel,
+        Button(
             onClick = onAction,
-            icon = BilumeIcons.Refresh,
             modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
-        )
+            shape = MaterialTheme.shapes.large,
+        ) {
+            Text(actionLabel, style = MaterialTheme.typography.labelLargeEmphasized)
+        }
     }
 }
 
@@ -670,6 +707,14 @@ private fun PasswordPanel(
             ),
         )
         FormError(message = form.error)
+        if (form.error != null) {
+            TextButton(
+                onClick = actions.onUseQrInstead,
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+            ) {
+                Text("改用扫码登录", style = MaterialTheme.typography.labelLargeEmphasized)
+            }
+        }
         SubmitButton(
             label = "登录",
             loadingLabel = "登录中…",
@@ -735,15 +780,16 @@ private fun SmsPanel(
                 },
             ),
         )
-        BilumeButton(
-            text = sendLabel,
+        OutlinedButton(
             onClick = actions.onSendSmsCode,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = BilumeSpacing.TouchTarget),
             enabled = !form.isSending && !form.isSubmitting && form.countdownSeconds == 0,
-            style = BilumeButtonStyle.Secondary,
-        )
+            shape = MaterialTheme.shapes.large,
+        ) {
+            Text(sendLabel, style = MaterialTheme.typography.labelLargeEmphasized)
+        }
         form.notice?.let { notice ->
             Text(
                 text = notice,
@@ -755,6 +801,14 @@ private fun SmsPanel(
             )
         }
         FormError(message = form.error)
+        if (form.error != null) {
+            TextButton(
+                onClick = actions.onUseQrInstead,
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+            ) {
+                Text("改用扫码登录", style = MaterialTheme.typography.labelLargeEmphasized)
+            }
+        }
         SubmitButton(
             label = "登录",
             loadingLabel = "登录中…",
@@ -933,11 +987,12 @@ private fun SecurityChallengeDialog(
             )
         },
         confirmButton = {
-            BilumeButton(
-                text = "使用扫码登录",
+            Button(
                 onClick = onUseQrInstead,
-                style = BilumeButtonStyle.Primary,
-            )
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Text("使用扫码登录", style = MaterialTheme.typography.labelLargeEmphasized)
+            }
         },
         dismissButton = {
             TextButton(
@@ -952,6 +1007,125 @@ private fun SecurityChallengeDialog(
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RiskVerificationSheet(
+    state: RiskVerificationState,
+    actions: LoginActions,
+    onDismiss: () -> Unit,
+) {
+    val focusManager = LocalFocusManager.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sendLabel = when {
+        state.isSending -> "发送中…"
+        state.countdownSeconds > 0 -> "${state.countdownSeconds} 秒后可重发"
+        state.captchaKey != null -> "重新发送"
+        else -> "获取验证码"
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp)
+                .imePadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "安全验证",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "验证码将发送至账号绑定手机号",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = "账号绑定手机号",
+                onValueChange = {},
+                readOnly = true,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isSubmitting,
+                label = { Text("手机号", style = MaterialTheme.typography.bodyLarge) },
+                singleLine = true,
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = loginTextFieldColors(),
+                textStyle = MaterialTheme.typography.bodyLarge,
+            )
+            OutlinedTextField(
+                value = state.code,
+                onValueChange = actions.onRiskCodeChange,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isSubmitting && !state.isSending,
+                label = { Text("短信验证码", style = MaterialTheme.typography.bodyLarge) },
+                singleLine = true,
+                isError = state.error != null,
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = loginTextFieldColors(),
+                textStyle = MaterialTheme.typography.bodyLarge,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        actions.onRiskVerifySubmit()
+                    },
+                ),
+            )
+            OutlinedButton(
+                onClick = actions.onRiskSendCode,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = BilumeSpacing.TouchTarget),
+                enabled = !state.isSending && !state.isSubmitting && state.countdownSeconds == 0,
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Text(sendLabel, style = MaterialTheme.typography.labelLargeEmphasized)
+            }
+            state.notice?.let { notice ->
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            FormError(message = state.error)
+            SubmitButton(
+                label = "验证",
+                loadingLabel = "验证中…",
+                isSubmitting = state.isSubmitting,
+                enabled = !state.isSending,
+                onClick = actions.onRiskVerifySubmit,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                ) {
+                    Text("取消", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+                TextButton(
+                    onClick = actions.onUseQrInstead,
+                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                ) {
+                    Text("改用扫码登录", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+            }
+        }
+    }
 }
 
 // ---- 预览（无网络、无 ViewModel） ----

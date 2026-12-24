@@ -1,30 +1,80 @@
 package app.bilume.feature.bangumi
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.model.AnimeSubject
 
+/** 番剧详情页统一二级顶栏：原生 M3 LargeTopAppBar，随内容滚动折叠。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AnimeDetailTopAppBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {},
+    scrollBehavior: TopAppBarScrollBehavior? = null,
+) {
+    LargeTopAppBar(
+        title = {
+            Text(
+                text = title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        modifier = modifier,
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = BilumeIcons.ArrowBack,
+                    contentDescription = "返回",
+                )
+            }
+        },
+        actions = actions,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        scrollBehavior = scrollBehavior,
+    )
+}
+
 /** 番剧详情页头部：封面、标题、评分信息、地区与标签。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AnimeDetailHeader(
     subject: AnimeSubject,
@@ -37,7 +87,7 @@ internal fun AnimeDetailHeader(
             modifier = Modifier
                 .width(if (compact) 104.dp else 160.dp)
                 .aspectRatio(2f / 3f),
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -68,20 +118,38 @@ internal fun AnimeDetailHeader(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            val taxonomy = buildList {
-                subject.areas.map { it.trim() }.filter { it.isNotEmpty() }.take(2)
-                    .takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" / ")) }
-                subject.tags.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
-                    .takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
-            }.joinToString("\n")
-            if (taxonomy.isNotEmpty()) {
+            val areas = subject.areas.map { it.trim() }.filter { it.isNotEmpty() }.take(2)
+            if (areas.isNotEmpty()) {
                 Text(
-                    text = taxonomy,
+                    text = areas.joinToString(" / "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            val tags = subject.tags.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+            if (tags.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
+                    verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
+                ) {
+                    tags.forEach { tag ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -99,74 +167,78 @@ internal fun AnimeDetailEpisodeRow(
     loading: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = playable && !loading,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = BilumeSpacing.TouchTarget),
-        shape = RoundedCornerShape(12.dp),
-        color = if (playable) {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        } else {
-            MaterialTheme.colorScheme.surface
+    val enabled = playable && !loading
+    val hasSupporting = secondaryTitle.isNotBlank() || meta.isNotEmpty() || !playable
+    ListItem(
+        headlineContent = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         },
-        contentColor = if (playable) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-        },
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = BilumeSpacing.CardPadding,
-                vertical = BilumeSpacing.CompactGap,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (secondaryTitle.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = secondaryTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (meta.isNotEmpty()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (!playable) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "该集暂无可用播放地址",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        supportingContent = if (hasSupporting) {
+            {
+                Column {
+                    if (secondaryTitle.isNotBlank()) {
+                        Text(
+                            text = secondaryTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!playable) {
+                        Text(
+                            text = "该集暂无可用播放地址",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
-            if (loading) {
-                Spacer(Modifier.width(8.dp))
+        } else {
+            null
+        },
+        trailingContent = if (loading) {
+            {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
                 )
             }
-        }
-    }
+        } else {
+            null
+        },
+        colors = ListItemDefaults.colors(
+            containerColor = if (playable) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            headlineColor = if (playable) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    )
 }

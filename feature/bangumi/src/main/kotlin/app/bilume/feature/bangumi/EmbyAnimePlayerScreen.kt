@@ -1,6 +1,5 @@
 package app.bilume.feature.bangumi
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,7 +100,6 @@ fun EmbyAnimePlayerScreen(
         return
     }
 
-    BackHandler(onBack = onBack)
     Box(
         modifier = modifier
             .fillMaxSize()

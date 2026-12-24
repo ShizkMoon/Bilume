@@ -78,7 +78,8 @@ import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.player.PlayerEngine
 import app.bilume.core.player.PlayerState
 import app.bilume.core.player.media3.BilumeVideoSurface
-import app.bilume.core.player.media3.Media3PlayerEngine
+import app.bilume.core.player.media3.Media3PlayerEngineFactory
+import app.bilume.core.player.media3.PlayerKeepScreenOn
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -127,7 +128,7 @@ fun AnimePlayerScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val engine = remember { Media3PlayerEngine(context) }
+    val engine = remember { Media3PlayerEngineFactory.create(context) }
     val danmakuSession = rememberDanmakuSession()
     val danmakuClock = remember(engine) { AnimePlayerDanmakuClock(engine) }
     val playerState by engine.state.collectAsStateWithLifecycle()
@@ -166,12 +167,17 @@ fun AnimePlayerScreen(
         danmakuSession.updateConfig(danmakuConfig)
     }
 
-    BackHandler(onBack = onBack)
+    // 控制条可见时先收控制条，其余情况交回系统返回（键盘与预测返回保持可用）。
+    BackHandler(enabled = controlsVisible) {
+        controlsVisible = false
+        interactionTick++
+    }
 
-    DisposableEffect(view) {
-        val previousKeepScreenOn = view.keepScreenOn
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = previousKeepScreenOn }
+    val keepScreenOnOwner = remember { Any() }
+    val isPlaying = (playerState as? PlayerState.Ready)?.isPlaying == true
+    DisposableEffect(view, isPlaying) {
+        PlayerKeepScreenOn.update(view, keepScreenOnOwner, isPlaying)
+        onDispose { PlayerKeepScreenOn.update(view, keepScreenOnOwner, false) }
     }
 
     DisposableEffect(engine) {
@@ -180,7 +186,7 @@ fun AnimePlayerScreen(
 
     DisposableEffect(lifecycleOwner, engine) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 if (hasResolvedMedia.value) {
                     val state = engine.state.value
                     if (state is PlayerState.Ready || state is PlayerState.Preparing) {
@@ -207,7 +213,12 @@ fun AnimePlayerScreen(
         danmakuCandidate = selectDanmakuCandidate((result as? AppResult.Success)?.value.orEmpty())
     }
 
+    var boundDanmakuCandidate by remember { mutableStateOf<DanmakuCandidate?>(null) }
     LaunchedEffect(danmakuCandidate, danmakuRetryKey) {
+        if (boundDanmakuCandidate != danmakuCandidate) {
+            if (boundDanmakuCandidate != null) danmakuSession.clear()
+            boundDanmakuCandidate = danmakuCandidate
+        }
         val candidate = danmakuCandidate ?: return@LaunchedEffect
         val tracker = DanmakuSegmentLoadTracker()
         engine.positionMs

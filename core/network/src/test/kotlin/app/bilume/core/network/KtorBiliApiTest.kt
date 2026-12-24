@@ -886,6 +886,198 @@ class KtorBiliApiTest {
         )
         h.close()
     }
+
+    @Test
+    fun `tvQrGenerate posts signed query with app user agent and parses auth code`() = runTest {
+        val h = harness { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("passport.bilibili.com", request.url.host)
+            assertEquals(ProtocolConfig.Paths.TV_QR_AUTH_CODE, request.url.encodedPath)
+            assertEquals("dfca71928277209b", request.url.parameters["appkey"])
+            assertEquals("0", request.url.parameters["local_id"])
+            assertEquals("android", request.url.parameters["platform"])
+            assertEquals("android_hd", request.url.parameters["mobi_app"])
+            assertEquals(nowSec.toString(), request.url.parameters["ts"])
+            assertEquals("2363e835ed6692c875d988579ef7b24e", request.url.parameters["sign"])
+            assertEquals(ProtocolConfig.APP_USER_AGENT, request.headers[HttpHeaders.UserAgent])
+            assertNull(request.headers["Origin"])
+            assertEquals("", request.body.toByteArray().decodeToString())
+            json("""{"code":0,"message":"0","data":{"url":"https://passport.bilibili.com/h5-app/passport/login/scan?auth_code=tv-auth","auth_code":"tv-auth"}}""")
+        }
+
+        val generated = assertIs<AppResult.Success<QrGenerate>>(h.api.tvQrGenerate()).value
+        assertEquals("tv-auth", generated.qrcodeKey)
+        assertTrue(generated.url.contains("auth_code=tv-auth"))
+        h.close()
+    }
+
+    @Test
+    fun `tvQrPoll maps root status codes and persists all cookies with tokens on success`() = runTest {
+        val bodies = listOf(
+            """{"code":86039,"message":"待确认"}""",
+            """{"code":86090,"message":"已扫码未确认"}""",
+            """{"code":86038,"message":"二维码已失效"}""",
+            """{"code":0,"message":"0","data":{"token_info":{"access_token":"tv-access","refresh_token":"tv-refresh"},"cookie_info":{"cookies":[{"name":"SESSDATA","value":"sess","domain":"bilibili.com","path":"/","expires":1800000000},{"name":"bili_jct","value":"jct"},{"name":"DedeUserID","value":"1001"},{"name":"sid","value":"sid-value"}]}}}""",
+        )
+        var index = 0
+        val h = harness { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals(ProtocolConfig.Paths.TV_QR_POLL, request.url.encodedPath)
+            assertEquals("dfca71928277209b", request.url.parameters["appkey"])
+            assertEquals("auth-code", request.url.parameters["auth_code"])
+            assertEquals("0", request.url.parameters["local_id"])
+            assertEquals(nowSec.toString(), request.url.parameters["ts"])
+            assertEquals("1a3ab475a5d1cebda4a6b1872edc204c", request.url.parameters["sign"])
+            assertEquals(ProtocolConfig.APP_USER_AGENT, request.headers[HttpHeaders.UserAgent])
+            json(bodies[index++])
+        }
+
+        val waiting = assertIs<AppResult.Success<QrPoll>>(h.api.tvQrPoll("auth-code")).value
+        assertEquals(QrPollStatus.NotScanned, waiting.status)
+        assertEquals(86039, waiting.code)
+        assertEquals(QrPollStatus.Scanned, assertIs<AppResult.Success<QrPoll>>(h.api.tvQrPoll("auth-code")).value.status)
+        assertEquals(QrPollStatus.Expired, assertIs<AppResult.Success<QrPoll>>(h.api.tvQrPoll("auth-code")).value.status)
+
+        val success = assertIs<AppResult.Success<QrPoll>>(h.api.tvQrPoll("auth-code")).value
+        assertEquals(QrPollStatus.Success, success.status)
+        assertEquals("tv-access", success.accessToken)
+        assertEquals("tv-refresh", success.refreshToken)
+        assertEquals("sess", h.jar.cookieValue("SESSDATA"))
+        assertEquals("jct", h.jar.cookieValue("bili_jct"))
+        assertEquals("1001", h.jar.cookieValue("DedeUserID"))
+        assertEquals("sid-value", h.jar.cookieValue("sid"))
+        h.close()
+    }
+
+    @Test
+    fun `appPasswordLogin signs form with empty captcha and persists login cookies`() = runTest {
+        val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val pem = "-----BEGIN PUBLIC KEY-----\n" +
+            Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(keyPair.public.encoded) +
+            "\n-----END PUBLIC KEY-----\n"
+        val hash = "0123456789abcdef0123456789abcdef"
+        var capturedForm: Map<String, String>? = null
+        val h = harness { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("passport.bilibili.com", request.url.host)
+            assertEquals(ProtocolConfig.Paths.APP_PASSWORD_LOGIN, request.url.encodedPath)
+            assertEquals(ProtocolConfig.ANDROID_APP_USER_AGENT, request.headers[HttpHeaders.UserAgent])
+            assertNull(request.headers["Origin"])
+            capturedForm = formParams(request.body.toByteArray().decodeToString())
+            json(
+                """{"code":0,"message":"0","data":{"status":0,"token_info":{"access_token":"pw-access","refresh_token":"pw-refresh"},"cookie_info":{"cookies":[{"name":"SESSDATA","value":"sess"},{"name":"bili_jct","value":"jct"}]}}}""",
+            )
+        }
+
+        val login = assertIs<AppResult.Success<LoginResult>>(
+            h.api.appPasswordLogin(
+                username = "user@example.com",
+                password = "p a+中",
+                passwordKey = PasswordKey(hash = hash, key = pem),
+            ),
+        ).value
+        assertTrue(login.isSuccess)
+        assertEquals("pw-access", login.accessToken)
+        assertEquals("pw-refresh", login.refreshToken)
+        assertEquals("sess", h.jar.cookieValue("SESSDATA"))
+        assertEquals("jct", h.jar.cookieValue("bili_jct"))
+
+        val form = assertNotNull(capturedForm)
+        assertEquals("user@example.com", form["username"])
+        assertEquals("appkey", form["actionKey"])
+        assertEquals("783bbb7264451d82", form["appkey"])
+        assertEquals("6270200", form["build"])
+        assertEquals("", form["captcha"])
+        assertEquals("", form["challenge"])
+        assertEquals("bili", form["channel"])
+        assertEquals("phone", form["device"])
+        assertEquals("android", form["mobi_app"])
+        assertEquals("ALL", form["permission"])
+        assertEquals("android", form["platform"])
+        assertEquals("", form["seccode"])
+        assertEquals("1", form["subid"])
+        assertEquals("", form["validate"])
+        assertEquals(nowSec.toString(), form["ts"])
+        val expectedSign = AppSign.sign(
+            params = form,
+            appKey = AppSign.APP_KEY_ANDROID,
+            appSec = AppSign.APP_SEC_ANDROID,
+            ts = nowSec,
+        ).getValue("sign")
+        assertEquals(expectedSign, form["sign"])
+
+        val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, keyPair.private)
+        val decrypted = String(cipher.doFinal(Base64.getDecoder().decode(form.getValue("password"))), Charsets.UTF_8)
+        assertEquals(hash + "p a+中", decrypted)
+        h.close()
+    }
+
+    @Test
+    fun `appPasswordLogin returns risk challenge data without cookies`() = runTest {
+        val riskUrl = "https://passport.bilibili.com/h5-app/passport/risk/verify?tmp_token=t&request_id=r&source=risk"
+        val h = harness { request ->
+            assertEquals(ProtocolConfig.Paths.APP_PASSWORD_LOGIN, request.url.encodedPath)
+            json(
+                """{"code":0,"message":"0","data":{"status":2,"message":"本次登录环境存在风险, 需使用手机号进行验证或绑定","url":"$riskUrl","token_info":null}}""",
+            )
+        }
+
+        val login = assertIs<AppResult.Success<LoginResult>>(
+            h.api.appPasswordLogin(
+                username = "user",
+                password = "pw",
+                passwordKey = PasswordKey(hash = "h", key = PasswordCryptoTestSupport.pem()),
+            ),
+        ).value
+        assertEquals(2, login.status)
+        assertTrue(login.requiresRiskChallenge)
+        assertEquals(riskUrl, login.url)
+        assertNull(h.jar.cookieValue("SESSDATA"))
+        assertNull(h.jar.cookieValue("bili_jct"))
+        h.close()
+    }
+
+    @Test
+    fun `appAccessToken signs buvid and code then persists tokens and cookies`() = runTest {
+        var capturedForm: Map<String, String>? = null
+        val h = harness(
+            initialCookies = listOf(
+                StoredCookie(name = "buvid3", value = "buvid-fixture", domain = "bilibili.com", path = "/"),
+            ),
+        ) { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals(ProtocolConfig.Paths.APP_ACCESS_TOKEN, request.url.encodedPath)
+            assertEquals(ProtocolConfig.ANDROID_APP_USER_AGENT, request.headers[HttpHeaders.UserAgent])
+            capturedForm = formParams(request.body.toByteArray().decodeToString())
+            json(
+                """{"code":0,"message":"0","data":{"status":0,"token_info":{"access_token":"risk-access","refresh_token":"risk-refresh"},"cookie_info":{"cookies":[{"name":"SESSDATA","value":"sess-risk"},{"name":"DedeUserID","value":"1001"}]}}}""",
+            )
+        }
+
+        val login = assertIs<AppResult.Success<LoginResult>>(h.api.appAccessToken("exchange-code")).value
+        assertTrue(login.isSuccess)
+        assertEquals("risk-access", login.accessToken)
+        assertEquals("risk-refresh", login.refreshToken)
+        assertEquals("sess-risk", h.jar.cookieValue("SESSDATA"))
+
+        val form = assertNotNull(capturedForm)
+        assertEquals("exchange-code", form["code"])
+        assertEquals("authorization_code", form["grant_type"])
+        assertEquals("buvid-fixture", form["buvid"])
+        assertEquals("android", form["mobi_app"])
+        assertEquals("android", form["platform"])
+        assertEquals("0", form["local_id"])
+        assertEquals("0", form["disable_rcmd"])
+        assertEquals("6270200", form["build"])
+        assertEquals("783bbb7264451d82", form["appkey"])
+        assertEquals(nowSec.toString(), form["ts"])
+        assertEquals(
+            AppSign.sign(form, AppSign.APP_KEY_ANDROID, AppSign.APP_SEC_ANDROID, nowSec).getValue("sign"),
+            form["sign"],
+        )
+        h.close()
+    }
 }
 
 

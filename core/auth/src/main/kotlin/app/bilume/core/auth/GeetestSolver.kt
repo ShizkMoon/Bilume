@@ -5,7 +5,7 @@ import app.bilume.core.network.CaptchaInfo
 import app.bilume.core.network.GeetestResult
 
 const val NATIVE_GEETEST_UNAVAILABLE_REASON: String =
-    "原生极验尚未实现（T04 门禁未通过，等待原生方案验证）；本模块不引入 WebView 回退"
+    "当前无法在应用内完成极验验证，请改用扫码登录"
 
 /** 极验求解结果（AUTH-07/08；AUTH-09 条件回退由 feature:login 在门禁通过后实现）。 */
 sealed interface GeetestSolveResult {
@@ -33,8 +33,8 @@ interface GeetestSolver {
 }
 
 /**
- * 默认实现：T04 门禁通过前不提供原生极验，明确返回 [GeetestSolveResult.Unsupported]，
- * 由上层转为 [AuthError.CaptchaRequired]，不假装验证成功（AUTH-07/08）。
+ * 默认实现：不提供原生极验，明确返回 [GeetestSolveResult.Unsupported]，
+ * 由上层转为 [AuthError.CaptchaRequired] 并引导改用扫码登录，不伪造 validate。
  */
 class NativeGeetestSolver : GeetestSolver {
     override suspend fun solve(captcha: CaptchaInfo): GeetestSolveResult =

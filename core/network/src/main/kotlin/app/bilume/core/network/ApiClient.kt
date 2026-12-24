@@ -111,6 +111,7 @@ class ApiClient(
         form: List<Pair<String, String>>,
         query: List<Pair<String, String>> = emptyList(),
         headers: Map<String, String> = emptyMap(),
+        includeOrigin: Boolean = true,
     ): AppResult<RawResponse> = execute(retryable = false) {
         httpClient.submitForm(
             url = url,
@@ -119,7 +120,7 @@ class ApiClient(
             },
         ) {
             query.forEach { (key, value) -> parameter(key, value) }
-            mergedHeaders(headers, includeOrigin = true).forEach { (key, value) -> header(key, value) }
+            mergedHeaders(headers, includeOrigin = includeOrigin).forEach { (key, value) -> header(key, value) }
         }.toRawResponse()
     }
 

@@ -2,6 +2,8 @@ package app.bilume.core.designsystem
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -14,11 +16,14 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
@@ -102,10 +107,37 @@ private fun Typography.correctedForCjk(): Typography = copy(
 )
 
 /**
- * Material 3 default shapes: cards use `large` (16dp) or `largeIncreased` (20dp), sheets and
- * dialogs use `extraLarge` (28dp), and chips/FABs use the default full shape.
+ * Bilume Material 3 shape scale, matching the Compose Material 3 1.5 shape tokens in dp:
+ * extraSmall 4, small 8, medium 12, large 16, largeIncreased 20, extraLarge 28,
+ * extraLargeIncreased 32, extraExtraLarge 48.
  */
-val BilumeShapes: Shapes = Shapes()
+val BilumeShapes: Shapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    largeIncreased = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+    extraLargeIncreased = RoundedCornerShape(32.dp),
+    extraExtraLarge = RoundedCornerShape(48.dp),
+)
+
+/**
+ * Semantic shape roles mapped onto [BilumeShapes].
+ *
+ * Covers use 12dp, cards 20dp, compact surfaces 16dp, sheets and dialogs 28dp, and chips the
+ * full shape. Components read shapes through [MaterialTheme.shapes] so theme overrides keep
+ * working; these aliases document the intent behind each token.
+ */
+object BilumeShapeRoles {
+    val Cover: Shape = BilumeShapes.medium
+    val Card: Shape = BilumeShapes.largeIncreased
+    val CompactCard: Shape = BilumeShapes.large
+    val Sheet: Shape = BilumeShapes.extraLarge
+    val Dialog: Shape = BilumeShapes.extraLarge
+    val Badge: Shape = BilumeShapes.extraLarge
+    val Chip: Shape = CircleShape
+}
 
 /**
  * Bilume application theme.
@@ -133,7 +165,10 @@ fun BilumeTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme: ColorScheme = remember(context, darkTheme, dynamicColor, contrast) {
+    // Configuration is observable: a ui-mode or resource configuration change rebuilds the
+    // scheme through remember without polling.
+    val configuration = LocalConfiguration.current
+    val colorScheme: ColorScheme = remember(context, configuration, darkTheme, dynamicColor, contrast) {
         val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val rawScheme = if (useDynamic) {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

@@ -5,8 +5,9 @@ import app.bilume.core.danmaku.DanmakuConfig
 /**
  * 低端设备自适应降级策略（docs/danmaku-engine.md §8）。
  *
- * 绘制层每帧记录一次绘制阶段耗时；最近 [windowFrames] 帧中慢帧（≥ [slowFrameNanos]）
- * 达到 [slowFramesToDegrade] 时降一级，连续快帧（≤ [recoverFrameNanos]）保持
+ * 绘制层每帧记录一次帧耗时（[recordFrame]，含测量/过滤/调度/绘制提交）与一次
+ * 文本测量耗时（[recordMeasurement]，独立窗口）；任一窗口内慢样本达到
+ * [slowFramesToDegrade] 时降一级，连续快帧（≤ [recoverFrameNanos]）保持
  * [recoverHoldNanos] 后恢复一级。降级只影响阴影与每帧新测量预算，不改变时间、速度与轨道
  * 几何，避免画面跳动：
  *
@@ -24,9 +25,12 @@ class DanmakuQualityPolicy(
     private val windowFrames: Int = DEFAULT_WINDOW_FRAMES,
     slowFramesToDegrade: Int = DEFAULT_SLOW_FRAMES_TO_DEGRADE,
     private val recoverHoldNanos: Long = DEFAULT_RECOVER_HOLD_NANOS,
+    measurementSlowNanos: Long = DEFAULT_SLOW_MEASUREMENT_NANOS,
 ) {
     private val samples = LongArray(windowFrames.coerceAtLeast(1))
+    private val measurementSamples = LongArray(windowFrames.coerceAtLeast(1))
     private val slowThreshold = slowFrameNanos.coerceAtLeast(0L)
+    private val measurementSlowThreshold = measurementSlowNanos.coerceAtLeast(0L)
     private val recoverThreshold = recoverFrameNanos.coerceAtLeast(0L)
     private val degradeThreshold = slowFramesToDegrade.coerceIn(1, samples.size)
     private val holdNanos = recoverHoldNanos.coerceAtLeast(0L)
@@ -34,6 +38,9 @@ class DanmakuQualityPolicy(
     private var writeIndex = 0
     private var sampleCount = 0
     private var slowCount = 0
+    private var measurementWriteIndex = 0
+    private var measurementSampleCount = 0
+    private var measurementSlowCount = 0
     private var fastSinceNanos = UNSET
 
     private var cachedBase: DanmakuConfig? = null
@@ -80,9 +87,7 @@ class DanmakuQualityPolicy(
         writeIndex = (writeIndex + 1) % samples.size
 
         if (slowCount >= degradeThreshold) {
-            if (level < MAX_LEVEL) level++
-            fastSinceNanos = UNSET
-            resetWindow()
+            degrade()
             return
         }
         if (level > 0 && cost <= recoverThreshold) {
@@ -98,10 +103,40 @@ class DanmakuQualityPolicy(
         }
     }
 
+    /**
+     * 记录一帧文本测量（宽度/行高）耗时（纳秒）；与帧耗时分开窗口统计，
+     * 慢测量达到阈值同样触发降级。[nowNanos] 为单调时钟。
+     */
+    fun recordMeasurement(costNanos: Long, nowNanos: Long) {
+        val cost = costNanos.coerceAtLeast(0L)
+        if (measurementSampleCount == measurementSamples.size) {
+            if (measurementSamples[measurementWriteIndex] >= measurementSlowThreshold) {
+                measurementSlowCount--
+            }
+        } else {
+            measurementSampleCount++
+        }
+        measurementSamples[measurementWriteIndex] = cost
+        if (cost >= measurementSlowThreshold) measurementSlowCount++
+        measurementWriteIndex = (measurementWriteIndex + 1) % measurementSamples.size
+        if (measurementSlowCount >= degradeThreshold) {
+            degrade()
+        }
+    }
+
+    private fun degrade() {
+        if (level < MAX_LEVEL) level++
+        fastSinceNanos = UNSET
+        resetWindow()
+    }
+
     private fun resetWindow() {
         writeIndex = 0
         sampleCount = 0
         slowCount = 0
+        measurementWriteIndex = 0
+        measurementSampleCount = 0
+        measurementSlowCount = 0
     }
 
     companion object {
@@ -109,6 +144,7 @@ class DanmakuQualityPolicy(
         const val DEFAULT_WINDOW_FRAMES = 30
         const val DEFAULT_SLOW_FRAMES_TO_DEGRADE = 15
         const val DEFAULT_SLOW_FRAME_NANOS = 4_000_000L
+        const val DEFAULT_SLOW_MEASUREMENT_NANOS = DEFAULT_SLOW_FRAME_NANOS
         const val DEFAULT_RECOVER_FRAME_NANOS = 2_000_000L
         const val DEFAULT_RECOVER_HOLD_NANOS = 30_000_000_000L
         const val MAX_MEASUREMENTS_PER_FRAME = 12

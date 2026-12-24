@@ -32,7 +32,7 @@ import app.bilume.core.player.SubtitleCue
 import app.bilume.core.player.SubtitleParser
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.media3.Media3PlayerConfig
-import app.bilume.core.player.media3.Media3PlayerEngine
+import app.bilume.core.player.media3.Media3PlayerEngineFactory
 import app.bilume.core.common.CursorPager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +56,7 @@ class Media3VideoPlayerFactory(
 ) : VideoPlayerFactory {
     private val appContext: Context = context.applicationContext
 
-    override fun create(): PlayerEngine = Media3PlayerEngine(
+    override fun create(): PlayerEngine = Media3PlayerEngineFactory.create(
         context = appContext,
         config = config,
         cacheDirectory = cacheDirectory,

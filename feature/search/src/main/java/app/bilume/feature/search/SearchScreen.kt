@@ -1,6 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package app.bilume.feature.search
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +23,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -30,17 +31,21 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,19 +60,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -83,7 +85,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bilume.core.common.formatCount
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
-import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
@@ -95,7 +96,6 @@ import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
-import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.designsystem.rememberSkeletonVisible
@@ -111,11 +111,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 private val SearchFieldMaxWidth: Dp = 720.dp
 private val ResultsMaxWidth: Dp = 840.dp
 private val ReadingMaxWidth: Dp = 720.dp
-private val SearchFieldHeight: Dp = 56.dp
-private val SearchFieldFocusedHorizontalPadding: Dp = BilumeSpacing.ListItemGap
-private val SearchFieldUnfocusedHorizontalPadding: Dp = BilumeSpacing.RegularHorizontal
-private val SearchFieldIconGap: Dp = BilumeSpacing.ListItemGap
-private val UserRowMinHeight: Dp = 72.dp
 private const val SearchFieldHint: String = "搜索视频、UP 主"
 
 /** Result grid columns follow the home width ladder; the user tab stays a single reading column. */
@@ -237,6 +232,16 @@ internal fun SearchScreenContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            SearchTopBar(
+                state = state,
+                focusRequester = focusRequester,
+                onQueryChange = onQueryChange,
+                onSearch = onSearch,
+                onClearQuery = onClearQuery,
+                onBack = onBack,
+            )
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -246,21 +251,6 @@ internal fun SearchScreenContent(
                 .imePadding()
                 .onSizeChanged { onImeVisibleChanged(imeInsets.getBottom(density) > 0) },
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.CompactGap),
-                contentAlignment = Alignment.Center,
-            ) {
-                SearchField(
-                    state = state,
-                    focusRequester = focusRequester,
-                    onQueryChange = onQueryChange,
-                    onSearch = onSearch,
-                    onClearQuery = onClearQuery,
-                    onBack = onBack,
-                )
-            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -311,7 +301,7 @@ internal fun SearchScreenContent(
 }
 
 @Composable
-private fun SearchField(
+private fun SearchTopBar(
     state: SearchUiState,
     focusRequester: FocusRequester,
     onQueryChange: (String) -> Unit,
@@ -319,7 +309,6 @@ private fun SearchField(
     onClearQuery: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
     var touchFocusRequested by rememberSaveable { mutableStateOf(false) }
     val inputMode = LocalInputModeManager.current.inputMode
     val keyboard = LocalSoftwareKeyboardController.current
@@ -335,106 +324,70 @@ private fun SearchField(
             }
         }
     }
-    val fieldPadding = if (focused) {
-        SearchFieldFocusedHorizontalPadding
-    } else {
-        SearchFieldUnfocusedHorizontalPadding
-    }
-    Row(
-        modifier = Modifier
-            .widthIn(max = SearchFieldMaxWidth)
-            .fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BilumeIconButton(
-            icon = BilumeIcons.ArrowBack,
-            contentDescription = "返回",
-            onClick = onBack,
-        )
-        Spacer(Modifier.width(BilumeSpacing.FineGap))
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .height(SearchFieldHeight)
-                .pointerInput(focusRequester, keyboard) {
-                    detectTapGestures {
-                        focusRequester.requestFocus()
-                        keyboard?.show()
-                    }
-                },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Row(
+    TopAppBar(
+        navigationIcon = {
+            BilumeIconButton(
+                icon = BilumeIcons.ArrowBack,
+                contentDescription = "返回",
+                onClick = onBack,
+            )
+        },
+        title = {
+            TextField(
+                value = state.query,
+                onValueChange = onQueryChange,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = fieldPadding,
-                        end = if (state.query.isNotEmpty()) 0.dp else fieldPadding,
+                    .widthIn(max = SearchFieldMaxWidth)
+                    .fillMaxWidth()
+                    .bilumeInitialFocus(
+                        focusRequester = focusRequester,
+                        enabled = !touchFocusRequested,
                     ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BilumeIcon(
-                    icon = BilumeIcons.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(SearchFieldIconGap))
-                BasicTextField(
-                    value = state.query,
-                    onValueChange = onQueryChange,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .bilumeFocusBorder(CircleShape)
-                        .bilumeInitialFocus(
-                            focusRequester = focusRequester,
-                            enabled = !touchFocusRequested,
-                        )
-                        .onFocusChanged { focused = it.isFocused }
-                        .then(
-                            if (state.query.isBlank()) {
-                                Modifier.semantics { contentDescription = SearchFieldHint }
-                            } else {
-                                Modifier
-                            },
-                        ),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                    decorationBox = { innerTextField ->
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (state.query.isEmpty()) {
-                                Text(
-                                    text = SearchFieldHint,
-                                    modifier = Modifier.semantics { hideFromAccessibility() },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            innerTextField()
-                        }
-                    },
-                )
-                if (state.query.isNotEmpty()) {
-                    BilumeIconButton(
-                        icon = BilumeIcons.Close,
-                        contentDescription = "清除搜索内容",
-                        onClick = onClearQuery,
+                placeholder = {
+                    Text(
+                        text = SearchFieldHint,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
-        }
-    }
+                },
+                leadingIcon = {
+                    BilumeIcon(
+                        icon = BilumeIcons.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingIcon = if (state.query.isNotEmpty()) {
+                    {
+                        BilumeIconButton(
+                            icon = BilumeIcons.Close,
+                            contentDescription = "清除搜索内容",
+                            onClick = onClearQuery,
+                        )
+                    }
+                } else {
+                    null
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.extraLarge,
+                textStyle = MaterialTheme.typography.bodyLarge,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                ),
+            )
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    )
 }
 
 @Composable
@@ -469,7 +422,6 @@ private fun SearchHistory(
                 .widthIn(max = ReadingMaxWidth)
                 .fillMaxSize(),
             contentPadding = PaddingValues(vertical = BilumeSpacing.CompactGap),
-            verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             item(key = "history-header") {
                 Row(
@@ -513,45 +465,36 @@ private fun HistoryRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BilumeCard(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentPadding = PaddingValues(
-            start = BilumeSpacing.CardPadding,
-            end = BilumeSpacing.FineGap,
-            top = BilumeSpacing.FineGap,
-            bottom = BilumeSpacing.FineGap,
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = BilumeSpacing.TouchTarget),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    ListItem(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick),
+        leadingContent = {
             BilumeIcon(
                 icon = BilumeIcons.History,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
+        },
+        headlineContent = {
             Text(
                 text = query,
-                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        },
+        trailingContent = {
             BilumeIconButton(
                 icon = BilumeIcons.Delete,
                 contentDescription = "删除历史记录：$query",
                 onClick = onDelete,
             )
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -572,41 +515,34 @@ private fun SearchSuggestions(
                 .widthIn(max = ReadingMaxWidth)
                 .fillMaxSize(),
             contentPadding = PaddingValues(vertical = BilumeSpacing.CompactGap),
-            verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             item(key = "suggestion-direct") {
-                BilumeCard(
-                    onClick = onSearch,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentPadding = PaddingValues(
-                        horizontal = BilumeSpacing.CardPadding,
-                        vertical = BilumeSpacing.ListItemGap,
+                ListItem(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = BilumeSpacing.TouchTarget)
+                        .clip(MaterialTheme.shapes.large)
+                        .clickable(onClick = onSearch),
+                    colors = ListItemDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        headlineColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        leadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     ),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = BilumeSpacing.TouchTarget),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    leadingContent = {
                         BilumeIcon(
                             icon = BilumeIcons.Search,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        Spacer(Modifier.width(BilumeSpacing.ListItemGap))
+                    },
+                    headlineContent = {
                         Text(
                             text = "搜索“$trimmedQuery”",
-                            modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMediumEmphasized,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
+                    },
+                )
             }
             if (state.suggestions.isNotEmpty()) {
                 item(key = "suggestion-header") {
@@ -625,38 +561,29 @@ private fun SearchSuggestions(
                     key = { suggestion -> "suggestion:$suggestion" },
                     contentType = { "suggestion" },
                 ) { suggestion ->
-                    BilumeCard(
-                        onClick = { onSuggestionClick(suggestion) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        contentPadding = PaddingValues(
-                            horizontal = BilumeSpacing.CardPadding,
-                            vertical = BilumeSpacing.ListItemGap,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = BilumeSpacing.TouchTarget),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    ListItem(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = BilumeSpacing.TouchTarget)
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable { onSuggestionClick(suggestion) },
+                        leadingContent = {
                             BilumeIcon(
                                 icon = BilumeIcons.History,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
+                        },
+                        headlineContent = {
                             HighlightedText(
                                 text = suggestion,
                                 keyword = trimmedQuery,
                                 style = MaterialTheme.typography.titleMediumEmphasized,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                modifier = Modifier.weight(1f),
                             )
-                        }
-                    }
+                        },
+                    )
                 }
             }
         }
@@ -904,8 +831,7 @@ private fun SearchResultsSkeleton(
                 modifier = Modifier
                     .widthIn(max = maxWidth)
                     .fillMaxWidth()
-                    .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.ListItemGap),
-                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+                    .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.CompactGap),
             ) {
                 repeat(5) {
                     UserRowSkeleton()
@@ -926,40 +852,31 @@ private fun SearchResultsSkeleton(
 
 @Composable
 private fun UserRowSkeleton() {
-    BilumeCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = UserRowMinHeight),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentPadding = PaddingValues(
-            horizontal = BilumeSpacing.CardPadding,
-            vertical = BilumeSpacing.ListItemGap,
-        ),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    ListItem(
+        modifier = Modifier.fillMaxWidth(),
+        leadingContent = {
             BilumeSkeleton(
                 modifier = Modifier.size(48.dp),
                 shape = CircleShape,
             )
-            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
-            Column(modifier = Modifier.weight(1f)) {
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .width(160.dp)
-                        .height(14.dp),
-                    shape = MaterialTheme.shapes.small,
-                )
-                Spacer(Modifier.height(BilumeSpacing.FineGap))
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .width(96.dp)
-                        .height(10.dp),
-                    shape = MaterialTheme.shapes.small,
-                )
-            }
-        }
-    }
+        },
+        headlineContent = {
+            BilumeSkeleton(
+                modifier = Modifier
+                    .width(160.dp)
+                    .height(14.dp),
+                shape = MaterialTheme.shapes.small,
+            )
+        },
+        supportingContent = {
+            BilumeSkeleton(
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(10.dp),
+                shape = MaterialTheme.shapes.small,
+            )
+        },
+    )
 }
 
 @Composable
@@ -968,41 +885,36 @@ private fun UserRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BilumeCard(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = UserRowMinHeight),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentPadding = PaddingValues(
-            horizontal = BilumeSpacing.CardPadding,
-            vertical = BilumeSpacing.ListItemGap,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    ListItem(
+        modifier = modifier
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick),
+        leadingContent = {
             UserAvatar(
                 url = item.avatarUrl,
                 name = item.name,
                 size = 48.dp,
             )
-            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HighlightedText(
-                        text = item.name,
-                        keyword = item.keyword,
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (item.level > 0) {
-                        Spacer(Modifier.width(6.dp))
-                        LevelBadge(level = item.level)
-                    }
+        },
+        headlineContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HighlightedText(
+                    text = item.name,
+                    keyword = item.keyword,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.level > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    LevelBadge(level = item.level)
                 }
+            }
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (item.sign.isNotBlank()) {
                     HighlightedText(
                         text = item.sign,
@@ -1010,11 +922,9 @@ private fun UserRow(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
-                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
                 Row(
-                    modifier = Modifier.padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1035,8 +945,8 @@ private fun UserRow(
                     }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable

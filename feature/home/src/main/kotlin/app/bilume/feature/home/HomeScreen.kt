@@ -33,7 +33,10 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -41,7 +44,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -70,7 +72,6 @@ import app.bilume.core.data.library.LibraryRepository
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
-import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
@@ -78,7 +79,6 @@ import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSpacing
-import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
@@ -100,7 +100,6 @@ private val ContinueWatchingCardRegularWidth: Dp = 340.dp
 private val ContinueWatchingThumbnailWidth: Dp = 128.dp
 private val ContinueWatchingBadgeInset: Dp = 6.dp
 private const val ContinueWatchingCoverAspectRatio: Float = 16f / 10f
-private val HomeTopBarHeight: Dp = 64.dp
 private val HomeSearchPillHeight: Dp = 56.dp
 private val HomeSearchPillMaxWidth: Dp = 720.dp
 private const val SearchPillLabel: String = "搜索视频、UP 主"
@@ -236,65 +235,61 @@ internal fun HomeScreenContent(
     val reduceMotion = rememberReduceMotion()
     val motionScheme = MaterialTheme.motionScheme
 
-    BilumeSurface(modifier = modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Scaffold(
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            HomeTopBar(
+                onSearch = onSearch,
+                onProfile = onProfile,
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            HomeTabRow(
+                tabs = state.tabs,
+                selectedTab = selectedTab,
+                onTabSelected = onTabSelected,
+            )
+            AnimatedContent(
+                targetState = selectedTab,
                 modifier = Modifier.fillMaxSize(),
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                topBar = {
-                    HomeTopBar(
-                        onSearch = onSearch,
-                        onProfile = onProfile,
-                    )
-                },
-            ) { innerPadding ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    HomeTabRow(
-                        tabs = state.tabs,
-                        selectedTab = selectedTab,
-                        onTabSelected = onTabSelected,
-                    )
-                    AnimatedContent(
-                        targetState = selectedTab,
-                        modifier = Modifier.fillMaxSize(),
-                        transitionSpec = {
-                            if (reduceMotion) {
-                                fadeIn(BilumeMotion.reducedFade()) togetherWith
-                                    fadeOut(BilumeMotion.reducedFade())
-                            } else {
-                                val forward = targetState.ordinal >= initialState.ordinal
-                                val enter = slideInHorizontally(motionScheme.defaultSpatialSpec()) { width ->
-                                    if (forward) width / 4 else -width / 4
-                                } + fadeIn(motionScheme.fastEffectsSpec())
-                                val exit = slideOutHorizontally(motionScheme.defaultSpatialSpec()) { width ->
-                                    if (forward) -width / 4 else width / 4
-                                } + fadeOut(motionScheme.fastEffectsSpec())
-                                (enter togetherWith exit) using SizeTransform(clip = false)
-                            }
-                        },
-                        contentKey = { it },
-                        label = "HomeTabContent",
-                    ) { tab ->
-                        saveableStateHolder.SaveableStateProvider(tab.key) {
-                            TabFeed(
-                                feed = state.feed(tab),
-                                continueWatching = state.continueWatching,
-                                onRefresh = { onRefresh(tab) },
-                                onRetryRefresh = { onRetryRefresh(tab) },
-                                onRetryLoadMore = { onRetryLoadMore(tab) },
-                                onVisibleItemChanged = { lastVisibleIndex ->
-                                    onVisibleItemChanged(tab, lastVisibleIndex)
-                                },
-                                onVideoClick = onVideoClick,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
+                transitionSpec = {
+                    if (reduceMotion) {
+                        fadeIn(BilumeMotion.reducedFade()) togetherWith
+                            fadeOut(BilumeMotion.reducedFade())
+                    } else {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val enter = slideInHorizontally(motionScheme.defaultSpatialSpec()) { width ->
+                            if (forward) width / 4 else -width / 4
+                        } + fadeIn(motionScheme.fastEffectsSpec())
+                        val exit = slideOutHorizontally(motionScheme.defaultSpatialSpec()) { width ->
+                            if (forward) -width / 4 else width / 4
+                        } + fadeOut(motionScheme.fastEffectsSpec())
+                        (enter togetherWith exit) using SizeTransform(clip = false)
                     }
+                },
+                contentKey = { it },
+                label = "HomeTabContent",
+            ) { tab ->
+                saveableStateHolder.SaveableStateProvider(tab.key) {
+                    TabFeed(
+                        feed = state.feed(tab),
+                        continueWatching = state.continueWatching,
+                        onRefresh = { onRefresh(tab) },
+                        onRetryRefresh = { onRetryRefresh(tab) },
+                        onRetryLoadMore = { onRetryLoadMore(tab) },
+                        onVisibleItemChanged = { lastVisibleIndex ->
+                            onVisibleItemChanged(tab, lastVisibleIndex)
+                        },
+                        onVideoClick = onVideoClick,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         }
@@ -302,9 +297,9 @@ internal fun HomeScreenContent(
 }
 
 /**
- * 紧凑内容优先头部：左侧“我的”头像入口，右侧全宽搜索胶囊，不再显示大标题。
+ * 根页面紧凑顶栏：Material 3 [CenterAlignedTopAppBar]，左侧“我的”头像入口，中间为搜索胶囊。
  *
- * 状态栏与横向刘海 insets 由 [TopAppBar] 默认 windowInsets 处理；外层已消费时不会重复留白。
+ * 状态栏与横向刘海 insets 由顶栏默认 windowInsets 处理；颜色全部取自 MaterialTheme.colorScheme。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -313,21 +308,22 @@ internal fun HomeTopBar(
     onProfile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    TopAppBar(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = HomeTopBarHeight),
+    CenterAlignedTopAppBar(
+        modifier = modifier.fillMaxWidth(),
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface,
-            scrolledContainerColor = MaterialTheme.colorScheme.surface,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
         ),
         navigationIcon = {
-            BilumeIconButton(
-                icon = BilumeIcons.AccountCircle,
-                contentDescription = ProfileEntryLabel,
-                onClick = onProfile,
-                tonal = true,
-            )
+            FilledTonalIconButton(onClick = onProfile) {
+                Icon(
+                    imageVector = BilumeIcons.AccountCircle,
+                    contentDescription = ProfileEntryLabel,
+                )
+            }
         },
         title = {
             Box(

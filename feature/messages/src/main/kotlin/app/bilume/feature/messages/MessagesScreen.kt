@@ -1,5 +1,6 @@
 package app.bilume.feature.messages
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +24,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -38,7 +42,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -52,16 +58,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.auth.AuthState
 import app.bilume.core.data.message.MessageRepository
 import app.bilume.core.designsystem.BilumeIcons
-import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeWidthClass
-import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.model.MessageState
 import app.bilume.core.ui.StatusPage
 import app.bilume.core.ui.StatusPageState
@@ -219,7 +224,7 @@ internal fun MessagesScreenContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
-        topBar = { BilumeMediumFlexibleTopAppBar(title = "消息") },
+        topBar = { BilumeTopAppBar(title = "消息") },
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -405,8 +410,7 @@ private fun ConversationPane(
             val firstRowFocus = remember { FocusRequester() }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = BilumeSpacing.ListItemGap),
-                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+                contentPadding = PaddingValues(vertical = BilumeSpacing.CompactGap),
             ) {
                 itemsIndexed(
                     items = content.items,
@@ -437,81 +441,83 @@ private fun ConversationRow(
     modifier: Modifier = Modifier,
 ) {
     val stateText = if (item.unreadCount > 0) "${item.unreadCount} 条未读" else "无未读"
-    BilumeCard(
-        onClick = onClick,
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        Color.Transparent
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    ListItem(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
                 this.selected = selected
                 stateDescription = stateText
             },
-        contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        colors = ListItemDefaults.colors(
+            containerColor = containerColor,
+            headlineColor = contentColor,
+            supportingColor = if (selected) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        ),
+        leadingContent = {
             UserAvatar(
                 url = item.avatarUrl,
                 name = item.peerName,
                 size = 40.dp,
                 contentDescription = null,
             )
-            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+        },
+        headlineContent = {
+            Text(
+                text = item.peerName,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Text(
+                text = item.preview,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
+            ) {
+                item.timeLabel?.let { timeLabel ->
                     Text(
-                        text = item.peerName,
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = timeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
                     )
-                    item.timeLabel?.let { timeLabel ->
-                        Spacer(Modifier.width(BilumeSpacing.CompactGap))
+                }
+                if (item.unreadCount > 0) {
+                    Badge(modifier = Modifier.clearAndSetSemantics {}) {
                         Text(
-                            text = timeLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            text = if (item.unreadCount > 99) "99+" else item.unreadCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
                         )
                     }
                 }
-                Spacer(Modifier.height(BilumeSpacing.FineGap))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = item.preview,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (item.unreadCount > 0) {
-                        Spacer(Modifier.width(BilumeSpacing.CompactGap))
-                        Badge(modifier = Modifier.clearAndSetSemantics {}) {
-                            Text(
-                                text = if (item.unreadCount > 99) "99+" else item.unreadCount.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
-                }
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -538,36 +544,31 @@ private fun MessagesLoading(widthClass: BilumeWidthClass) {
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
         ) {
             repeat(4) {
-                BilumeCard(
+                ListItem(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(BilumeSpacing.ListItemGap),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    leadingContent = {
                         BilumeSkeleton(
                             modifier = Modifier.size(40.dp),
                             shape = CircleShape,
                         )
-                        Spacer(Modifier.width(BilumeSpacing.ListItemGap))
-                        Column(modifier = Modifier.weight(1f)) {
-                            BilumeSkeleton(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.4f)
-                                    .height(16.dp),
-                                shape = MaterialTheme.shapes.small,
-                            )
-                            Spacer(Modifier.height(BilumeSpacing.CompactGap))
-                            BilumeSkeleton(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.8f)
-                                    .height(14.dp),
-                                shape = MaterialTheme.shapes.small,
-                            )
-                        }
-                    }
-                }
+                    },
+                    headlineContent = {
+                        BilumeSkeleton(
+                            modifier = Modifier
+                                .fillMaxWidth(0.4f)
+                                .height(16.dp),
+                            shape = MaterialTheme.shapes.small,
+                        )
+                    },
+                    supportingContent = {
+                        BilumeSkeleton(
+                            modifier = Modifier
+                                .fillMaxWidth(0.8f)
+                                .height(14.dp),
+                            shape = MaterialTheme.shapes.small,
+                        )
+                    },
+                )
             }
         }
     }

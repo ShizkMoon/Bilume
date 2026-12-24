@@ -2,12 +2,15 @@ package app.bilume.core.player.media3
 
 import android.content.Context
 import android.os.Looper
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import app.bilume.core.common.AppError
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlayerState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
@@ -316,6 +319,41 @@ class Media3PlayerEngineTest {
         manifestFile.delete()
         engine.release()
     }
+    @Test
+    fun `player error stops and clears media and allows reload`() {
+        val engine = newEngine()
+        engine.load(
+            PlayableMedia.Progressive(videoUrl = "https://cdn.example.com/old.mp4", audioUrl = null),
+            10_000L,
+            true,
+        )
+        assertTrue(engine.state.value is PlayerState.Preparing)
+
+        val exception = PlaybackException(
+            "decoder failed",
+            null,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+        )
+        engine.handlePlayerError(exception)
+
+        assertEquals(PlayerState.Error(Media3ErrorMapper.map(exception)), engine.state.value)
+        val player = requireNotNull(engine.media3PlayerForSurface)
+        assertEquals(0, player.mediaItemCount)
+        assertTrue(player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED)
+        assertFalse(engine.isPlaying.value)
+
+        engine.play()
+        assertTrue(engine.state.value is PlayerState.Error)
+
+        engine.load(
+            PlayableMedia.Progressive(videoUrl = "https://cdn.example.com/new.mp4", audioUrl = null),
+            0L,
+            true,
+        )
+        assertTrue(engine.state.value is PlayerState.Preparing)
+        assertEquals(0L, engine.positionMs.value)
+        engine.release()
+    }
 }
 
 private object DirectMedia3Io : Media3Io {
@@ -347,4 +385,5 @@ private class ManualMedia3Io : Media3Io {
             tasks.removeFirst().run()
         }
     }
+
 }

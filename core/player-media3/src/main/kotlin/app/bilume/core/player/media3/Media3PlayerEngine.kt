@@ -484,10 +484,17 @@ class Media3PlayerEngine internal constructor(
         updateTicker(false)
     }
 
-    private fun handlePlayerError(error: PlaybackException) {
+    internal fun handlePlayerError(error: PlaybackException) {
         val mapped = Media3ErrorMapper.map(error)
+        val positionMs = readPlayerPosition()
+        loadGeneration++
         fatalError = mapped
+        reachedReady = false
         pendingDashManifest = false
+        durationMsValue = 0L
+        player.stop()
+        player.clearMediaItems()
+        publishPosition(positionMs)
         updateTicker(false)
         publishState(PlayerState.Error(mapped))
     }

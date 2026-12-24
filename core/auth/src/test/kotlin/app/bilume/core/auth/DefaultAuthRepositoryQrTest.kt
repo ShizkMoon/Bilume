@@ -16,6 +16,7 @@ import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -246,5 +247,82 @@ class DefaultAuthRepositoryQrTest {
         assertEquals(QrLoginState.Confirmed, harness.repository.pollQrLogin(second.value.key))
         assertEquals(listOf("key-old", "key-new-1"), harness.api.qrPollKeys)
         assertEquals(1001L, harness.sessionStore.stored?.mid)
+    }
+
+    @Test
+    fun `requestQrLogin tv mode uses tv auth code and marks ticket`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        harness.api.qrGenerateResult = AppResult.Failure(AppError.Api(-404, "web disabled", app.bilume.core.common.ApiErrorKind.Unknown))
+        harness.api.tvQrGenerateResult = AppResult.Success(
+            QrGenerate(url = "https://passport.bilibili.com/h5-app/passport/login/scan?auth_code=tv-1", qrcodeKey = "tv-1"),
+        )
+
+        val ticket = harness.repository.requestQrLogin(QrLoginMode.Tv)
+        val value = assertIs<AppResult.Success<QrLoginTicket>>(ticket).value
+        assertEquals("tv-1", value.key)
+        assertEquals(QrLoginMode.Tv, value.mode)
+
+        harness.api.tvQrGenerateResult = AppResult.Success(QrGenerate(url = "", qrcodeKey = "tv-1"))
+        val invalid = harness.repository.requestQrLogin(QrLoginMode.Tv)
+        val error = assertIs<AppError.Parse>(assertIs<AppResult.Failure>(invalid).error)
+        assertEquals(app.bilume.core.network.ProtocolConfig.Paths.TV_QR_AUTH_CODE, error.path)
+    }
+
+    @Test
+    fun `pollQrLogin tv mode maps status and persists access token on confirmation`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        harness.api.qrPollHandler = { AppResult.Failure(AppError.Api(-404, "web disabled", app.bilume.core.common.ApiErrorKind.Unknown)) }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+        harness.api.tvQrPollHandler = { code ->
+            when (code) {
+                "tv-wait" -> AppResult.Success(QrPoll(QrPollStatus.NotScanned, 86039))
+                "tv-scan" -> AppResult.Success(QrPoll(QrPollStatus.Scanned, 86090))
+                "tv-expired" -> AppResult.Success(QrPoll(QrPollStatus.Expired, 86038))
+                else -> {
+                    harness.cookieStore.writeAll(listOf(sessionCookie()))
+                    AppResult.Success(
+                        QrPoll(
+                            status = QrPollStatus.Success,
+                            code = 0,
+                            refreshToken = "tv-refresh",
+                            accessToken = "tv-access",
+                            timestamp = 1_700_000_000L,
+                        ),
+                    )
+                }
+            }
+        }
+
+        assertEquals(QrLoginState.Waiting, harness.repository.pollQrLogin("tv-wait", QrLoginMode.Tv))
+        assertEquals(QrLoginState.Scanned, harness.repository.pollQrLogin("tv-scan", QrLoginMode.Tv))
+        assertEquals(QrLoginState.Expired, harness.repository.pollQrLogin("tv-expired", QrLoginMode.Tv))
+        assertEquals(QrLoginState.Confirmed, harness.repository.pollQrLogin("tv-confirm", QrLoginMode.Tv))
+        assertEquals(listOf("tv-wait", "tv-scan", "tv-expired", "tv-confirm"), harness.api.tvQrPollCodes)
+        assertTrue(harness.api.qrPollKeys.isEmpty())
+
+        val stored = assertNotNull(harness.sessionStore.stored)
+        assertEquals("tv-refresh", stored.refreshToken)
+        assertEquals("tv-access", stored.accessKey)
+    }
+
+    @Test
+    fun `awaitQrLogin polls tv ticket with its mode`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+        harness.api.tvQrPollHandler = { key ->
+            if (key == "tv-key") {
+                harness.cookieStore.writeAll(listOf(sessionCookie()))
+                AppResult.Success(QrPoll(QrPollStatus.Success, 0, accessToken = "tv-access"))
+            } else {
+                AppResult.Success(QrPoll(QrPollStatus.NotScanned, 86039))
+            }
+        }
+        val ticket = QrLoginTicket(qrUrl = "https://qr", key = "tv-key", mode = QrLoginMode.Tv)
+
+        val result = harness.repository.awaitQrLogin(ticket, pollIntervalMs = 10L, timeoutMs = 1_000L) {}
+
+        assertEquals(QrLoginState.Confirmed, result)
+        assertEquals(listOf("tv-key"), harness.api.tvQrPollCodes)
+        assertTrue(harness.api.qrPollKeys.isEmpty())
     }
 }

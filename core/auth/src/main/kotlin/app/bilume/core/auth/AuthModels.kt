@@ -36,10 +36,17 @@ data class AuthSession(
     val avatarUrl: String? = null,
 )
 
+/** 扫码协议：TV 端（默认，App 扫码确认）或网页端。 */
+enum class QrLoginMode {
+    Tv,
+    Web,
+}
+
 /** 一次扫码登录的二维码与轮询 key。 */
 data class QrLoginTicket(
     val qrUrl: String,
     val key: String,
+    val mode: QrLoginMode = QrLoginMode.Web,
 )
 
 /**
@@ -106,6 +113,7 @@ sealed interface AuthError {
         val kind: AuthErrorKind,
         val error: AppError,
         val message: String? = null,
+        val riskUrl: String? = null,
     ) : AuthError
 }
 
