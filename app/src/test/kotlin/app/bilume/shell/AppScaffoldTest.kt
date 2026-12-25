@@ -1,9 +1,15 @@
 package app.bilume.shell
 
+import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeWidthClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class AppScaffoldTest {
@@ -58,6 +64,26 @@ class AppScaffoldTest {
     fun `navigation chrome hides while the short link overlay is open`() {
         assertFalse(shouldShowNavigationChrome(backStackSize = 1, hasPendingShortLink = true))
         assertFalse(shouldShowNavigationChrome(backStackSize = 2, hasPendingShortLink = true))
+    }
+
+    @Test
+    fun `negative inset overshoot clamps to zero while normal insets stay unchanged`() {
+        assertEquals(0.dp, shellInsetPadding((-16).dp))
+        assertEquals(0.dp, shellInsetPadding((-0.5f).dp))
+        assertEquals(0.dp, shellInsetPadding(0.dp))
+        assertEquals(24.dp, shellInsetPadding(24.dp))
+        assertEquals(48.dp, shellInsetPadding(48.dp))
+    }
+
+    @Test
+    fun `inset motion spec cannot overshoot and reduce motion snaps`() {
+        assertIs<SnapSpec<Dp>>(
+            shellInsetSpec(ShellMotionPolicy.Snap),
+        )
+        val animated = assertIs<SpringSpec<Dp>>(
+            shellInsetSpec(ShellMotionPolicy.Animated),
+        )
+        assertEquals(Spring.DampingRatioNoBouncy, animated.dampingRatio)
     }
 
     @Test

@@ -3,8 +3,10 @@ package app.bilume.shell
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -128,6 +130,21 @@ internal fun <T> shellEffectsSpec(policy: ShellMotionPolicy): FiniteAnimationSpe
     ShellMotionPolicy.Animated -> MotionScheme.standard().fastEffectsSpec()
 }
 
+/**
+ * Layout spec for safe-drawing inset padding. Padding values must never be negative, so this
+ * spec uses a non-bouncy spring that cannot overshoot past its target (0.dp on inset removal).
+ */
+internal fun shellInsetSpec(policy: ShellMotionPolicy): FiniteAnimationSpec<Dp> = when (policy) {
+    ShellMotionPolicy.Snap -> snap()
+    ShellMotionPolicy.Animated -> spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow,
+    )
+}
+
+/** Clamps an animated inset padding value so spring overshoot can never pass a negative Dp. */
+internal fun shellInsetPadding(animated: Dp): Dp = animated.coerceAtLeast(0.dp)
+
 /** Sides that need safe-drawing inset padding around the content region. */
 internal data class ShellInsetFlags(
     val start: Boolean,
@@ -195,7 +212,7 @@ fun AppScaffold(
     val showBottomBar = showNavigationChrome && !showRail
     val reduceMotion = rememberReduceMotion()
     val motionPolicy = shellMotionPolicy(reduceMotion)
-    val spatialSpec = remember(motionPolicy) { shellSpatialSpec<Dp>(motionPolicy) }
+    val insetSpec = remember(motionPolicy) { shellInsetSpec(motionPolicy) }
     val chromeSpatialSpec = remember(motionPolicy) { shellSpatialSpec<IntSize>(motionPolicy) }
     val effectsSpec = remember(motionPolicy) { shellEffectsSpec<Float>(motionPolicy) }
     val density = LocalDensity.current
@@ -212,30 +229,30 @@ fun AppScaffold(
     )
     val animatedStart by animateDpAsState(
         targetValue = if (insetFlags.start) safeLeft else 0.dp,
-        animationSpec = spatialSpec,
+        animationSpec = insetSpec,
         label = "shellInsetStart",
     )
     val animatedTop by animateDpAsState(
         targetValue = if (insetFlags.top) safeTop else 0.dp,
-        animationSpec = spatialSpec,
+        animationSpec = insetSpec,
         label = "shellInsetTop",
     )
     val animatedEnd by animateDpAsState(
         targetValue = if (insetFlags.end) safeRight else 0.dp,
-        animationSpec = spatialSpec,
+        animationSpec = insetSpec,
         label = "shellInsetEnd",
     )
     val animatedBottom by animateDpAsState(
         targetValue = if (insetFlags.bottom) safeBottom else 0.dp,
-        animationSpec = spatialSpec,
+        animationSpec = insetSpec,
         label = "shellInsetBottom",
     )
     val contentInsets = Modifier
         .padding(
-            start = animatedStart,
-            top = animatedTop,
-            end = animatedEnd,
-            bottom = animatedBottom,
+            start = shellInsetPadding(animatedStart),
+            top = shellInsetPadding(animatedTop),
+            end = shellInsetPadding(animatedEnd),
+            bottom = shellInsetPadding(animatedBottom),
         )
         .then(
             when {
