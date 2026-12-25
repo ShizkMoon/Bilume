@@ -3,6 +3,7 @@ package app.bilume.core.auth
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.network.CaptchaInfo
+import app.bilume.core.network.GeetestClientConfig
 import app.bilume.core.network.GeetestResult
 import app.bilume.core.network.ProtocolConfig
 import app.bilume.core.network.RiskCaptcha
@@ -67,6 +68,13 @@ interface AuthRepository {
 
     /** 获取极验参数（captcha）；失败返回网络层 [AppError]。 */
     suspend fun getCaptcha(): AppResult<CaptchaInfo>
+
+    /**
+     * 预取极验 fullpage 客户端配置（gettype.php 归一化 JSON）。
+     * 默认实现返回失败，未接入远端配置的实现保持可编译。
+     */
+    suspend fun getGeetestClientConfig(gt: String, challenge: String): AppResult<GeetestClientConfig> =
+        AppResult.Failure(AppError.Unknown(null))
 
     /**
      * 密码登录。未传 [geetest] 时走 App 端 `oauth2/login`（空验证码首试，不依赖极验求解器）；

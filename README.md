@@ -26,7 +26,8 @@ Bilibili 第三方 Android 客户端，Kotlin + Jetpack Compose + Material 3 Exp
 | 时间轴标记与空降（view_points、本地密度、SponsorBlock 兼容节点，默认节点留空） | 已实现，带单测；未实网验证 |
 | 评论（只读列表、排序、回复展开） | 已实现，带单测 |
 | 登录：扫码 | 已实现，带单测 |
-| 登录：密码 | 流程与状态机已实现，带单测；依赖 `GeetestSolver`，默认 `NativeGeetestSolver` 返回 `Unsupported`；短信登录已移除 |
+| 登录：密码 | 流程与状态机已实现，带单测；密码与短信验证码通过系统 WebView 极验（gettype 配置预取 + fullpage）完成，取消/失败不提交 |
+| 登录：短信 | 已恢复短信页签、国家区号、发送验证码倒计时与短信登录；实网与模拟器 WebView 未验收，未向真实手机号发送 |
 | 我的、历史、收藏、稍后再看、用户空间 | 已实现；ProfileViewModel 带单测；游客态账号卡 + “我的服务” 2×2 已模拟器查看；稍后再看远端同步 gated |
 | 深链与 b23.tv 短链 | 已实现，带单测；实网未验证 |
 | 设置（外观、播放、弹幕、内容与隐私、存储、关于；含“记住倍速”） | 已实现，带单测；分组图标与 56dp 行已模拟器查看 |
@@ -109,7 +110,7 @@ Windows 下可在 Git Bash 或 WSL 中使用上述命令；在 PowerShell 或 CM
 - 本轮 UI 完整化已接入：`:app` 的 `NavDisplay` sharedAxisX/fade/predictive back 转场（Reduce Motion 150ms fade）、`BilumeSnackbarHost`、响应式 Reduce Motion 监听、骨架脉动、Wavy 进度、官方 BottomSheet 形状与 DragHandle、ToggleButton 替换 FilterChip、Login Tab 动效与统一 Dialog/输入框形状；未接入：封面/标题 shared bounds 共享元素、WideNavigationRail 展开/收起。
 - 视频页 v3 交互设计已用 HTML 原型验证（390×844、1280×800、1680×1000、430px 窄屏，0 console/pageerror；键盘翻页、Reduce Motion、截图放大已检查），但 Android `feature:video` 仍是旧纵向详情布局，二次标签 + 横向 pager、左舞台/右面板与传输控制条未迁移；差距与 T27 迁移任务见 `docs/implementation-status.md` 与 `docs/technical-design.md`。
 - T26 契约未冻结：番剧、私信、弹幕发送与稍后再看远端同步默认返回类型化失败或显示占位状态；评论发送/点赞/点踩与视频点赞/投币/收藏/关注已接入真实写接口。
-- 原生极验门禁未通过：`NativeGeetestSolver` 默认返回 `Unsupported`，密码登录不可用；未实现 WebView 回退；短信登录已移除。
+- 极验 WebView 已接入：密码登录、短信发送与风控短信发送通过 `gettype.php` 配置预取和系统 WebView fullpage 完成；`NativeGeetestSolver` 仍默认 `Unsupported`；模拟器/真机实网 WebView 与真实短信未验收。
 - Baseline Profile 与启动宏基准：Baseline/Startup Profile 已生成并随 release 打包；`:benchmarks` 编译通过，但未运行 macrobenchmark，启动、滚动与起播收益未测量。仓库没有 CI 流水线。
 - 许可冲突：项目采用 GPL-3.0-or-later 加 NoClaude 附加条款。GPL 本身不允许附加限制，NoClaude 条款与 GPL 的兼容性存在冲突，已在 `docs/technical-design.md` SEC-06 登记；这是项目当前采用的许可声明，不掩盖该冲突。
 - 1.0 不包含 Linux 桌面、离线下载、直播、高级弹幕；只保留纯 JVM core 接缝。

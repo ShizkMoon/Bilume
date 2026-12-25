@@ -19,6 +19,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -31,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -1076,6 +1078,103 @@ class KtorBiliApiTest {
             AppSign.sign(form, AppSign.APP_KEY_ANDROID, AppSign.APP_SEC_ANDROID, nowSec).getValue("sign"),
             form["sign"],
         )
+        h.close()
+    }
+
+    @Test
+    fun `geetestClientConfig requests gettype with gt challenge and referer`() = runTest {
+        val h = harness { request ->
+            assertEquals(HttpMethod.Get, request.method)
+            assertEquals("api.geetest.com", request.url.host)
+            assertEquals("/gettype.php", request.url.encodedPath)
+            assertEquals("gt-fixture", request.url.parameters["gt"])
+            assertEquals("challenge-fixture", request.url.parameters["challenge"])
+            assertEquals(ProtocolConfig.DEFAULT_REFERER, request.headers["Referer"])
+            respond(
+                content = """({"status":"success","data":{"type":"fullpage","fullpage":"/static/js/fullpage.9.2.0-guwyxh.js"}})""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/javascript"),
+            )
+        }
+
+        val config = assertIs<AppResult.Success<GeetestClientConfig>>(
+            h.api.geetestClientConfig("gt-fixture", "challenge-fixture"),
+        ).value
+        val json = BiliJson.parseToJsonElement(config.configJson) as JsonObject
+        assertEquals("gt-fixture", json.string("gt"))
+        assertEquals("challenge-fixture", json.string("challenge"))
+        assertEquals("/static/js/fullpage.9.2.0-guwyxh.js", json.string("fullpage"))
+        assertEquals("true", json["https"].toString())
+        assertEquals("https://", json.string("protocol"))
+        assertEquals(1, h.requests.size)
+        h.close()
+    }
+
+    @Test
+    fun `geetestClientConfig maps error status to parse without leaking body`() = runTest {
+        val h = harness {
+            respond(
+                content = """({"status":"raw-status-secret","data":{"fullpage":"/static/js/fullpage.0.0.0.js"}})""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/javascript"),
+            )
+        }
+
+        val failure = assertIs<AppResult.Failure>(h.api.geetestClientConfig("gt", "challenge"))
+        val error = assertIs<AppError.Parse>(failure.error)
+        assertEquals("极验配置无效", error.cause)
+        assertFalse(error.cause.contains("raw-status-secret"))
+        h.close()
+    }
+
+    @Test
+    fun `geetestClientConfig maps malformed json to parse without leaking body`() = runTest {
+        val h = harness {
+            respond(
+                content = "(raw-malformed-secret)",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/javascript"),
+            )
+        }
+
+        val failure = assertIs<AppResult.Failure>(h.api.geetestClientConfig("gt", "challenge"))
+        val error = assertIs<AppError.Parse>(failure.error)
+        assertFalse(error.cause.contains("raw-malformed-secret"))
+        h.close()
+    }
+
+    @Test
+    fun `geetestClientConfig maps http failure to stable error without raw snippet`() = runTest {
+        val h = harness {
+            respond(
+                content = """{"error":"raw-http-secret"}""",
+                status = HttpStatusCode.InternalServerError,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+
+        val failure = assertIs<AppResult.Failure>(h.api.geetestClientConfig("gt", "challenge"))
+        val error = assertIs<AppError.Api>(failure.error)
+        assertEquals(500, error.code)
+        assertEquals("极验配置请求失败", error.message)
+        assertFalse(error.message.contains("raw-http-secret"))
+        h.close()
+    }
+
+    @Test
+    fun `geetestClientConfig rejects body larger than 64 kib`() = runTest {
+        val oversized = "(" + "a".repeat(70_000) + ")"
+        val h = harness {
+            respond(
+                content = oversized,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/javascript"),
+            )
+        }
+
+        val failure = assertIs<AppResult.Failure>(h.api.geetestClientConfig("gt", "challenge"))
+        val error = assertIs<AppError.Parse>(failure.error)
+        assertEquals("极验配置响应过大", error.cause)
         h.close()
     }
 }

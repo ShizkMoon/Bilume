@@ -1,5 +1,6 @@
 package app.bilume.core.network
 
+import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.model.SearchResult
 import app.bilume.core.model.FavoriteFolder
@@ -56,6 +57,13 @@ interface BiliApi {
 
     /** RSA 公钥与 20s 有效盐 `hash`。 */
     suspend fun passwordKey(): AppResult<PasswordKey>
+
+    /**
+     * 极验 fullpage 客户端配置：请求 gettype.php 并归一化为可直接交给 WebView 的 JSON。
+     * 默认实现返回失败，未接入极验配置的旧实现保持可编译。
+     */
+    suspend fun geetestClientConfig(gt: String, challenge: String): AppResult<GeetestClientConfig> =
+        AppResult.Failure(AppError.Unknown(null))
 
     /**
      * 密码登录。`password` 为明文，内部用 [passwordKey]（为 null 时先取 `/web/key`）

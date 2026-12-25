@@ -3,6 +3,7 @@ package app.bilume.core.auth
 import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.network.GeetestClientConfig
 import app.bilume.core.network.LoginResult
 import app.bilume.core.network.PasswordKey
 import app.bilume.core.network.PasswordCrypto
@@ -450,6 +451,28 @@ class DefaultAuthRepositoryLoginTest {
         assertEquals(webError, error.error)
         assertNull(harness.sessionStore.stored)
         assertEquals(0, harness.api.navCalls)
+    }
+
+    @Test
+    fun `getGeetestClientConfig delegates to api with gt and challenge`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        val config = GeetestClientConfig("{\"gt\":\"gt-1\",\"challenge\":\"ch-1\"}")
+        harness.api.geetestClientConfigResult = AppResult.Success(config)
+
+        val result = harness.repository.getGeetestClientConfig("gt-1", "ch-1")
+
+        assertEquals(AppResult.Success(config), result)
+        assertEquals(listOf("gt-1" to "ch-1"), harness.api.geetestClientConfigCalls)
+    }
+
+    @Test
+    fun `getGeetestClientConfig forwards api failure`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        val error = AppError.Parse("api.geetest.com/gettype.php", "极验配置无效")
+        harness.api.geetestClientConfigResult = AppResult.Failure(error)
+
+        assertEquals(AppResult.Failure(error), harness.repository.getGeetestClientConfig("gt-1", "ch-1"))
+        assertEquals(listOf("gt-1" to "ch-1"), harness.api.geetestClientConfigCalls)
     }
 }
 

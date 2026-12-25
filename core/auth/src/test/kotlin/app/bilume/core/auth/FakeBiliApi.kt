@@ -17,6 +17,7 @@ import app.bilume.core.network.CommentSort
 import app.bilume.core.network.CookieRefreshResult
 import app.bilume.core.network.DynamicPage
 import app.bilume.core.network.FavoriteItemsPage
+import app.bilume.core.network.GeetestClientConfig
 import app.bilume.core.network.GeetestResult
 import app.bilume.core.network.HistoryPage
 import app.bilume.core.network.LoginResult
@@ -79,6 +80,7 @@ internal class FakeBiliApi : BiliApi {
     var tvQrGenerateResult: AppResult<QrGenerate> = notConfigured("tvQrGenerate")
     var tvQrPollHandler: suspend (String) -> AppResult<QrPoll> = { notConfigured("tvQrPoll") }
     var captchaResult: AppResult<CaptchaInfo> = notConfigured("captcha")
+    var geetestClientConfigResult: AppResult<GeetestClientConfig> = notConfigured("geetestClientConfig")
     var passwordKeyResult: AppResult<PasswordKey> = notConfigured("passwordKey")
     var passwordLoginHandler: suspend (PasswordLoginCall) -> AppResult<LoginResult> = {
         notConfigured("passwordLogin")
@@ -109,6 +111,7 @@ internal class FakeBiliApi : BiliApi {
     val smsSendCalls = mutableListOf<SmsSendCall>()
     val smsLoginCalls = mutableListOf<SmsLoginCall>()
     val exchangeCookieCodes = mutableListOf<String>()
+    val geetestClientConfigCalls = mutableListOf<Pair<String, String>>()
     var navCalls = 0
         private set
     var cookieRefreshCalls = 0
@@ -149,6 +152,11 @@ internal class FakeBiliApi : BiliApi {
     override suspend fun captcha(): AppResult<CaptchaInfo> {
         captchaCalls++
         return captchaResult
+    }
+
+    override suspend fun geetestClientConfig(gt: String, challenge: String): AppResult<GeetestClientConfig> {
+        geetestClientConfigCalls += gt to challenge
+        return geetestClientConfigResult
     }
 
     override suspend fun passwordKey(): AppResult<PasswordKey> {

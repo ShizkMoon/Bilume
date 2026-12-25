@@ -9,6 +9,7 @@ import app.bilume.core.datastore.SessionManager
 import app.bilume.core.network.BiliApi
 import app.bilume.core.network.CaptchaInfo
 import app.bilume.core.network.CookieStore
+import app.bilume.core.network.GeetestClientConfig
 import app.bilume.core.network.GeetestResult
 import app.bilume.core.network.LoginResult
 import app.bilume.core.network.NavState
@@ -221,6 +222,11 @@ class DefaultAuthRepository(
     // ---- 密码与短信登录 ----
 
     override suspend fun getCaptcha(): AppResult<CaptchaInfo> = callApi { api.captcha() }
+
+    override suspend fun getGeetestClientConfig(
+        gt: String,
+        challenge: String,
+    ): AppResult<GeetestClientConfig> = callApi { api.geetestClientConfig(gt, challenge) }
 
     override suspend fun loginByPassword(
         username: String,

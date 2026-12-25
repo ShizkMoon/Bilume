@@ -10,6 +10,7 @@ import app.bilume.core.auth.AuthErrorKind
 import app.bilume.core.auth.AuthRepository
 import app.bilume.core.auth.AuthResult
 import app.bilume.core.auth.AuthState
+import app.bilume.core.auth.GeetestSolveResult
 import app.bilume.core.auth.QR_LOGIN_TIMEOUT_MS
 import app.bilume.core.auth.QR_POLL_INTERVAL_MS
 import app.bilume.core.auth.QrLoginMode
@@ -17,10 +18,14 @@ import app.bilume.core.auth.QrLoginState
 import app.bilume.core.auth.QrLoginTicket
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.network.CaptchaInfo
+import app.bilume.core.network.GeetestResult
 import app.bilume.core.network.ProtocolConfig
+import app.bilume.core.network.RiskSmsSendResult
 import app.bilume.core.ui.UiMessage
 import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +59,7 @@ class LoginViewModel(
     private val pollIntervalMs: Long = QR_POLL_INTERVAL_MS,
     private val qrTimeoutMs: Long = QR_LOGIN_TIMEOUT_MS,
     private val riskCooldownSeconds: Int = RISK_COOLDOWN_SECONDS,
+    private val smsCooldownSeconds: Int = SMS_COUNTDOWN_SECONDS,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LoginUiState())
@@ -67,9 +73,23 @@ class LoginViewModel(
     private var qrTicket: QrLoginTicket? = null
     private var qrTicketIssuedAtMs: Long = 0L
     private var passwordJob: Job? = null
+    private var smsSendJob: Job? = null
+    private var smsLoginJob: Job? = null
+    private var smsCountdownJob: Job? = null
+    private var countriesJob: Job? = null
+    private var countriesLoaded: Boolean = false
     private var riskSendJob: Job? = null
     private var riskVerifyJob: Job? = null
     private var riskCountdownJob: Job? = null
+    private var pendingCaptcha: PendingCaptcha? = null
+
+    private val captchaFailureMessage: UiMessage =
+        UiMessage(title = "安全验证失败", description = "请重试", canRetry = true)
+
+    private data class PendingCaptcha(
+        val deferred: CompletableDeferred<GeetestSolveResult>,
+        val token: String,
+    )
 
     // ---- 生命周期 ----
 
@@ -82,6 +102,10 @@ class LoginViewModel(
         when (_uiState.value.selectedTab) {
             LoginTab.Qr -> resumeOrStartQr()
             LoginTab.Password -> Unit
+            LoginTab.Sms -> {
+                ensureCountriesLoaded()
+                resumeSmsCountdownIfNeeded()
+            }
         }
         resumeRiskCountdownIfNeeded()
     }
@@ -92,21 +116,40 @@ class LoginViewModel(
         qrJob = null
         passwordJob?.cancel()
         passwordJob = null
+        smsSendJob?.cancel()
+        smsSendJob = null
+        smsLoginJob?.cancel()
+        smsLoginJob = null
+        smsCountdownJob?.cancel()
+        smsCountdownJob = null
+        countriesJob?.cancel()
+        countriesJob = null
         riskSendJob?.cancel()
         riskSendJob = null
         riskVerifyJob?.cancel()
         riskVerifyJob = null
         riskCountdownJob?.cancel()
         riskCountdownJob = null
+        cancelCaptchaFlow()
         _uiState.update { state ->
             state.copy(
                 password = state.password.copy(isSubmitting = false),
+                sms = state.sms.copy(
+                    isSending = false,
+                    isSubmitting = false,
+                    isLoadingCountries = false,
+                ),
                 riskVerification = state.riskVerification?.copy(
                     isSending = false,
                     isSubmitting = false,
                 ),
             )
         }
+    }
+
+    override fun onCleared() {
+        cancelCaptchaFlow()
+        super.onCleared()
     }
 
     // ---- 标签页 ----
@@ -117,9 +160,17 @@ class LoginViewModel(
             if (tab == LoginTab.Qr) resumeOrStartQr()
             return
         }
+        cancelFormFlows()
         cancelRiskFlow()
+        cancelCaptchaFlow()
         _uiState.update {
-            it.copy(selectedTab = tab, securityChallenge = null, riskVerification = null)
+            it.copy(
+                selectedTab = tab,
+                securityChallenge = null,
+                riskVerification = null,
+                password = it.password.copy(isSubmitting = false),
+                sms = it.sms.copy(isSending = false, isSubmitting = false),
+            )
         }
         if (previous == LoginTab.Qr) {
             qrJob?.cancel()
@@ -128,6 +179,10 @@ class LoginViewModel(
         when (tab) {
             LoginTab.Qr -> resumeOrStartQr()
             LoginTab.Password -> Unit
+            LoginTab.Sms -> {
+                ensureCountriesLoaded()
+                resumeSmsCountdownIfNeeded()
+            }
         }
     }
 
@@ -148,13 +203,16 @@ class LoginViewModel(
 
     /** 从安全验证说明或过期态切回扫码，并立即生成新二维码。 */
     fun onUseQrInstead() {
+        cancelFormFlows()
         cancelRiskFlow()
+        cancelCaptchaFlow()
         _uiState.update { state ->
             state.copy(
                 selectedTab = LoginTab.Qr,
                 securityChallenge = null,
                 riskVerification = null,
-                password = state.password.copy(error = null),
+                password = state.password.copy(isSubmitting = false, error = null),
+                sms = state.sms.copy(isSending = false, isSubmitting = false, error = null),
             )
         }
         qrJob?.cancel()
@@ -323,6 +381,7 @@ class LoginViewModel(
     fun onSubmitPassword() {
         val form = _uiState.value.password
         if (form.isSubmitting) return
+        if (_uiState.value.captchaPrompt != null) return
         val username = form.username.trim()
         if (username.isEmpty() || form.password.isEmpty()) {
             _uiState.update {
@@ -341,10 +400,57 @@ class LoginViewModel(
         _uiState.update { it.copy(password = it.password.copy(isSubmitting = true, error = null)) }
         passwordJob?.cancel()
         passwordJob = viewModelScope.launch {
+            val captchaResult = requestWithTimeout(
+                onTimeout = { AppResult.Failure(AppError.Timeout) },
+                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+            ) { authRepository.getCaptcha() }
+            currentCoroutineContext().ensureActive()
+            val geetest = when (captchaResult) {
+                // 取验证码失败时回退 App 密码端点（无验证码首试），保持旧行为。
+                is AppResult.Failure -> null
+                is AppResult.Success -> {
+                    val captcha = captchaResult.value
+                    when (
+                        val solved = solveCaptchaWithWebView(
+                            kind = CaptchaPromptKind.Password,
+                            title = "密码登录安全验证",
+                            gt = captcha.geetest.gt,
+                            challenge = captcha.geetest.challenge,
+                            token = captcha.token,
+                        )
+                    ) {
+                        is GeetestSolveResult.Solved -> solved.result
+                        is GeetestSolveResult.Failed, is GeetestSolveResult.Unsupported -> {
+                            _uiState.update {
+                                it.copy(
+                                    password = it.password.copy(
+                                        isSubmitting = false,
+                                        error = captchaFailureMessage,
+                                    ),
+                                )
+                            }
+                            return@launch
+                        }
+
+                        GeetestSolveResult.Cancelled -> {
+                            _uiState.update {
+                                it.copy(password = it.password.copy(isSubmitting = false))
+                            }
+                            return@launch
+                        }
+                    }
+                }
+            }
             val result = requestWithTimeout(
                 onTimeout = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout)) },
                 onFailure = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null))) },
-            ) { authRepository.loginByPassword(username = username, password = form.password) }
+            ) {
+                authRepository.loginByPassword(
+                    username = username,
+                    password = form.password,
+                    geetest = geetest,
+                )
+            }
             currentCoroutineContext().ensureActive()
             when (result) {
                 is AuthResult.Success -> {
@@ -357,13 +463,17 @@ class LoginViewModel(
         }
     }
 
-    private fun handlePasswordFailure(error: AuthError) {
+    private fun riskChallengeFrom(error: AuthError): RiskChallengeParams? {
         val typed = error as? AuthError.TypedError
-        val risk = if (typed?.kind == AuthErrorKind.RiskChallenge) {
+        return if (typed?.kind == AuthErrorKind.RiskChallenge) {
             parseRiskChallengeUrl(typed.riskUrl)
         } else {
             null
         }
+    }
+
+    private fun handlePasswordFailure(error: AuthError) {
+        val risk = riskChallengeFrom(error)
         if (risk != null) {
             _uiState.update {
                 it.copy(
@@ -397,6 +507,450 @@ class LoginViewModel(
         }
     }
 
+    // ---- 短信登录 ----
+
+    private fun ensureCountriesLoaded() {
+        if (!screenActive || countriesLoaded || countriesJob?.isActive == true) return
+        _uiState.update { it.copy(sms = it.sms.copy(isLoadingCountries = true, countryLoadFailed = false)) }
+        countriesJob = viewModelScope.launch {
+            val result = requestWithTimeout(
+                onTimeout = { AppResult.Failure(AppError.Timeout) },
+                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+            ) { authRepository.getSmsCountries() }
+            currentCoroutineContext().ensureActive()
+            when (result) {
+                is AppResult.Success -> {
+                    val seen = HashSet<String>()
+                    val options = buildList {
+                        for (country in result.value.common + result.value.others) {
+                            val cid = country.countryId.ifBlank { country.id.toString() }
+                            val label = country.cname
+                            if (cid.isBlank() || label.isBlank() || !seen.add(cid)) continue
+                            add(CountryOption(cid = cid, label = "$label +$cid"))
+                        }
+                    }
+                    val countries = options.ifEmpty { DEFAULT_COUNTRIES }
+                    countriesLoaded = true
+                    _uiState.update { state ->
+                        val currentCid = state.sms.cid
+                        val cid = if (countries.any { it.cid == currentCid }) currentCid else countries.first().cid
+                        state.copy(
+                            sms = state.sms.copy(
+                                cid = cid,
+                                countries = countries,
+                                isLoadingCountries = false,
+                                countryLoadFailed = false,
+                            ),
+                        )
+                    }
+                }
+
+                is AppResult.Failure -> _uiState.update {
+                    it.copy(sms = it.sms.copy(isLoadingCountries = false, countryLoadFailed = true))
+                }
+            }
+        }
+    }
+
+    fun onReloadCountries() {
+        countriesJob?.cancel()
+        countriesJob = null
+        countriesLoaded = false
+        ensureCountriesLoaded()
+    }
+
+    fun onCountrySelected(cid: String) {
+        _uiState.update {
+            if (it.sms.countries.any { option -> option.cid == cid }) {
+                it.copy(sms = it.sms.copy(cid = cid, error = null))
+            } else {
+                it
+            }
+        }
+    }
+
+    fun onTelChange(value: String) {
+        _uiState.update { it.copy(sms = it.sms.copy(tel = value, error = null)) }
+    }
+
+    fun onSmsCodeChange(value: String) {
+        _uiState.update { it.copy(sms = it.sms.copy(code = value, error = null)) }
+    }
+
+    fun onSendSmsCode() {
+        val form = _uiState.value.sms
+        if (form.isSending || form.isSubmitting || form.countdownSeconds > 0) return
+        if (_uiState.value.captchaPrompt != null) return
+        val tel = form.tel.trim()
+        if (tel.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    sms = it.sms.copy(
+                        error = UiMessage(
+                            title = "请输入手机号",
+                            description = "填写手机号后获取验证码",
+                            canRetry = true,
+                        ),
+                    ),
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(sms = it.sms.copy(isSending = true, error = null, notice = null))
+        }
+        smsSendJob?.cancel()
+        smsSendJob = viewModelScope.launch {
+            val captchaResult = requestWithTimeout(
+                onTimeout = { AppResult.Failure(AppError.Timeout) },
+                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+            ) { authRepository.getCaptcha() }
+            currentCoroutineContext().ensureActive()
+            val geetest = when (captchaResult) {
+                is AppResult.Failure -> {
+                    _uiState.update {
+                        it.copy(sms = it.sms.copy(isSending = false, error = captchaFailureMessage))
+                    }
+                    return@launch
+                }
+
+                is AppResult.Success -> {
+                    val captcha = captchaResult.value
+                    when (
+                        val solved = solveCaptchaWithWebView(
+                            kind = CaptchaPromptKind.SmsSend,
+                            title = "短信发送安全验证",
+                            gt = captcha.geetest.gt,
+                            challenge = captcha.geetest.challenge,
+                            token = captcha.token,
+                        )
+                    ) {
+                        is GeetestSolveResult.Solved -> solved.result
+                        is GeetestSolveResult.Failed, is GeetestSolveResult.Unsupported -> {
+                            _uiState.update {
+                                it.copy(sms = it.sms.copy(isSending = false, error = captchaFailureMessage))
+                            }
+                            return@launch
+                        }
+
+                        GeetestSolveResult.Cancelled -> {
+                            _uiState.update {
+                                it.copy(sms = it.sms.copy(isSending = false))
+                            }
+                            return@launch
+                        }
+                    }
+                }
+            }
+            val result = requestWithTimeout(
+                onTimeout = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout)) },
+                onFailure = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null))) },
+            ) {
+                authRepository.sendSmsCode(cid = form.cid, tel = tel, geetest = geetest)
+            }
+            currentCoroutineContext().ensureActive()
+            when (result) {
+                is AuthResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            sms = it.sms.copy(
+                                isSending = false,
+                                captchaKey = result.value.captchaKey,
+                                notice = "验证码已发送，5 分钟内有效",
+                                error = null,
+                            ),
+                        )
+                    }
+                    startSmsCountdown(smsCooldownSeconds)
+                }
+
+                is AuthResult.Failure -> when (val presentation = LoginErrorMapper.present(result.error)) {
+                    is AuthFailurePresentation.Message -> _uiState.update {
+                        it.copy(sms = it.sms.copy(isSending = false, error = presentation.message))
+                    }
+
+                    is AuthFailurePresentation.Challenge -> _uiState.update {
+                        it.copy(
+                            sms = it.sms.copy(isSending = false, error = null),
+                            securityChallenge = presentation.challenge,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onSubmitSmsLogin() {
+        val form = _uiState.value.sms
+        if (form.isSubmitting || form.isSending) return
+        val tel = form.tel.trim()
+        val code = form.code.trim()
+        val captchaKey = form.captchaKey
+        val validationError = when {
+            tel.isEmpty() -> UiMessage("请输入手机号", "填写手机号和验证码后登录", canRetry = true)
+            code.isEmpty() -> UiMessage("请输入验证码", "填写短信验证码后登录", canRetry = true)
+            captchaKey.isNullOrBlank() -> UiMessage("请先获取验证码", "点击获取验证码后再登录", canRetry = true)
+            else -> null
+        }
+        if (validationError != null) {
+            _uiState.update { it.copy(sms = it.sms.copy(error = validationError)) }
+            return
+        }
+        _uiState.update { it.copy(sms = it.sms.copy(isSubmitting = true, error = null)) }
+        smsLoginJob?.cancel()
+        smsLoginJob = viewModelScope.launch {
+            val result = requestWithTimeout(
+                onTimeout = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout)) },
+                onFailure = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null))) },
+            ) {
+                authRepository.loginBySms(
+                    cid = form.cid,
+                    tel = tel,
+                    code = code,
+                    captchaKey = captchaKey.orEmpty(),
+                )
+            }
+            currentCoroutineContext().ensureActive()
+            when (result) {
+                is AuthResult.Success -> {
+                    _uiState.update { it.copy(sms = it.sms.copy(isSubmitting = false, error = null)) }
+                    _effects.send(LoginEffect.LoggedIn)
+                }
+
+                is AuthResult.Failure -> handleSmsLoginFailure(result.error)
+            }
+        }
+    }
+
+    private fun handleSmsLoginFailure(error: AuthError) {
+        val risk = riskChallengeFrom(error)
+        if (risk != null) {
+            _uiState.update {
+                it.copy(
+                    sms = it.sms.copy(isSubmitting = false, error = null),
+                    securityChallenge = null,
+                    riskVerification = RiskVerificationState(
+                        tmpToken = risk.tmpToken,
+                        requestId = risk.requestId,
+                        source = risk.source,
+                    ),
+                )
+            }
+            return
+        }
+        when (val presentation = LoginErrorMapper.present(error)) {
+            is AuthFailurePresentation.Message -> {
+                val expired = error is AuthError.TypedError && error.kind == AuthErrorKind.SmsCodeExpired
+                if (expired) {
+                    smsCountdownJob?.cancel()
+                    smsCountdownJob = null
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        sms = state.sms.copy(
+                            isSubmitting = false,
+                            error = presentation.message,
+                            captchaKey = if (expired) null else state.sms.captchaKey,
+                            countdownSeconds = if (expired) 0 else state.sms.countdownSeconds,
+                            notice = if (expired) null else state.sms.notice,
+                        ),
+                    )
+                }
+            }
+
+            is AuthFailurePresentation.Challenge -> _uiState.update {
+                it.copy(
+                    sms = it.sms.copy(isSubmitting = false, error = null),
+                    securityChallenge = presentation.challenge,
+                )
+            }
+        }
+    }
+
+    private fun startSmsCountdown(seconds: Int) {
+        smsCountdownJob?.cancel()
+        smsCountdownJob = null
+        _uiState.update { it.copy(sms = it.sms.copy(countdownSeconds = seconds.coerceAtLeast(0))) }
+        resumeSmsCountdownIfNeeded()
+    }
+
+    private fun resumeSmsCountdownIfNeeded() {
+        if (!screenActive || smsCountdownJob?.isActive == true) return
+        if (_uiState.value.sms.countdownSeconds <= 0) return
+        smsCountdownJob = viewModelScope.launch {
+            while (true) {
+                val current = _uiState.value.sms
+                if (current.countdownSeconds <= 0) break
+                delay(1_000L)
+                _uiState.update { state ->
+                    state.copy(
+                        sms = state.sms.copy(
+                            countdownSeconds = (state.sms.countdownSeconds - 1).coerceAtLeast(0),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- 极验 WebView 验证码流程 ----
+
+    fun onCaptchaSolved(validate: String, seccode: String, challenge: String) {
+        val pending = pendingCaptcha ?: return
+        if (!isAcceptableCaptchaField(validate) ||
+            !isAcceptableCaptchaField(seccode) ||
+            !isAcceptableCaptchaField(challenge)
+        ) {
+            onCaptchaFailed()
+            return
+        }
+        val solved = GeetestResult(
+            token = pending.token,
+            challenge = challenge,
+            validate = validate,
+            seccode = seccode,
+        )
+        if (!pending.deferred.complete(GeetestSolveResult.Solved(solved))) return
+        pendingCaptcha = null
+        _uiState.update { it.copy(captchaPrompt = null) }
+    }
+
+    fun onCaptchaCancelled() {
+        val pending = pendingCaptcha
+        pendingCaptcha = null
+        pending?.deferred?.complete(GeetestSolveResult.Cancelled)
+        _uiState.update { state ->
+            state.copy(
+                captchaPrompt = null,
+                password = state.password.copy(isSubmitting = false),
+                sms = state.sms.copy(isSending = false),
+                riskVerification = state.riskVerification?.copy(isSending = false),
+            )
+        }
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    fun onCaptchaFailed(reason: String? = null) {
+        val pending = pendingCaptcha ?: return
+        if (!pending.deferred.complete(GeetestSolveResult.Failed())) return
+        pendingCaptcha = null
+        _uiState.update { state ->
+            state.copy(
+                captchaPrompt = state.captchaPrompt?.copy(
+                    isLoading = false,
+                    error = captchaFailureMessage,
+                    retryable = true,
+                ),
+            )
+        }
+    }
+
+    private fun isAcceptableCaptchaField(value: String): Boolean =
+        value.isNotBlank() &&
+            value.length <= CAPTCHA_RESULT_MAX_LENGTH &&
+            value.none { it.isISOControl() }
+
+    private suspend fun solveCaptchaWithWebView(
+        kind: CaptchaPromptKind,
+        title: String,
+        gt: String,
+        challenge: String,
+        token: String,
+    ): GeetestSolveResult {
+        if (gt.isBlank() || challenge.isBlank()) return GeetestSolveResult.Failed()
+        val deferred = CompletableDeferred<GeetestSolveResult>()
+        val pending = PendingCaptcha(deferred = deferred, token = token)
+        pendingCaptcha?.deferred?.complete(GeetestSolveResult.Cancelled)
+        pendingCaptcha = pending
+        _uiState.update { state ->
+            state.copy(
+                captchaPrompt = CaptchaPromptState(
+                    gt = gt,
+                    challenge = challenge,
+                    kind = kind,
+                    title = title,
+                    isLoading = true,
+                ),
+            )
+        }
+        try {
+            val configResult = requestWithTimeout(
+                onTimeout = { AppResult.Failure(AppError.Timeout) },
+                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+            ) { authRepository.getGeetestClientConfig(gt, challenge) }
+            currentCoroutineContext().ensureActive()
+            when (configResult) {
+                is AppResult.Failure -> {
+                    if (pendingCaptcha !== pending) return GeetestSolveResult.Cancelled
+                    pendingCaptcha = null
+                    _uiState.update { state ->
+                        state.copy(
+                            captchaPrompt = state.captchaPrompt
+                                ?.takeIf { it.gt == gt && it.challenge == challenge }
+                                ?.copy(
+                                    isLoading = false,
+                                    error = captchaFailureMessage,
+                                    retryable = true,
+                                ),
+                        )
+                    }
+                    return GeetestSolveResult.Failed(error = configResult.error)
+                }
+
+                is AppResult.Success -> {
+                    if (pendingCaptcha !== pending) return GeetestSolveResult.Cancelled
+                    val configJson = configResult.value.configJson
+                    if (configJson.isBlank()) {
+                        pendingCaptcha = null
+                        _uiState.update { state ->
+                            state.copy(
+                                captchaPrompt = state.captchaPrompt
+                                    ?.takeIf { it.gt == gt && it.challenge == challenge }
+                                    ?.copy(
+                                        isLoading = false,
+                                        error = captchaFailureMessage,
+                                        retryable = true,
+                                    ),
+                            )
+                        }
+                        return GeetestSolveResult.Failed()
+                    }
+                    _uiState.update { state ->
+                        val prompt = state.captchaPrompt
+                            ?.takeIf { it.gt == gt && it.challenge == challenge }
+                            ?: return@update state
+                        state.copy(
+                            captchaPrompt = prompt.copy(
+                                configJson = configJson,
+                                isLoading = false,
+                                error = null,
+                            ),
+                        )
+                    }
+                }
+            }
+            return deferred.await()
+        } finally {
+            if (pendingCaptcha === pending) pendingCaptcha = null
+        }
+    }
+
+    private fun cancelCaptchaFlow() {
+        val pending = pendingCaptcha
+        pendingCaptcha = null
+        pending?.deferred?.complete(GeetestSolveResult.Cancelled)
+        _uiState.update { it.copy(captchaPrompt = null) }
+    }
+
+    private fun cancelFormFlows() {
+        passwordJob?.cancel()
+        passwordJob = null
+        smsSendJob?.cancel()
+        smsSendJob = null
+        smsLoginJob?.cancel()
+        smsLoginJob = null
+    }
+
     // ---- 风控二次验证（原生手机号校验） ----
 
     fun onRiskCodeChange(value: String) {
@@ -408,6 +962,7 @@ class LoginViewModel(
     fun onRiskSendCode() {
         val risk = _uiState.value.riskVerification ?: return
         if (risk.isSending || risk.isSubmitting || risk.countdownSeconds > 0) return
+        if (_uiState.value.captchaPrompt != null) return
         _uiState.update {
             it.copy(
                 riskVerification = it.riskVerification?.copy(
@@ -419,20 +974,97 @@ class LoginViewModel(
         }
         riskSendJob?.cancel()
         riskSendJob = viewModelScope.launch {
-            val result = requestWithTimeout(
+            val captchaResult = requestWithTimeout(
                 onTimeout = { AppResult.Failure(AppError.Timeout) },
                 onFailure = { AppResult.Failure(AppError.Unknown(null)) },
-            ) {
-                when (val captcha = authRepository.riskCaptcha()) {
-                    is AppResult.Failure -> captcha
-                    is AppResult.Success -> authRepository.riskSmsSend(
-                        tmpCode = risk.tmpToken,
-                        recaptchaToken = captcha.value.recaptchaToken,
-                        geeChallenge = captcha.value.challenge,
-                        // 极验 v3 无法纯原生求解时不伪造 validate，交由服务端判定后降级扫码。
-                        geeValidate = "",
-                        geeSeccode = "",
+            ) { authRepository.riskCaptcha() }
+            currentCoroutineContext().ensureActive()
+            val captcha = when (captchaResult) {
+                is AppResult.Failure -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            riskVerification = state.riskVerification?.copy(
+                                isSending = false,
+                                error = LoginErrorMapper.riskSendFailure(captchaResult.error),
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+
+                is AppResult.Success -> captchaResult.value
+            }
+            val type = captcha.recaptchaType.trim().lowercase()
+            if (type !in SUPPORTED_RISK_CAPTCHA_TYPES) {
+                _uiState.update { state ->
+                    state.copy(
+                        riskVerification = state.riskVerification?.copy(
+                            isSending = false,
+                            error = UiMessage(
+                                title = "暂不支持该安全验证",
+                                description = "请改用扫码登录",
+                                canRetry = true,
+                            ),
+                        ),
                     )
+                }
+                return@launch
+            }
+            if (captcha.gt.isBlank() || captcha.challenge.isBlank()) {
+                _uiState.update { state ->
+                    state.copy(
+                        riskVerification = state.riskVerification?.copy(
+                            isSending = false,
+                            error = UiMessage(
+                                title = "安全验证参数无效",
+                                description = "请关闭后重试或改用扫码登录",
+                                canRetry = true,
+                            ),
+                        ),
+                    )
+                }
+                return@launch
+            }
+            val solved = solveCaptchaWithWebView(
+                kind = CaptchaPromptKind.RiskSms,
+                title = "手机号验证安全验证",
+                gt = captcha.gt,
+                challenge = captcha.challenge,
+                token = captcha.recaptchaToken,
+            )
+            val result: AppResult<RiskSmsSendResult> = when (solved) {
+                is GeetestSolveResult.Solved -> requestWithTimeout(
+                    onTimeout = { AppResult.Failure(AppError.Timeout) },
+                    onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+                ) {
+                    authRepository.riskSmsSend(
+                        tmpCode = risk.tmpToken,
+                        recaptchaToken = captcha.recaptchaToken,
+                        geeChallenge = solved.result.challenge,
+                        geeValidate = solved.result.validate,
+                        geeSeccode = solved.result.seccode,
+                    )
+                }
+
+                is GeetestSolveResult.Failed, is GeetestSolveResult.Unsupported -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            riskVerification = state.riskVerification?.copy(
+                                isSending = false,
+                                error = captchaFailureMessage,
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+
+                GeetestSolveResult.Cancelled -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            riskVerification = state.riskVerification?.copy(isSending = false),
+                        )
+                    }
+                    return@launch
                 }
             }
             currentCoroutineContext().ensureActive()
@@ -657,6 +1289,8 @@ class LoginViewModel(
     }
 
     companion object {
+        private val SUPPORTED_RISK_CAPTCHA_TYPES = setOf("", "geetest", "geetest3")
+
         fun factory(authRepository: AuthRepository): ViewModelProvider.Factory = viewModelFactory {
             initializer { LoginViewModel(authRepository) }
         }

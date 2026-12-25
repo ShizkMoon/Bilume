@@ -29,6 +29,10 @@ object ProtocolConfig {
     const val DEFAULT_REFERER = "https://www.bilibili.com/"
     const val DEFAULT_ORIGIN = "https://www.bilibili.com"
 
+    /** 极验 gettype 配置接口（网页 fullpage 客户端参数）。 */
+    const val GEETEST_GETTYPE_URL = "https://api.geetest.com/gettype.php"
+    const val GEETEST_CONFIG_MAX_BYTES = 64 * 1024
+
     const val CONNECT_TIMEOUT_MS = 10_000L
     const val REQUEST_TIMEOUT_MS = 15_000L
     const val SOCKET_TIMEOUT_MS = 15_000L

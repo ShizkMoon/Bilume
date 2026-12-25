@@ -13,11 +13,13 @@ import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.network.CaptchaInfo
 import app.bilume.core.network.GeetestCaptcha
+import app.bilume.core.network.GeetestClientConfig
 import app.bilume.core.network.GeetestResult
 import app.bilume.core.network.RiskCaptcha
 import app.bilume.core.network.RiskSmsSendResult
 import app.bilume.core.network.RiskTelVerify
 import app.bilume.core.network.SmsCountries
+import app.bilume.core.network.SmsCountry
 import app.bilume.core.network.SmsSendResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -28,6 +30,19 @@ data class AwaitCall(
     val ticket: QrLoginTicket,
     val pollIntervalMs: Long,
     val timeoutMs: Long,
+)
+
+data class SmsSendCall(
+    val cid: String,
+    val tel: String,
+    val geetest: GeetestResult?,
+)
+
+data class SmsLoginCall(
+    val cid: String,
+    val tel: String,
+    val code: String,
+    val captchaKey: String,
 )
 
 /**
@@ -51,9 +66,50 @@ class FakeAuthRepository : AuthRepository {
     val awaitCalls = mutableListOf<AwaitCall>()
 
     val passwordCalls = mutableListOf<Pair<String, String>>()
+    val passwordGeetestCalls = mutableListOf<GeetestResult?>()
     var passwordGate: CompletableDeferred<Unit>? = null
     var passwordFailure: Throwable? = null
     var passwordResult: AuthResult<AuthSession> = AuthResult.Success(DEFAULT_SESSION)
+
+    var captchaCalls: Int = 0
+        private set
+    var captchaResult: AppResult<CaptchaInfo> = AppResult.Success(
+        CaptchaInfo(
+            type = "geetest",
+            token = "token",
+            geetest = GeetestCaptcha(gt = "gt", challenge = "challenge"),
+        ),
+    )
+    var captchaGate: CompletableDeferred<Unit>? = null
+    val geetestConfigCalls = mutableListOf<Pair<String, String>>()
+    var geetestConfigResult: AppResult<GeetestClientConfig> = AppResult.Success(
+        GeetestClientConfig(
+            """{"gt":"gt","challenge":"challenge","fullpage":"/static/js/fullpage.0.0.0.js"}""",
+        ),
+    )
+    var geetestConfigGate: CompletableDeferred<Unit>? = null
+
+    var smsCountriesCalls: Int = 0
+        private set
+    var smsCountriesResult: AppResult<SmsCountries> = AppResult.Success(
+        SmsCountries(
+            common = listOf(SmsCountry(id = 1, cname = "中国大陆", countryId = "86")),
+            others = listOf(
+                SmsCountry(id = 2, cname = "中国香港", countryId = "852"),
+                SmsCountry(id = 3, cname = "美国", countryId = "1"),
+            ),
+        ),
+    )
+    val smsSendCalls = mutableListOf<SmsSendCall>()
+    var smsSendGate: CompletableDeferred<Unit>? = null
+    var smsSendResult: AuthResult<SmsSendResult> = AuthResult.Success(SmsSendResult(captchaKey = "sms-captcha-key"))
+    val smsLoginCalls = mutableListOf<SmsLoginCall>()
+    var smsLoginGate: CompletableDeferred<Unit>? = null
+    var smsLoginResult: AuthResult<AuthSession> = AuthResult.Success(DEFAULT_SESSION)
+
+    var riskCaptchaCalls: Int = 0
+        private set
+    var riskCaptchaGate: CompletableDeferred<Unit>? = null
 
     var riskCaptchaResult: AppResult<RiskCaptcha> = AppResult.Success(
         RiskCaptcha(
@@ -133,13 +189,17 @@ class FakeAuthRepository : AuthRepository {
         return QrLoginState.Expired
     }
 
-    override suspend fun getCaptcha(): AppResult<CaptchaInfo> = AppResult.Success(
-        CaptchaInfo(
-            type = "geetest",
-            token = "token",
-            geetest = GeetestCaptcha(gt = "gt", challenge = "challenge"),
-        ),
-    )
+    override suspend fun getCaptcha(): AppResult<CaptchaInfo> {
+        captchaCalls += 1
+        captchaGate?.await()
+        return captchaResult
+    }
+
+    override suspend fun getGeetestClientConfig(gt: String, challenge: String): AppResult<GeetestClientConfig> {
+        geetestConfigCalls += gt to challenge
+        geetestConfigGate?.await()
+        return geetestConfigResult
+    }
 
     override suspend fun loginByPassword(
         username: String,
@@ -149,21 +209,27 @@ class FakeAuthRepository : AuthRepository {
         goUrl: String?,
     ): AuthResult<AuthSession> {
         passwordCalls += username to password
+        passwordGeetestCalls += geetest
         passwordGate?.await()
         passwordFailure?.let { throw it }
         return passwordResult
     }
 
-    override suspend fun getSmsCountries(): AppResult<SmsCountries> = unused()
+    override suspend fun getSmsCountries(): AppResult<SmsCountries> {
+        smsCountriesCalls += 1
+        return smsCountriesResult
+    }
 
     override suspend fun sendSmsCode(
         cid: String,
         tel: String,
         geetest: GeetestResult?,
         source: String,
-    ): AuthResult<SmsSendResult> = AuthResult.Failure(
-        AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null)),
-    )
+    ): AuthResult<SmsSendResult> {
+        smsSendCalls += SmsSendCall(cid = cid, tel = tel, geetest = geetest)
+        smsSendGate?.await()
+        return smsSendResult
+    }
 
     override suspend fun loginBySms(
         cid: String,
@@ -173,15 +239,21 @@ class FakeAuthRepository : AuthRepository {
         source: String,
         keep: Boolean,
         goUrl: String?,
-    ): AuthResult<AuthSession> = AuthResult.Failure(
-        AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null)),
-    )
+    ): AuthResult<AuthSession> {
+        smsLoginCalls += SmsLoginCall(cid = cid, tel = tel, code = code, captchaKey = captchaKey)
+        smsLoginGate?.await()
+        return smsLoginResult
+    }
 
     override suspend fun refreshCookieIfNeeded(): AppResult<Unit> = unused()
 
     override suspend fun refreshToken(): AppResult<Unit> = unused()
 
-    override suspend fun riskCaptcha(): AppResult<RiskCaptcha> = riskCaptchaResult
+    override suspend fun riskCaptcha(): AppResult<RiskCaptcha> {
+        riskCaptchaCalls += 1
+        riskCaptchaGate?.await()
+        return riskCaptchaResult
+    }
 
     override suspend fun riskSmsSend(
         tmpCode: String,

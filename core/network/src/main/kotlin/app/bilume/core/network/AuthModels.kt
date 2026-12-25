@@ -81,6 +81,13 @@ data class PasswordKey(
 )
 
 /**
+ * 极验 WebView 客户端配置：`gettype.php` 返回的 data 合并 gt/challenge 与固定字段后的紧凑 JSON。
+ */
+data class GeetestClientConfig(
+    val configJson: String,
+)
+
+/**
  * 极验验证结果；`seccode` 由调用方传入或由 `validate + "|jordan"` 生成。
  */
 data class GeetestResult(

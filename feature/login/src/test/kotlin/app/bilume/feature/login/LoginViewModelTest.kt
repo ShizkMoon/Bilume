@@ -14,6 +14,7 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.network.CaptchaInfo
 import app.bilume.core.network.GeetestCaptcha
 import app.bilume.core.network.ProtocolConfig
+import app.bilume.core.network.RiskCaptcha
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -340,12 +341,29 @@ class LoginViewModelTest {
 
         viewModel.onSubmitPassword()
         assertTrue(viewModel.uiState.value.password.isSubmitting)
+        runCurrent()
+        val prompt = assertNotNull(viewModel.uiState.value.captchaPrompt)
+        assertEquals(CaptchaPromptKind.Password, prompt.kind)
+        assertEquals("gt", prompt.gt)
+        assertEquals("challenge", prompt.challenge)
+        assertFalse(prompt.isLoading)
+        assertNotNull(prompt.configJson)
+        assertEquals(listOf("gt" to "challenge"), repository.geetestConfigCalls)
+        assertTrue(repository.passwordCalls.isEmpty())
+
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "solved-challenge")
         advanceUntilIdle()
 
         val form = viewModel.uiState.value.password
         assertFalse(form.isSubmitting)
         assertNull(form.error)
+        assertNull(viewModel.uiState.value.captchaPrompt)
         assertEquals(listOf("alice" to "secret"), repository.passwordCalls)
+        val geetest = assertNotNull(repository.passwordGeetestCalls.single())
+        assertEquals("token", geetest.token)
+        assertEquals("solved-challenge", geetest.challenge)
+        assertEquals("validate-1", geetest.validate)
+        assertEquals("seccode-1", geetest.seccode)
         assertEquals(listOf<LoginEffect>(LoginEffect.LoggedIn), effects)
     }
 
@@ -374,6 +392,9 @@ class LoginViewModelTest {
         viewModel.onUsernameChange("alice")
         viewModel.onPasswordChange("wrong")
         viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
         advanceUntilIdle()
 
         val form = viewModel.uiState.value.password
@@ -402,6 +423,9 @@ class LoginViewModelTest {
         viewModel.onUsernameChange("alice")
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
         advanceUntilIdle()
 
         val challenge = assertNotNull(viewModel.uiState.value.securityChallenge)
@@ -439,6 +463,9 @@ class LoginViewModelTest {
         viewModel.onUsernameChange("alice")
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
         advanceUntilIdle()
 
         val challenge = assertNotNull(viewModel.uiState.value.securityChallenge)
@@ -460,6 +487,9 @@ class LoginViewModelTest {
         viewModel.onUsernameChange("alice")
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
         advanceUntilIdle()
 
         val challenge = assertNotNull(viewModel.uiState.value.securityChallenge)
@@ -487,6 +517,9 @@ class LoginViewModelTest {
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
         runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
+        runCurrent()
         assertTrue(viewModel.uiState.value.password.isSubmitting)
 
         viewModel.onScreenStopped()
@@ -507,6 +540,9 @@ class LoginViewModelTest {
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
         runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
+        runCurrent()
 
         val form = viewModel.uiState.value.password
         assertFalse(form.isSubmitting)
@@ -521,6 +557,9 @@ class LoginViewModelTest {
         viewModel.onUsernameChange("alice")
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
         runCurrent()
         assertTrue(viewModel.uiState.value.password.isSubmitting)
 
@@ -567,6 +606,9 @@ class LoginViewModelTest {
         viewModel.onUsernameChange("alice")
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
         advanceUntilIdle()
 
         val risk = assertNotNull(viewModel.uiState.value.riskVerification)
@@ -585,7 +627,7 @@ class LoginViewModelTest {
     fun `risk verification sends code verifies and exchanges then emits logged in`() = runTest(dispatcher) {
         collectEffects()
         openRiskFlow()
-        viewModel.onRiskSendCode()
+        sendRiskCodeAndSolve()
         runCurrent()
 
         val sent = assertNotNull(viewModel.uiState.value.riskVerification)
@@ -594,7 +636,7 @@ class LoginViewModelTest {
         assertTrue(assertNotNull(sent.notice).contains("验证码"))
         assertEquals(60, sent.countdownSeconds)
         assertEquals(
-            listOf(listOf("tmp-1", "recaptcha-token", "gee-challenge", "", "")),
+            listOf(listOf("tmp-1", "recaptcha-token", "gee-challenge", "gee-validate", "gee-seccode")),
             repository.riskSmsSendCalls,
         )
 
@@ -617,7 +659,7 @@ class LoginViewModelTest {
     fun `risk send captcha failure maps to actionable error and allows qr fallback`() = runTest(dispatcher) {
         openRiskFlow()
         repository.riskSmsSendResult = AppResult.Failure(serverError(-105, "raw-captcha-needed"))
-        viewModel.onRiskSendCode()
+        sendRiskCodeAndSolve()
         runCurrent()
 
         val risk = assertNotNull(viewModel.uiState.value.riskVerification)
@@ -643,7 +685,7 @@ class LoginViewModelTest {
         assertEquals("请输入验证码", assertNotNull(viewModel.uiState.value.riskVerification?.error).title)
         assertTrue(repository.riskTelVerifyCalls.isEmpty())
 
-        viewModel.onRiskSendCode()
+        sendRiskCodeAndSolve()
         runCurrent()
         viewModel.onRiskCodeChange("000000")
         repository.riskTelVerifyResult = AppResult.Failure(serverError(1006, "raw-invalid-code"))
@@ -664,7 +706,7 @@ class LoginViewModelTest {
     fun `risk exchange failure keeps sheet and does not emit logged in`() = runTest(dispatcher) {
         collectEffects()
         openRiskFlow()
-        viewModel.onRiskSendCode()
+        sendRiskCodeAndSolve()
         runCurrent()
         viewModel.onRiskCodeChange("123456")
         repository.exchangeRiskResult = AuthResult.Failure(
@@ -682,7 +724,7 @@ class LoginViewModelTest {
     @Test
     fun `risk countdown pauses when screen stops and resumes on start`() = runTest(dispatcher) {
         openRiskFlow()
-        viewModel.onRiskSendCode()
+        sendRiskCodeAndSolve()
         runCurrent()
         advanceTimeBy(10_000)
         runCurrent()
@@ -701,6 +743,19 @@ class LoginViewModelTest {
         viewModel.onScreenStopped()
     }
 
+    private fun TestScope.sendRiskCodeAndSolve(
+        validate: String = "gee-validate",
+        seccode: String = "gee-seccode",
+        challenge: String = "gee-challenge",
+    ) {
+        viewModel.onRiskSendCode()
+        runCurrent()
+        val prompt = assertNotNull(viewModel.uiState.value.captchaPrompt)
+        assertEquals(CaptchaPromptKind.RiskSms, prompt.kind)
+        viewModel.onCaptchaSolved(validate, seccode, challenge)
+        runCurrent()
+    }
+
     private suspend fun TestScope.openRiskFlow() {
         val riskUrl = "https://passport.bilibili.com/h5-app/passport/risk/verify?tmp_token=tmp-1&request_id=req-1&source=risk"
         repository.passwordResult = AuthResult.Failure(
@@ -716,6 +771,9 @@ class LoginViewModelTest {
         viewModel.onUsernameChange("alice")
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
         advanceUntilIdle()
         assertNotNull(viewModel.uiState.value.riskVerification)
     }
@@ -729,11 +787,521 @@ class LoginViewModelTest {
         viewModel.onUsernameChange("alice")
         viewModel.onPasswordChange("secret")
         viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
         advanceUntilIdle()
         assertNotNull(viewModel.uiState.value.securityChallenge)
 
         viewModel.onDismissSecurityChallenge()
         assertNull(viewModel.uiState.value.securityChallenge)
         assertEquals(LoginTab.Password, viewModel.uiState.value.selectedTab)
+    }
+
+    // ---- 极验 WebView 流程 ----
+
+    @Test
+    fun `password captcha fetch failure falls back to app password endpoint without geetest`() = runTest(dispatcher) {
+        collectEffects()
+        repository.captchaResult = AppResult.Failure(AppError.NetworkUnavailable)
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertNull(viewModel.uiState.value.password.error)
+        assertEquals(1, repository.captchaCalls)
+        assertTrue(repository.geetestConfigCalls.isEmpty())
+        assertEquals(1, repository.passwordGeetestCalls.size)
+        assertNull(repository.passwordGeetestCalls.single())
+        assertEquals(listOf<LoginEffect>(LoginEffect.LoggedIn), effects)
+    }
+
+    @Test
+    fun `password captcha cancellation does not submit or send code`() = runTest(dispatcher) {
+        collectEffects()
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+
+        viewModel.onCaptchaCancelled()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+        assertNull(viewModel.uiState.value.password.error)
+        assertTrue(repository.passwordCalls.isEmpty())
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun `password webview failure shows generic retryable error and does not submit`() = runTest(dispatcher) {
+        collectEffects()
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+
+        viewModel.onCaptchaFailed("raw-js-detail")
+        advanceUntilIdle()
+
+        val prompt = assertNotNull(viewModel.uiState.value.captchaPrompt)
+        assertFalse(prompt.isLoading)
+        assertTrue(prompt.retryable)
+        val promptError = assertNotNull(prompt.error)
+        assertEquals("安全验证失败", promptError.title)
+        assertEquals("请重试", promptError.description)
+        assertFalse(promptError.displayText().contains("raw-js-detail"))
+        assertNotNull(viewModel.uiState.value.password.error)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+        assertTrue(repository.passwordCalls.isEmpty())
+        assertTrue(effects.isEmpty())
+
+        viewModel.onCaptchaCancelled()
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertNotNull(viewModel.uiState.value.password.error)
+    }
+
+    @Test
+    fun `password config load failure shows retryable error and does not submit`() = runTest(dispatcher) {
+        repository.geetestConfigResult = AppResult.Failure(
+            AppError.Parse("api.geetest.com/gettype.php", "极验配置无效"),
+        )
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+
+        val prompt = assertNotNull(viewModel.uiState.value.captchaPrompt)
+        assertFalse(prompt.isLoading)
+        assertNull(prompt.configJson)
+        assertTrue(prompt.retryable)
+        val error = assertNotNull(prompt.error)
+        assertEquals("安全验证失败", error.title)
+        assertEquals("请重试", error.description)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+        assertNotNull(viewModel.uiState.value.password.error)
+        assertTrue(repository.passwordCalls.isEmpty())
+        assertEquals(listOf("gt" to "challenge"), repository.geetestConfigCalls)
+    }
+
+    @Test
+    fun `password captcha prompt shows loading until config arrives`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        repository.geetestConfigGate = gate
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+
+        val loading = assertNotNull(viewModel.uiState.value.captchaPrompt)
+        assertTrue(loading.isLoading)
+        assertNull(loading.configJson)
+        assertNull(loading.error)
+
+        gate.complete(Unit)
+        runCurrent()
+        val ready = assertNotNull(viewModel.uiState.value.captchaPrompt)
+        assertFalse(ready.isLoading)
+        assertNotNull(ready.configJson)
+        viewModel.onCaptchaCancelled()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `cancel while config is loading restores state and ignores late failure`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        repository.geetestConfigGate = gate
+        repository.geetestConfigResult = AppResult.Failure(
+            AppError.Parse("api.geetest.com/gettype.php", "极验配置无效"),
+        )
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+
+        viewModel.onCaptchaCancelled()
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+        assertNull(viewModel.uiState.value.password.error)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertNull(viewModel.uiState.value.password.error)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+        assertTrue(repository.passwordCalls.isEmpty())
+    }
+
+    @Test
+    fun `password duplicate captcha callbacks are accepted only once`() = runTest(dispatcher) {
+        collectEffects()
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "solved-1")
+        viewModel.onCaptchaSolved("validate-2", "seccode-2", "solved-2")
+        viewModel.onCaptchaFailed("late-error")
+        viewModel.onCaptchaCancelled()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertEquals(1, repository.passwordCalls.size)
+        val geetest = assertNotNull(repository.passwordGeetestCalls.single())
+        assertEquals("validate-1", geetest.validate)
+        assertEquals("solved-1", geetest.challenge)
+        assertEquals(listOf<LoginEffect>(LoginEffect.LoggedIn), effects)
+    }
+
+    @Test
+    fun `password blank captcha result is rejected`() = runTest(dispatcher) {
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+
+        viewModel.onCaptchaSolved("", "seccode-1", "challenge")
+        advanceUntilIdle()
+
+        assertTrue(repository.passwordCalls.isEmpty())
+        assertEquals("安全验证失败", assertNotNull(viewModel.uiState.value.captchaPrompt?.error).title)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+    }
+
+    @Test
+    fun `password oversized captcha result is rejected`() = runTest(dispatcher) {
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+
+        viewModel.onCaptchaSolved("v".repeat(CAPTCHA_RESULT_MAX_LENGTH + 1), "seccode-1", "challenge")
+        advanceUntilIdle()
+
+        assertTrue(repository.passwordCalls.isEmpty())
+        assertNotNull(viewModel.uiState.value.captchaPrompt?.error)
+    }
+
+    @Test
+    fun `stop while captcha prompt is open cancels wait and clears prompt`() = runTest(dispatcher) {
+        collectEffects()
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onScreenStarted()
+        runCurrent()
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+
+        viewModel.onScreenStopped()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
+        advanceUntilIdle()
+        assertTrue(repository.passwordCalls.isEmpty())
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun `switching tab cancels pending captcha and clears prompt`() = runTest(dispatcher) {
+        viewModel.onTabSelected(LoginTab.Password)
+        viewModel.onUsernameChange("alice")
+        viewModel.onPasswordChange("secret")
+        viewModel.onSubmitPassword()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+
+        viewModel.onTabSelected(LoginTab.Qr)
+        runCurrent()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertFalse(viewModel.uiState.value.password.isSubmitting)
+        assertEquals(LoginTab.Qr, viewModel.uiState.value.selectedTab)
+        viewModel.onCaptchaSolved("validate-1", "seccode-1", "challenge")
+        advanceUntilIdle()
+        assertTrue(repository.passwordCalls.isEmpty())
+    }
+
+    // ---- 短信登录 ----
+
+    private fun TestScope.prepareSmsCaptchaKey(tel: String = "13800138000") {
+        viewModel.onTabSelected(LoginTab.Sms)
+        viewModel.onScreenStarted()
+        runCurrent()
+        viewModel.onTelChange(tel)
+        viewModel.onSendSmsCode()
+        runCurrent()
+        val prompt = assertNotNull(viewModel.uiState.value.captchaPrompt)
+        assertEquals(CaptchaPromptKind.SmsSend, prompt.kind)
+        viewModel.onCaptchaSolved("sms-validate", "sms-seccode", "sms-challenge")
+        runCurrent()
+        assertEquals("sms-captcha-key", viewModel.uiState.value.sms.captchaKey)
+    }
+
+    @Test
+    fun `sms send code requests captcha then sends with solved geetest and starts countdown`() = runTest(dispatcher) {
+        viewModel.onTabSelected(LoginTab.Sms)
+        viewModel.onScreenStarted()
+        runCurrent()
+        assertEquals(1, repository.smsCountriesCalls)
+        val countries = viewModel.uiState.value.sms.countries
+        assertTrue(countries.any { it.cid == "86" })
+        assertTrue(countries.any { it.cid == "852" })
+        viewModel.onCountrySelected("852")
+        viewModel.onTelChange("13800138000")
+        viewModel.onSendSmsCode()
+        runCurrent()
+
+        val prompt = assertNotNull(viewModel.uiState.value.captchaPrompt)
+        assertEquals(CaptchaPromptKind.SmsSend, prompt.kind)
+        assertFalse(prompt.isLoading)
+        assertNotNull(prompt.configJson)
+        assertTrue(repository.smsSendCalls.isEmpty())
+
+        viewModel.onCaptchaSolved("sms-validate", "sms-seccode", "sms-challenge")
+        runCurrent()
+
+        val call = repository.smsSendCalls.single()
+        assertEquals("852", call.cid)
+        assertEquals("13800138000", call.tel)
+        val geetest = assertNotNull(call.geetest)
+        assertEquals("token", geetest.token)
+        assertEquals("sms-validate", geetest.validate)
+        assertEquals("sms-seccode", geetest.seccode)
+        assertEquals("sms-challenge", geetest.challenge)
+        val sms = viewModel.uiState.value.sms
+        assertFalse(sms.isSending)
+        assertEquals("sms-captcha-key", sms.captchaKey)
+        assertTrue(assertNotNull(sms.notice).contains("验证码"))
+        assertEquals(60, sms.countdownSeconds)
+        assertNull(sms.error)
+
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(59, viewModel.uiState.value.sms.countdownSeconds)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `sms send code cancellation does not call send sms`() = runTest(dispatcher) {
+        viewModel.onTabSelected(LoginTab.Sms)
+        viewModel.onScreenStarted()
+        runCurrent()
+        viewModel.onTelChange("13800138000")
+        viewModel.onSendSmsCode()
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.captchaPrompt)
+
+        viewModel.onCaptchaCancelled()
+        advanceUntilIdle()
+
+        assertTrue(repository.smsSendCalls.isEmpty())
+        assertFalse(viewModel.uiState.value.sms.isSending)
+        assertNull(viewModel.uiState.value.sms.error)
+        assertNull(viewModel.uiState.value.captchaPrompt)
+    }
+
+    @Test
+    fun `sms send failure maps to chinese message without raw server text`() = runTest(dispatcher) {
+        viewModel.onTabSelected(LoginTab.Sms)
+        viewModel.onScreenStarted()
+        runCurrent()
+        repository.smsSendResult = AuthResult.Failure(
+            AuthError.TypedError(
+                kind = AuthErrorKind.SmsRateLimited,
+                error = serverError(86203, "raw-server-secret"),
+                message = "raw-server-secret",
+            ),
+        )
+        viewModel.onTelChange("13800138000")
+        viewModel.onSendSmsCode()
+        runCurrent()
+        viewModel.onCaptchaSolved("sms-validate", "sms-seccode", "sms-challenge")
+        runCurrent()
+
+        val sms = viewModel.uiState.value.sms
+        assertFalse(sms.isSending)
+        val error = assertNotNull(sms.error)
+        assertEquals("发送过于频繁", error.title)
+        assertFalse(error.displayText().contains("raw-server-secret"))
+        assertNull(sms.captchaKey)
+        assertEquals(0, sms.countdownSeconds)
+    }
+
+    @Test
+    fun `sms country load failure keeps default country and retry reloads`() = runTest(dispatcher) {
+        repository.smsCountriesResult = AppResult.Failure(AppError.NetworkUnavailable)
+        viewModel.onTabSelected(LoginTab.Sms)
+        viewModel.onScreenStarted()
+        runCurrent()
+
+        val failed = viewModel.uiState.value.sms
+        assertTrue(failed.countryLoadFailed)
+        assertFalse(failed.isLoadingCountries)
+        assertEquals(DEFAULT_COUNTRY_ID, failed.cid)
+        assertEquals(DEFAULT_COUNTRIES, failed.countries)
+
+        repository.smsCountriesResult = AppResult.Success(
+            app.bilume.core.network.SmsCountries(
+                common = listOf(app.bilume.core.network.SmsCountry(1, "中国大陆", "86")),
+                others = listOf(app.bilume.core.network.SmsCountry(2, "中国香港", "852")),
+            ),
+        )
+        viewModel.onReloadCountries()
+        runCurrent()
+
+        val reloaded = viewModel.uiState.value.sms
+        assertFalse(reloaded.countryLoadFailed)
+        assertEquals(2, reloaded.countries.size)
+        assertEquals(2, repository.smsCountriesCalls)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `sms login validates code and captcha key before calling repository`() = runTest(dispatcher) {
+        viewModel.onTabSelected(LoginTab.Sms)
+        viewModel.onTelChange("13800138000")
+        viewModel.onSubmitSmsLogin()
+        runCurrent()
+        assertEquals("请输入验证码", assertNotNull(viewModel.uiState.value.sms.error).title)
+
+        viewModel.onSmsCodeChange("123456")
+        viewModel.onSubmitSmsLogin()
+        runCurrent()
+        assertEquals("请先获取验证码", assertNotNull(viewModel.uiState.value.sms.error).title)
+        assertTrue(repository.smsLoginCalls.isEmpty())
+    }
+
+    @Test
+    fun `sms login success sends captcha key and emits logged in`() = runTest(dispatcher) {
+        collectEffects()
+        prepareSmsCaptchaKey()
+        viewModel.onSmsCodeChange("123456")
+        viewModel.onSubmitSmsLogin()
+        runCurrent()
+
+        val call = repository.smsLoginCalls.single()
+        assertEquals("86", call.cid)
+        assertEquals("13800138000", call.tel)
+        assertEquals("123456", call.code)
+        assertEquals("sms-captcha-key", call.captchaKey)
+        assertFalse(viewModel.uiState.value.sms.isSubmitting)
+        assertNull(viewModel.uiState.value.sms.error)
+        assertEquals(listOf<LoginEffect>(LoginEffect.LoggedIn), effects)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `sms login risk response opens native risk verification`() = runTest(dispatcher) {
+        collectEffects()
+        prepareSmsCaptchaKey()
+        val riskUrl = "https://passport.bilibili.com/h5-app/passport/risk/verify?tmp_token=sms-tmp&request_id=sms-req&source=sms"
+        repository.smsLoginResult = AuthResult.Failure(
+            AuthError.TypedError(
+                kind = AuthErrorKind.RiskChallenge,
+                error = AppError.Api(0, "risk-raw", ApiErrorKind.RiskControl),
+                message = "risk-raw",
+                riskUrl = riskUrl,
+            ),
+        )
+        viewModel.onSmsCodeChange("123456")
+        viewModel.onSubmitSmsLogin()
+        runCurrent()
+
+        val risk = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertEquals("sms-tmp", risk.tmpToken)
+        assertEquals("sms-req", risk.requestId)
+        assertEquals("sms", risk.source)
+        assertNull(viewModel.uiState.value.sms.error)
+        assertFalse(viewModel.uiState.value.sms.isSubmitting)
+        assertTrue(effects.isEmpty())
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `risk captcha unsupported type reports error without calling risk sms send`() = runTest(dispatcher) {
+        openRiskFlow()
+        repository.riskCaptchaResult = AppResult.Success(
+            RiskCaptcha(
+                recaptchaType = "geetest4",
+                recaptchaToken = "recaptcha-token",
+                gt = "gee-gt",
+                challenge = "gee-challenge",
+            ),
+        )
+        viewModel.onRiskSendCode()
+        runCurrent()
+
+        val risk = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertFalse(risk.isSending)
+        val error = assertNotNull(risk.error)
+        assertEquals("暂不支持该安全验证", error.title)
+        assertTrue(error.description.contains("扫码"))
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertTrue(repository.riskSmsSendCalls.isEmpty())
+        viewModel.onUseQrInstead()
+        assertNull(viewModel.uiState.value.riskVerification)
+        assertEquals(LoginTab.Qr, viewModel.uiState.value.selectedTab)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `risk captcha missing gt reports error without calling risk sms send`() = runTest(dispatcher) {
+        openRiskFlow()
+        repository.riskCaptchaResult = AppResult.Success(
+            RiskCaptcha(
+                recaptchaType = "geetest",
+                recaptchaToken = "recaptcha-token",
+                gt = "",
+                challenge = "gee-challenge",
+            ),
+        )
+        viewModel.onRiskSendCode()
+        runCurrent()
+
+        val risk = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertFalse(risk.isSending)
+        val error = assertNotNull(risk.error)
+        assertEquals("安全验证参数无效", error.title)
+        assertTrue(error.description.contains("扫码"))
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertTrue(repository.riskSmsSendCalls.isEmpty())
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `risk captcha fetch failure maps to actionable error without prompt`() = runTest(dispatcher) {
+        openRiskFlow()
+        repository.riskCaptchaResult = AppResult.Failure(AppError.NetworkUnavailable)
+        viewModel.onRiskSendCode()
+        runCurrent()
+
+        val risk = assertNotNull(viewModel.uiState.value.riskVerification)
+        assertFalse(risk.isSending)
+        assertEquals("网络不可用", assertNotNull(risk.error).title)
+        assertNull(viewModel.uiState.value.captchaPrompt)
+        assertTrue(repository.riskSmsSendCalls.isEmpty())
+        viewModel.onScreenStopped()
     }
 }

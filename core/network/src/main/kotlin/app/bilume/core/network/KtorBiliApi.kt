@@ -278,6 +278,37 @@ class KtorBiliApi(
         baseUrl = ProtocolConfig.PASSPORT_BASE,
     ) { data -> parseCaptchaInfo(data) }
 
+    override suspend fun geetestClientConfig(
+        gt: String,
+        challenge: String,
+    ): AppResult<GeetestClientConfig> {
+        if (gt.isBlank() || challenge.isBlank()) {
+            return AppResult.Failure(AppError.Parse(GEETEST_CONFIG_PATH, "极验参数为空"))
+        }
+        val response = when (
+            val transport = apiClient.get(
+                url = ProtocolConfig.GEETEST_GETTYPE_URL,
+                params = listOf("gt" to gt, "challenge" to challenge),
+                headers = mapOf("Referer" to ProtocolConfig.DEFAULT_REFERER),
+            )
+        ) {
+            is AppResult.Failure -> return AppResult.Failure(sanitizeGeetestTransportError(transport.error))
+            is AppResult.Success -> transport.value
+        }
+        if (response.body.size > ProtocolConfig.GEETEST_CONFIG_MAX_BYTES) {
+            return AppResult.Failure(AppError.Parse(GEETEST_CONFIG_PATH, "极验配置响应过大"))
+        }
+        return withContext(dispatcherProvider.default) {
+            try {
+                AppResult.Success(parseGeetestClientConfig(response.bodyText(), gt, challenge))
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                AppResult.Failure(AppError.Parse(GEETEST_CONFIG_PATH, "极验配置无效"))
+            }
+        }
+    }
+
     override suspend fun passwordKey(): AppResult<PasswordKey> = getPayload(
         path = ProtocolConfig.Paths.PASSWORD_KEY,
         baseUrl = ProtocolConfig.PASSPORT_BASE,
@@ -816,6 +847,21 @@ class KtorBiliApi(
         }
         if (envelope.code != 0) return failure(envelope, scope)
         return parsePayload(path, envelope.payloadObject, transform)
+    }
+
+    private companion object {
+        const val GEETEST_CONFIG_PATH = "api.geetest.com/gettype.php"
+    }
+
+    /** 极验配置请求失败只保留错误类别，不把 HTTP 响应片段带进界面或日志。 */
+    private fun sanitizeGeetestTransportError(error: AppError): AppError = when (error) {
+        is AppError.Api -> AppError.Api(
+            code = error.code,
+            message = "极验配置请求失败",
+            kind = error.kind,
+        )
+
+        else -> error
     }
 
     private suspend fun <T> parsePayload(

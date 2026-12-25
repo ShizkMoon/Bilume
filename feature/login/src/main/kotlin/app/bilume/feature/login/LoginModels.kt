@@ -4,10 +4,11 @@ import androidx.compose.runtime.Immutable
 import app.bilume.core.auth.QrLoginMode
 import app.bilume.core.ui.UiMessage
 
-/** 登录方式的选项（扫码、密码）；默认使用扫码登录（docs/PRD.md AUTH-01）。 */
+/** 登录方式的选项（扫码、密码、短信）；默认使用扫码登录（docs/PRD.md AUTH-01）。 */
 enum class LoginTab {
     Qr,
     Password,
+    Sms,
 }
 
 /** 扫码单步状态（由 [app.bilume.core.auth.QrLoginState] 映射而来）。 */
@@ -71,6 +72,57 @@ data class PasswordFormState(
     val error: UiMessage? = null,
 )
 
+/** 国际区号选项，[cid] 为短信接口的 `cid`（国际冠字码）。 */
+data class CountryOption(
+    val cid: String,
+    val label: String,
+)
+
+const val DEFAULT_COUNTRY_ID: String = "86"
+const val SMS_COUNTDOWN_SECONDS: Int = 60
+const val CAPTCHA_RESULT_MAX_LENGTH: Int = 2048
+
+val DEFAULT_COUNTRIES: List<CountryOption> = listOf(CountryOption(DEFAULT_COUNTRY_ID, "中国大陆 +86"))
+
+/** 短信表单状态（AUTH-08）。 */
+data class SmsFormState(
+    val cid: String = DEFAULT_COUNTRY_ID,
+    val countries: List<CountryOption> = DEFAULT_COUNTRIES,
+    val isLoadingCountries: Boolean = false,
+    val countryLoadFailed: Boolean = false,
+    val tel: String = "",
+    val code: String = "",
+    val isSending: Boolean = false,
+    val countdownSeconds: Int = 0,
+    val captchaKey: String? = null,
+    val notice: String? = null,
+    val isSubmitting: Boolean = false,
+    val error: UiMessage? = null,
+)
+
+/** 弹出极验 WebView 的业务阶段。 */
+enum class CaptchaPromptKind {
+    Password,
+    SmsSend,
+    RiskSms,
+}
+
+/**
+ * 极验安全验证弹窗状态。
+ *
+ * [configJson] 为 null 且 [isLoading] 时正在预取 gettype 配置；[error] 非空时展示可关闭的错误态。
+ */
+data class CaptchaPromptState(
+    val gt: String,
+    val challenge: String,
+    val kind: CaptchaPromptKind,
+    val title: String,
+    val configJson: String? = null,
+    val isLoading: Boolean = true,
+    val error: UiMessage? = null,
+    val retryable: Boolean = true,
+)
+
 const val RISK_COOLDOWN_SECONDS: Int = 60
 
 enum class SecurityChallengeReason {
@@ -109,6 +161,8 @@ data class LoginUiState(
     val qrMode: QrLoginMode = QrLoginMode.Tv,
     val qr: QrCodeState = QrCodeState.Idle,
     val password: PasswordFormState = PasswordFormState(),
+    val sms: SmsFormState = SmsFormState(),
+    val captchaPrompt: CaptchaPromptState? = null,
     val securityChallenge: SecurityChallengeState? = null,
     val riskVerification: RiskVerificationState? = null,
 )

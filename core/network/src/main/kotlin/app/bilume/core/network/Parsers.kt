@@ -722,6 +722,35 @@ internal fun parseSmsCountries(data: JsonObject?): SmsCountries {
     )
 }
 
+internal fun parseGeetestClientConfig(jsonp: String, gt: String, challenge: String): GeetestClientConfig {
+    val trimmed = jsonp.trim().removePrefix("\uFEFF")
+    val body = trimmed.trimEnd(';').trim()
+    val inner = when {
+        body.startsWith("(") && body.endsWith(")") -> body.substring(1, body.length - 1).trim()
+        // gettype.php 失败时返回裸 JSON（如 {"status":"error"}），仍按同一规则校验状态。
+        body.startsWith("{") && body.endsWith("}") -> body
+        else -> throw IllegalArgumentException("极验配置不是 JSONP 包装")
+    }
+    val root = try {
+        BiliJson.parseToJsonElement(inner) as? JsonObject
+    } catch (_: Throwable) {
+        null
+    } ?: throw IllegalArgumentException("极验配置不是 JSON 对象")
+    require(root.stringOrNull("status") == "success") { "极验配置状态无效" }
+    val data = root.obj("data") ?: throw IllegalArgumentException("极验配置缺少 data")
+    require(data.stringOrNull("fullpage")?.isNotBlank() == true) { "极验配置缺少 fullpage" }
+    val merged = LinkedHashMap<String, JsonElement>(data)
+    merged["gt"] = JsonPrimitive(gt)
+    merged["challenge"] = JsonPrimitive(challenge)
+    merged["offline"] = JsonPrimitive(false)
+    merged["new_captcha"] = JsonPrimitive(true)
+    merged["product"] = JsonPrimitive("bind")
+    merged["width"] = JsonPrimitive("100%")
+    merged["https"] = JsonPrimitive(true)
+    merged["protocol"] = JsonPrimitive("https://")
+    return GeetestClientConfig(configJson = JsonObject(merged).toString())
+}
+
 internal fun parsePasswordKey(data: JsonObject?): PasswordKey {
     val root = data ?: JsonObject(emptyMap())
     return PasswordKey(hash = root.string("hash"), key = root.string("key"))

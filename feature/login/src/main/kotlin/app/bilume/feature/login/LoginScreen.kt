@@ -38,6 +38,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
@@ -181,6 +183,15 @@ fun LoginScreen(
             onPasswordChange = viewModel::onPasswordChange,
             onTogglePasswordVisibility = viewModel::onTogglePasswordVisibility,
             onSubmitPassword = viewModel::onSubmitPassword,
+            onReloadCountries = viewModel::onReloadCountries,
+            onCountrySelected = viewModel::onCountrySelected,
+            onTelChange = viewModel::onTelChange,
+            onSmsCodeChange = viewModel::onSmsCodeChange,
+            onSendSmsCode = viewModel::onSendSmsCode,
+            onSubmitSmsLogin = viewModel::onSubmitSmsLogin,
+            onCaptchaSolved = viewModel::onCaptchaSolved,
+            onCaptchaFailed = viewModel::onCaptchaFailed,
+            onCaptchaCancelled = viewModel::onCaptchaCancelled,
             onRiskCodeChange = viewModel::onRiskCodeChange,
             onRiskSendCode = viewModel::onRiskSendCode,
             onRiskVerifySubmit = viewModel::onRiskVerifySubmit,
@@ -208,6 +219,15 @@ internal class LoginActions(
     val onPasswordChange: (String) -> Unit = {},
     val onTogglePasswordVisibility: () -> Unit = {},
     val onSubmitPassword: () -> Unit = {},
+    val onReloadCountries: () -> Unit = {},
+    val onCountrySelected: (String) -> Unit = {},
+    val onTelChange: (String) -> Unit = {},
+    val onSmsCodeChange: (String) -> Unit = {},
+    val onSendSmsCode: () -> Unit = {},
+    val onSubmitSmsLogin: () -> Unit = {},
+    val onCaptchaSolved: (String, String, String) -> Unit = { _, _, _ -> },
+    val onCaptchaFailed: (String?) -> Unit = {},
+    val onCaptchaCancelled: () -> Unit = {},
     val onRiskCodeChange: (String) -> Unit = {},
     val onRiskSendCode: () -> Unit = {},
     val onRiskVerifySubmit: () -> Unit = {},
@@ -256,6 +276,15 @@ internal fun LoginScreenContent(
             challenge = challenge,
             onUseQrInstead = actions.onUseQrInstead,
             onDismiss = actions.onDismissSecurityChallenge,
+        )
+    }
+
+    state.captchaPrompt?.let { prompt ->
+        CaptchaDialog(
+            prompt = prompt,
+            onSolved = actions.onCaptchaSolved,
+            onFailed = actions.onCaptchaFailed,
+            onClose = actions.onCaptchaCancelled,
         )
     }
 
@@ -416,6 +445,7 @@ private fun LoginCard(
                     onNotify = onNotify,
                 )
                 LoginTab.Password -> PasswordPanel(form = state.password, actions = actions)
+                LoginTab.Sms -> SmsPanel(form = state.sms, actions = actions)
             }
         }
     }
@@ -424,6 +454,7 @@ private fun LoginCard(
 private fun LoginTab.label(): String = when (this) {
     LoginTab.Qr -> "扫码登录"
     LoginTab.Password -> "密码登录"
+    LoginTab.Sms -> "短信登录"
 }
 
 private fun QrLoginMode.label(): String = when (this) {
@@ -709,6 +740,189 @@ private fun PasswordPanel(
             isSubmitting = form.isSubmitting,
             onClick = actions.onSubmitPassword,
         )
+    }
+}
+
+// ---- 短信面板 ----
+
+@Composable
+private fun SmsPanel(
+    form: SmsFormState,
+    actions: LoginActions,
+    modifier: Modifier = Modifier,
+) {
+    val focusManager = LocalFocusManager.current
+    val sendLabel = when {
+        form.isSending -> "发送中…"
+        form.countdownSeconds > 0 -> "${form.countdownSeconds} 秒后可重发"
+        else -> "获取验证码"
+    }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CountrySelector(
+            form = form,
+            onCountrySelected = actions.onCountrySelected,
+            onReloadCountries = actions.onReloadCountries,
+        )
+        OutlinedTextField(
+            value = form.tel,
+            onValueChange = actions.onTelChange,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !form.isSubmitting && !form.isSending,
+            label = { Text("手机号", style = MaterialTheme.typography.bodyLarge) },
+            singleLine = true,
+            isError = form.error != null,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = loginTextFieldColors(),
+            textStyle = MaterialTheme.typography.bodyLarge,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+        )
+        OutlinedTextField(
+            value = form.code,
+            onValueChange = actions.onSmsCodeChange,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !form.isSubmitting && !form.isSending,
+            label = { Text("验证码", style = MaterialTheme.typography.bodyLarge) },
+            singleLine = true,
+            isError = form.error != null,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = loginTextFieldColors(),
+            textStyle = MaterialTheme.typography.bodyLarge,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    actions.onSubmitSmsLogin()
+                },
+            ),
+        )
+        OutlinedButton(
+            onClick = actions.onSendSmsCode,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = BilumeSpacing.TouchTarget),
+            enabled = !form.isSending && !form.isSubmitting && form.countdownSeconds == 0,
+            shape = MaterialTheme.shapes.large,
+        ) {
+            Text(sendLabel, style = MaterialTheme.typography.labelLargeEmphasized)
+        }
+        form.notice?.let { notice ->
+            Text(
+                text = notice,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        FormError(message = form.error)
+        if (form.error != null) {
+            TextButton(
+                onClick = actions.onUseQrInstead,
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+            ) {
+                Text("改用扫码登录", style = MaterialTheme.typography.labelLargeEmphasized)
+            }
+        }
+        SubmitButton(
+            label = "登录",
+            loadingLabel = "登录中…",
+            isSubmitting = form.isSubmitting,
+            enabled = !form.isSending,
+            onClick = actions.onSubmitSmsLogin,
+        )
+    }
+}
+
+@Composable
+private fun CountrySelector(
+    form: SmsFormState,
+    onCountrySelected: (String) -> Unit,
+    onReloadCountries: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = form.countries.firstOrNull { it.cid == form.cid }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { expanded = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp),
+                enabled = !form.isLoadingCountries && !form.isSubmitting && !form.isSending,
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = when {
+                        form.isLoadingCountries -> "正在加载国家或地区…"
+                        else -> "国家或地区：${selected?.label ?: DEFAULT_COUNTRIES.first().label}"
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                BilumeIcon(icon = BilumeIcons.ExpandMore, contentDescription = null, size = 24.dp)
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.widthIn(min = 240.dp),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                form.countries.forEach { option ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onCountrySelected(option.cid)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        trailingIcon = {
+                            if (option.cid == form.cid) {
+                                BilumeIcon(icon = BilumeIcons.Check, contentDescription = "当前选择")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        if (form.countryLoadFailed) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "国家或地区列表加载失败",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onReloadCountries,
+                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                ) {
+                    Text("重试", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+            }
+        }
     }
 }
 
