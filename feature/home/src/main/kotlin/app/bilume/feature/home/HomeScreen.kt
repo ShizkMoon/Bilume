@@ -37,7 +37,8 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import app.bilume.core.designsystem.BilumeInlineStateMessage
+import app.bilume.core.designsystem.BilumeLinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -78,6 +79,7 @@ import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeInlineStateMessage
+import app.bilume.core.designsystem.BilumeLinearProgressIndicator
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
@@ -88,11 +90,12 @@ import app.bilume.core.designsystem.BilumeWidthTokens
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.currentBilumeContentWidth
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.ui.CoverPrefetchEntry
 import app.bilume.core.ui.DurationBadge
+import app.bilume.core.ui.VideoCardData
 import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.VideoCard
 import app.bilume.core.ui.coverPrefetchEntry
@@ -158,6 +161,32 @@ internal fun continueWatchingCardWidth(widthClass: BilumeWidthClass, contentWidt
 /** 观看进度裁剪到 0..1；非有限值按 0 处理，避免进度条越界。 */
 internal fun continueWatchingProgress(progressFraction: Float): Float =
     if (progressFraction.isFinite()) progressFraction.coerceIn(0f, 1f) else 0f
+
+/**
+ * 首页 Feed 卡片的稳定 Lazy key。
+ *
+ * 优先使用非空视频 id；空 id 时用封面与标题的内容键，避免多个空 id 共享同一个 key；
+ * 只有内容和 id 都为空时才退回下标。
+ */
+internal fun homeVideoFeedKey(card: VideoCardData, index: Int): String {
+    val id = card.id.trim()
+    if (id.isNotEmpty()) return "$KeyVideoPrefix$id"
+    val contentKey = listOf(card.coverUrl.trim(), card.title.trim())
+        .filter { it.isNotEmpty() }
+        .joinToString("|")
+    return if (contentKey.isNotEmpty()) {
+        "$KeyVideoPrefix$contentKey"
+    } else {
+        "$KeyVideoPrefix#$index"
+    }
+}
+
+/** 卡片共享边界 key；id 为空时返回 null，禁用该卡片的共享动画。 */
+internal fun homeVideoBoundsKey(card: VideoCardData): Any? =
+    card.id.trim().takeIf { it.isNotEmpty() }?.let(::videoCardBoundsKey)
+
+/** 继续观看卡片 key：bvid:cid 组合，稳定区分同一视频的不同分 P。 */
+internal fun continueWatchingItemKey(item: ContinueWatchingItem): String = "${item.bvid}:${item.cid}"
 
 /** 时长毫秒转秒；非正数返回 0，角标不显示。 */
 internal fun continueWatchingDurationSec(durationMs: Long): Long =
@@ -474,7 +503,7 @@ private fun TabFeed(
     onContinueWatchingClick: (String, Long?, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = currentBilumeContentWidthClass
     val columns = homeFeedColumns(widthClass)
     val horizontalPadding = widthClass.horizontalPadding
     val reduceMotion = rememberReduceMotion()
@@ -720,10 +749,10 @@ private fun FeedGrid(
             }
             itemsIndexed(
                 items = feed.items,
-                key = { index, card -> card.id.ifBlank { "$KeyVideoPrefix$index" } },
+                key = { index, card -> homeVideoFeedKey(card, index) },
                 contentType = { _, _ -> ContentTypeVideo },
             ) { _, card ->
-                val boundsKey = remember(card.id) { videoCardBoundsKey(card.id) }
+                val boundsKey = homeVideoBoundsKey(card)
                 VideoCard(
                     data = card,
                     onClick = onVideoClick,
@@ -755,7 +784,7 @@ private fun ContinueWatchingSection(
     onContinueWatchingClick: (String, Long?, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = currentBilumeContentWidthClass
     val cardWidth = continueWatchingCardWidth(widthClass, currentBilumeContentWidth)
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
         HomeSectionTitle(title = "继续观看")
@@ -764,7 +793,7 @@ private fun ContinueWatchingSection(
         ) {
             items(
                 items = items,
-                key = { item -> item.bvid },
+                key = { item -> continueWatchingItemKey(item) },
                 contentType = { ContentTypeContinueCard },
             ) { item ->
                 ContinueWatchingCard(
@@ -863,7 +892,7 @@ private fun ContinueWatchingProgress(
     progress: Float,
     modifier: Modifier = Modifier,
 ) {
-    LinearProgressIndicator(
+    BilumeLinearProgressIndicator(
         progress = { continueWatchingProgress(progress) },
         modifier = modifier
             .fillMaxWidth()

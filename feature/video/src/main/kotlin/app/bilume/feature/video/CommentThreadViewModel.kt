@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -20,6 +21,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumeSnackbarHost
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.model.Comment
 import app.bilume.core.model.Reply
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -120,7 +122,7 @@ class CommentThreadViewModel(
 
 /**
  * 独立评论区全屏面板：主评论与回复线程均使用原生 [BilumePaneSheet]；
- * 平板/大屏由 Material3 BottomSheet 默认最大宽度居中约束。
+ * 宽屏时使用右侧固定宽度侧栏，紧凑和中等宽度使用底部面板。
  */
 @Composable
 fun CommentThreadScreen(
@@ -131,6 +133,11 @@ fun CommentThreadScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isLoggedIn by viewModel.isLoggedIn.collectAsStateWithLifecycle()
+    val configuration = LocalConfiguration.current
+    val isWide = commentThreadUsesWidePane(
+        contentWidthDp = currentBilumeContentWidth.value,
+        heightDp = configuration.screenHeightDp.toFloat(),
+    )
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -142,10 +149,10 @@ fun CommentThreadScreen(
     }
     Box(modifier = modifier.fillMaxSize()) {
         BilumePaneSheet(
-            isWide = false,
+            isWide = isWide,
             onDismissRequest = onBack,
             requiresFullExpansion = true,
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (isWide) Modifier else Modifier.fillMaxSize(),
         ) {
             VideoCommentsPage(
                 state = state,
@@ -181,7 +188,7 @@ fun CommentThreadScreen(
                 onRootLike = viewModel::toggleLike,
                 onRootDislike = viewModel::toggleDislike,
                 onLogin = onLogin,
-                isWide = false,
+                isWide = isWide,
             )
         }
         BilumeSnackbarHost(

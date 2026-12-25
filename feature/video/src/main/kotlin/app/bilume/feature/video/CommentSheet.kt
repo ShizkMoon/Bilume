@@ -22,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
+import app.bilume.core.designsystem.BilumeCircularWavyProgressIndicator
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
@@ -391,10 +391,14 @@ private fun CommentLoadMoreFooter(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 12.dp),
+                .padding(vertical = 12.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "正在加载更多"
+                    liveRegion = LiveRegionMode.Polite
+                },
             horizontalArrangement = Arrangement.Center,
         ) {
-            CircularWavyProgressIndicator(
+            BilumeCircularWavyProgressIndicator(
                 modifier = Modifier.size(32.dp),
             )
         }
@@ -545,7 +549,7 @@ private fun CommentSendButton(
             .bilumeFocusBorder(ButtonDefaults.shape),
     ) {
         if (sending) {
-            CircularWavyProgressIndicator(
+            BilumeCircularWavyProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 color = LocalContentColor.current,
             )

@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDefaults
@@ -38,18 +36,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-
-/**
- * Material 3 Expressive loading indicator centered in the available space.
- *
- * Use for short waits inside a section. Full-page loads use [BilumeStateMessage] with
- * [BilumeState.Loading].
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun BilumeLoading(modifier: Modifier = Modifier) {
-    LoadingIndicator(modifier = modifier)
-}
 
 /**
  * Milliseconds a loading state must persist before [BilumeSkeleton] becomes visible.

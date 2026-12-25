@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,6 +44,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import java.util.concurrent.atomic.AtomicBoolean
@@ -171,7 +171,7 @@ private fun LoadingContent() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CircularProgressIndicator()
+        BilumeCircularProgressIndicator(contentDescription = "正在加载安全验证")
         Text(
             text = "正在加载安全验证",
             style = MaterialTheme.typography.bodyMedium,

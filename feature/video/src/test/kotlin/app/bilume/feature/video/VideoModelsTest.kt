@@ -161,5 +161,14 @@ class VideoModelsTest {
         val merged = mergeTimelineMarks(immediate = listOf(a), stored = listOf(a, b))
         assertEquals(listOf(b, a), merged)
     }
+
+    @Test
+    fun `comment thread opens a wide side pane from content width class`() {
+        assertTrue(commentThreadUsesWidePane(contentWidthDp = 900f, heightDp = 800f))
+        assertTrue(commentThreadUsesWidePane(contentWidthDp = 1280f, heightDp = 800f))
+        assertFalse(commentThreadUsesWidePane(contentWidthDp = 420f, heightDp = 900f))
+        assertFalse(commentThreadUsesWidePane(contentWidthDp = 700f, heightDp = 900f))
+        assertTrue(commentThreadUsesWidePane(contentWidthDp = 760f, heightDp = 400f))
+    }
 }
 

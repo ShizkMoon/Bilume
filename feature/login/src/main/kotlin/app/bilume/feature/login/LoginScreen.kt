@@ -42,7 +42,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -972,7 +971,7 @@ private fun SubmitButton(
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
     ) {
         if (isSubmitting) {
-            LoadingIndicator(
+            BilumeLoading(
                 modifier = Modifier.size(18.dp),
                 color = LocalContentColor.current,
             )

@@ -53,7 +53,36 @@ import app.bilume.shell.shouldShowNavigationChrome
 import app.bilume.theme.BilumeAppTheme
 import app.bilume.theme.BilumeAppThemeState
 import app.bilume.theme.themeStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * 导航壳层在路由转场 settle 前继续使用上一次的可见状态，避免首帧移除 Rail 或切换 inset。
+ *
+ * 700ms 对齐 navigation3 NavDisplay 的默认最长转场时间；材质标准弹簧会在此前稳定。
+ */
+internal const val ShellTransitionSettleMillis: Long = 700L
+
+/** 计算导航壳层所需的返回栈快照。 */
+internal data class ShellBackStackSnapshot(
+    val size: Int,
+    val route: BilumeRoute?,
+)
+
+internal fun isFullBleedBilumeRoute(route: BilumeRoute?): Boolean =
+    route is VideoRoute || route is AnimePlayerRoute || route is AnimeEmbyPlayerRoute
+
+internal fun shellContentFullBleed(snapshot: ShellBackStackSnapshot): Boolean =
+    isFullBleedBilumeRoute(snapshot.route)
+
+internal fun shellChromeVisible(
+    snapshot: ShellBackStackSnapshot,
+    hasPendingShortLink: Boolean,
+): Boolean = !isFullBleedBilumeRoute(snapshot.route) &&
+    shouldShowNavigationChrome(
+        backStackSize = snapshot.size,
+        hasPendingShortLink = hasPendingShortLink,
+    )
 
 /**
  * Root of the Bilume app shell.
@@ -177,8 +206,17 @@ private fun BilumeReadyApp(
         val selectedDestination = NavigationDestination.fromRoute(
             backStack.firstOrNull() as? BilumeRoute,
         ) ?: NavigationDestination.DEFAULT
-        val lastRoute = backStack.lastOrNull()
-        val isFullBleedRoute = lastRoute is VideoRoute || lastRoute is AnimePlayerRoute || lastRoute is AnimeEmbyPlayerRoute
+        val currentShellSnapshot = ShellBackStackSnapshot(
+            size = backStack.size,
+            route = backStack.lastOrNull() as? BilumeRoute,
+        )
+        var settledShellSnapshot by remember { mutableStateOf(currentShellSnapshot) }
+        LaunchedEffect(currentShellSnapshot) {
+            if (settledShellSnapshot != currentShellSnapshot) {
+                delay(ShellTransitionSettleMillis)
+                settledShellSnapshot = currentShellSnapshot
+            }
+        }
 
         CompositionLocalProvider(LocalAppPaneModeState provides paneModeState) {
             AppScaffold(
@@ -189,11 +227,11 @@ private fun BilumeReadyApp(
                 },
                 snackbarHostState = snackbarHostState,
                 unreadMessages = unreadMessages,
-                showNavigationChrome = !isFullBleedRoute && shouldShowNavigationChrome(
-                    backStackSize = backStack.size,
+                showNavigationChrome = shellChromeVisible(
+                    snapshot = settledShellSnapshot,
                     hasPendingShortLink = pendingShortLink != null,
                 ),
-                fullBleedContent = isFullBleedRoute,
+                fullBleedContent = shellContentFullBleed(settledShellSnapshot),
             ) {
                 val shortLinkCode = pendingShortLink
                 PredictiveBackHandler(enabled = shortLinkCode != null) { progress ->

@@ -93,24 +93,29 @@ fun VideoCard(
     layout: VideoCardLayout = VideoCardLayout.Grid,
     sharedBoundsKey: Any? = null,
 ) {
+    // 空 id 无法唯一标识卡片，参与共享边界会把不同卡片绑定到同一转场目标。
+    val boundsKey = sharedBoundsKey?.takeIf { data.id.isNotBlank() }
     when (layout) {
         VideoCardLayout.Grid -> VideoCardGrid(
             data = data,
             onClick = onClick,
             modifier = modifier,
-            sharedBoundsKey = sharedBoundsKey,
+            sharedBoundsKey = boundsKey,
         )
         VideoCardLayout.List -> VideoCardList(
             data = data,
             onClick = onClick,
             modifier = modifier,
-            sharedBoundsKey = sharedBoundsKey,
+            sharedBoundsKey = boundsKey,
         )
     }
 }
 
-/** 卡片封面与视频舞台共用的共享边界键。 */
-fun videoCardBoundsKey(videoId: String): String = "video-cover:$videoId"
+/** 卡片封面与视频舞台共用的共享边界键；空 id 返回 null，禁用共享动画。 */
+fun videoCardBoundsKey(videoId: String): String? {
+    val trimmed = videoId.trim()
+    return if (trimmed.isEmpty()) null else "video-cover:$trimmed"
+}
 
 @Composable
 private fun VideoCardGrid(

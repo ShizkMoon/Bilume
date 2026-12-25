@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.model.AnimeSubject
@@ -203,9 +203,10 @@ internal fun AnimeDetailEpisodeRow(
         },
         trailingContent = if (loading) {
             {
-                CircularProgressIndicator(
+                BilumeCircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
+                    contentDescription = "正在加载",
                 )
             }
         } else {

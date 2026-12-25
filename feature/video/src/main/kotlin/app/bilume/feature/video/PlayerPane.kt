@@ -60,7 +60,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -144,6 +143,13 @@ import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.BilumeCircularWavyProgressIndicator
+import app.bilume.core.designsystem.PlaybackKeyAction
+import app.bilume.core.designsystem.PlaybackKeyCode
+import app.bilume.core.designsystem.playbackKeyAction
+import app.bilume.core.designsystem.playbackSeekPercentTarget
+import app.bilume.core.designsystem.playbackSeekRelativeTarget
+import app.bilume.core.designsystem.playbackShortcutAction
 import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumePointerSource
 import app.bilume.core.designsystem.LocalPointerSource
@@ -344,7 +350,7 @@ fun VideoPlayerPane(
     fun seekRelative(deltaMs: Long): Boolean {
         val duration = currentPlayerState.durationOrZero(engine.durationMs)
         if (duration <= 0L) return false
-        val target = (engine.currentPositionMs().coerceAtLeast(0L) + deltaMs).coerceIn(0L, duration)
+        val target = playbackSeekRelativeTarget(engine.currentPositionMs(), deltaMs, duration)
         currentResetHide()
         currentActions.onSeek(target)
         return true
@@ -353,19 +359,13 @@ fun VideoPlayerPane(
     fun seekToPercent(percent: Int): Boolean {
         val duration = currentPlayerState.durationOrZero(engine.durationMs)
         if (duration <= 0L) return false
-        val target = (duration * percent / 100L).coerceIn(0L, duration)
+        val target = playbackSeekPercentTarget(percent, duration)
         currentResetHide()
         currentActions.onSeek(target)
         return true
     }
 
     val handlePlaybackKey: (KeyEvent) -> Boolean = { event ->
-        val focusInsideControls = controlsFocusActive
-        val keyIsContextualFocusKey = event.key == Key.Spacebar ||
-            event.key == Key.DirectionLeft ||
-            event.key == Key.DirectionRight ||
-            event.key == Key.DirectionUp ||
-            event.key == Key.DirectionDown
         if (event.type != KeyEventType.KeyDown ||
             currentLocked ||
             inPip ||
@@ -373,15 +373,15 @@ fun VideoPlayerPane(
             showSpeedSheet ||
             showQualitySheet ||
             showSubtitleSheet ||
-            showKeyboardShortcuts ||
-            (focusInsideControls && keyIsContextualFocusKey)
+            showKeyboardShortcuts
         ) {
             false
         } else {
-            val code = event.key.toPlaybackKeyCode()
-            val action = code?.let {
-                playbackKeyAction(it, isRepeat = event.nativeKeyEvent.repeatCount > 0)
-            }
+            val action = playbackShortcutAction(
+                key = event.key,
+                isRepeat = event.nativeKeyEvent.repeatCount > 0,
+                focusInsideControls = controlsFocusActive,
+            )
             if (action != null && !currentControlsVisible) {
                 // Hardware-key playback input reveals chrome first; Tab can then enter the controls.
                 currentOnControlsVisibleChange(true)
@@ -954,7 +954,7 @@ fun VideoPlayerPane(
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else if (isBuffering) {
-                CircularWavyProgressIndicator(
+                BilumeCircularWavyProgressIndicator(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(48.dp),
@@ -2542,30 +2542,6 @@ private fun TimelineMarksTrack(
             drawRect(color = color, topLeft = Offset(x, 0f), size = Size(markWidth, height))
         }
     }
-}
-
-private fun Key.toPlaybackKeyCode(): PlaybackKeyCode? = when (this) {
-    Key.Spacebar -> PlaybackKeyCode.Space
-    Key.K -> PlaybackKeyCode.K
-    Key.A -> PlaybackKeyCode.A
-    Key.D -> PlaybackKeyCode.D
-    Key.J -> PlaybackKeyCode.J
-    Key.L -> PlaybackKeyCode.L
-    Key.DirectionLeft -> PlaybackKeyCode.Left
-    Key.DirectionRight -> PlaybackKeyCode.Right
-    Key.F -> PlaybackKeyCode.F
-    Key.R -> PlaybackKeyCode.R
-    Key.Zero -> PlaybackKeyCode.Digit0
-    Key.One -> PlaybackKeyCode.Digit1
-    Key.Two -> PlaybackKeyCode.Digit2
-    Key.Three -> PlaybackKeyCode.Digit3
-    Key.Four -> PlaybackKeyCode.Digit4
-    Key.Five -> PlaybackKeyCode.Digit5
-    Key.Six -> PlaybackKeyCode.Digit6
-    Key.Seven -> PlaybackKeyCode.Digit7
-    Key.Eight -> PlaybackKeyCode.Digit8
-    Key.Nine -> PlaybackKeyCode.Digit9
-    else -> null
 }
 
 private const val NO_DANMAKU_SEGMENT = -1

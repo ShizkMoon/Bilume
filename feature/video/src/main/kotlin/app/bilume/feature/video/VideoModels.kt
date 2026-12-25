@@ -69,6 +69,10 @@ fun useTwoPaneMediaLayout(widthDp: Float, heightDp: Float): Boolean {
     }
 }
 
+/** 独立评论区是否使用宽屏侧栏；宽度来自内容宽度，不用窗口宽度。 */
+fun commentThreadUsesWidePane(contentWidthDp: Float, heightDp: Float): Boolean =
+    useTwoPaneMediaLayout(widthDp = contentWidthDp, heightDp = heightDp)
+
 /** 清晰度菜单项。 */
 @Immutable
 data class QualityOption(

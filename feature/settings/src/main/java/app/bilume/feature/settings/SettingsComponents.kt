@@ -156,14 +156,20 @@ internal fun Modifier.settingsRowFrame(): Modifier = this
 @Composable
 private fun SettingsRow(
     modifier: Modifier = Modifier,
+    interactionModifier: Modifier = Modifier,
     leadingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Row(
         modifier = modifier
-            .settingsRowFrame()
-            .bilumeFocusBorder(MaterialTheme.shapes.small),
+            .bilumeFocusBorder(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primary,
+                width = 2.dp,
+            )
+            .then(interactionModifier)
+            .settingsRowFrame(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
     ) {
@@ -204,7 +210,8 @@ internal fun SettingsSwitchItem(
     enabled: Boolean = true,
 ) {
     SettingsRow(
-        modifier = modifier.toggleable(
+        modifier = modifier,
+        interactionModifier = Modifier.toggleable(
             value = checked,
             enabled = enabled,
             role = Role.Switch,
@@ -244,7 +251,8 @@ internal fun SettingsActionItem(
     enabled: Boolean = true,
 ) {
     SettingsRow(
-        modifier = modifier.clickable(
+        modifier = modifier,
+        interactionModifier = Modifier.clickable(
             enabled = enabled,
             role = Role.Button,
             onClick = onClick,

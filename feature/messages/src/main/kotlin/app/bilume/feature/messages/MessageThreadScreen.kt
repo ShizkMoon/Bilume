@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +79,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.auth.AuthState
 import app.bilume.core.data.message.MessageRepository
+import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeIcon
@@ -433,7 +433,7 @@ private fun MessageComposer(
                         },
                 ) {
                     if (state.isSending) {
-                        CircularProgressIndicator(
+                        BilumeCircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             strokeWidth = 2.dp,
@@ -535,7 +535,7 @@ private fun OlderMessagesHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
                 ) {
-                    CircularProgressIndicator(
+                    BilumeCircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         strokeWidth = 2.dp,
@@ -1001,7 +1001,7 @@ private fun SendStateFooter(
         MessageState.Sending -> {
             Spacer(Modifier.height(BilumeSpacing.FineGap))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
+                BilumeCircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     strokeWidth = 2.dp,

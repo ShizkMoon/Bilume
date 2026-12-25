@@ -7,8 +7,8 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import android.view.View
 import android.util.Rational
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -395,7 +395,8 @@ fun VideoScreen(
 
     // Only a real overlay state enables interception. When none exists the platform owns back and
     // can show/cancel the predictive page preview.
-    BackHandler(enabled = !inPip && (locked || isFullscreen)) {
+    PredictiveBackHandler(enabled = !inPip && (locked || isFullscreen)) { progress ->
+        progress.collect { }
         if (locked) {
             locked = false
         } else {
@@ -481,8 +482,13 @@ fun VideoScreen(
                         alpha = 1f - fullscreenProgress.value
                     },
                 ) {
+                    val boundsKey = videoCardBoundsKey(route.bvid)
                     VideoStageBackdrop(
-                        modifier = Modifier.bilumeSharedBounds(videoCardBoundsKey(route.bvid)),
+                        modifier = if (boundsKey != null) {
+                            Modifier.bilumeSharedBounds(boundsKey)
+                        } else {
+                            Modifier
+                        },
                     )
                 }
             },
@@ -989,7 +995,7 @@ private fun VideoCommentOverlayHost(
             onRootDislike = { comment -> viewModel.toggleCommentDislike(comment) },
             onLogin = onLogin,
             upAuthorMid = uiState.detail?.up?.mid,
-            isWide = false,
+            isWide = isWide,
         )
     }
 }

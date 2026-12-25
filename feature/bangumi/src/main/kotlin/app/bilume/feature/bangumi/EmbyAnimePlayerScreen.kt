@@ -1,6 +1,7 @@
 package app.bilume.feature.bangumi
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,9 +39,11 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.EmbyPlayRequest
+import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.bilumeInitialFocus
 
 /**
  * Emby 直接播放页：先向仓库取得流地址与认证头，再交给 [AnimePlayerScreen] 的直链模式播放。
@@ -62,6 +68,7 @@ fun EmbyAnimePlayerScreen(
     var request by remember(episodeExternalId, container) { mutableStateOf<EmbyPlayRequest?>(null) }
     var loading by remember(episodeExternalId, container) { mutableStateOf(true) }
     var errorMessage by remember(episodeExternalId, container) { mutableStateOf<String?>(null) }
+    val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(episodeExternalId, container, retryKey) {
         loading = true
@@ -104,7 +111,10 @@ fun EmbyAnimePlayerScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BilumeFixedColors.PlayerBackground),
+            .background(BilumeFixedColors.PlayerBackground)
+            .bilumeInitialFocus(focusRequester)
+            .semantics { contentDescription = "播放器" }
+            .focusable(),
     ) {
         Row(
             modifier = Modifier
@@ -141,10 +151,12 @@ fun EmbyAnimePlayerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (loading) {
-                CircularProgressIndicator(
+                BilumeCircularProgressIndicator(
                     modifier = Modifier.size(36.dp),
                     color = BilumeFixedColors.PlayerChrome,
                     strokeWidth = 2.dp,
+                    contentDescription = "正在准备播放地址",
+                    liveRegion = LiveRegionMode.Polite,
                 )
                 Spacer(Modifier.height(20.dp))
                 Text(

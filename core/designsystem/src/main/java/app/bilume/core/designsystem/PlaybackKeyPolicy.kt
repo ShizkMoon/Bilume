@@ -1,4 +1,7 @@
-package app.bilume.feature.video
+
+package app.bilume.core.designsystem
+
+import androidx.compose.ui.input.key.Key
 
 /** 播放器键盘快捷键的抽象键码，不依赖 Compose 或 Android Key，便于 JVM 单测。 */
 enum class PlaybackKeyCode {
@@ -76,4 +79,57 @@ private fun PlaybackKeyAction.isToggleAction(): Boolean = when (this) {
     PlaybackKeyAction.Replay,
     -> true
     else -> false
+}
+
+/** 将 Compose 按键解析为播放动作；焦点在控件内时让 Space 和方向键交给控件自身。 */
+fun playbackShortcutAction(
+    key: Key,
+    isRepeat: Boolean = false,
+    focusInsideControls: Boolean = false,
+): PlaybackKeyAction? {
+    val contextual = key == Key.Spacebar ||
+        key == Key.DirectionLeft ||
+        key == Key.DirectionRight ||
+        key == Key.DirectionUp ||
+        key == Key.DirectionDown
+    if (focusInsideControls && contextual) return null
+    val code = key.toBilumePlaybackKeyCode() ?: return null
+    return playbackKeyAction(code, isRepeat = isRepeat)
+}
+
+/** 相对快进快退的目标位置，限制在 [0, durationMs]。 */
+fun playbackSeekRelativeTarget(positionMs: Long, deltaMs: Long, durationMs: Long): Long {
+    if (durationMs <= 0L) return positionMs.coerceAtLeast(0L)
+    return (positionMs.coerceAtLeast(0L) + deltaMs).coerceIn(0L, durationMs)
+}
+
+/** 按百分比跳转的目标位置，限制在 [0, durationMs]。 */
+fun playbackSeekPercentTarget(percent: Int, durationMs: Long): Long {
+    if (durationMs <= 0L) return 0L
+    return (durationMs * percent.coerceIn(0, 100) / 100L).coerceIn(0L, durationMs)
+}
+
+/** 将 Compose 按键映射为播放器抽象键码；未定义的按键返回 null。 */
+fun Key.toBilumePlaybackKeyCode(): PlaybackKeyCode? = when (this) {
+    Key.Spacebar -> PlaybackKeyCode.Space
+    Key.K -> PlaybackKeyCode.K
+    Key.A -> PlaybackKeyCode.A
+    Key.D -> PlaybackKeyCode.D
+    Key.J -> PlaybackKeyCode.J
+    Key.L -> PlaybackKeyCode.L
+    Key.DirectionLeft -> PlaybackKeyCode.Left
+    Key.DirectionRight -> PlaybackKeyCode.Right
+    Key.F -> PlaybackKeyCode.F
+    Key.R -> PlaybackKeyCode.R
+    Key.Zero -> PlaybackKeyCode.Digit0
+    Key.One -> PlaybackKeyCode.Digit1
+    Key.Two -> PlaybackKeyCode.Digit2
+    Key.Three -> PlaybackKeyCode.Digit3
+    Key.Four -> PlaybackKeyCode.Digit4
+    Key.Five -> PlaybackKeyCode.Digit5
+    Key.Six -> PlaybackKeyCode.Digit6
+    Key.Seven -> PlaybackKeyCode.Digit7
+    Key.Eight -> PlaybackKeyCode.Digit8
+    Key.Nine -> PlaybackKeyCode.Digit9
+    else -> null
 }

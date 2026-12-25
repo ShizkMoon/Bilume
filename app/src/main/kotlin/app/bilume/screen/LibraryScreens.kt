@@ -8,8 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
+import app.bilume.core.designsystem.BilumeWavyLinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,7 +30,6 @@ import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTopAppBar
-import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
 import app.bilume.core.model.WatchLaterItem
@@ -394,21 +392,12 @@ private fun LibraryRow(
             )
         }
         if (progress != null) {
-            val reduceMotion = rememberReduceMotion()
-            val progressModifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-            if (reduceMotion) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = progressModifier,
-                )
-            } else {
-                LinearWavyProgressIndicator(
-                    progress = { progress },
-                    modifier = progressModifier,
-                )
-            }
+            BilumeWavyLinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
         }
     }
 }

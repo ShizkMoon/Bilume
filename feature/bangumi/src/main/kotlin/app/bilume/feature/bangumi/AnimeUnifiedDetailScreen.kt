@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -52,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
+import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeSnackbarHost
@@ -567,7 +567,11 @@ private fun UnifiedEpisodeRow(
         },
         trailingContent = {
             if (loading) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                BilumeCircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    contentDescription = "正在加载",
+                )
             } else {
                 Icon(
                     imageVector = BilumeIcons.PlayArrow,

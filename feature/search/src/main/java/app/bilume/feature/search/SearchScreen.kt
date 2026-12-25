@@ -2,7 +2,7 @@
 
 package app.bilume.feature.search
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -97,6 +97,7 @@ import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.BilumeWidthTokens
 import app.bilume.core.designsystem.bilumeContentWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.rememberSkeletonVisible
@@ -157,7 +158,8 @@ fun SearchScreen(
     }
 
     // 仅在软键盘可见时拦截返回键；键盘收起后交给导航处理，避免在 Predictive Back 下无条件拦截。
-    BackHandler(enabled = imeVisible.value) {
+    PredictiveBackHandler(enabled = imeVisible.value) { progress ->
+        progress.collect { }
         focusManager.clearFocus()
         keyboard?.hide()
     }
@@ -468,6 +470,7 @@ private fun HistoryRow(
             .fillMaxWidth()
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.large)
+            .bilumeFocusBorder(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         leadingContent = {
             BilumeIcon(
@@ -887,6 +890,7 @@ private fun UserRow(
         modifier = modifier
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.large)
+            .bilumeFocusBorder(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         leadingContent = {
             UserAvatar(

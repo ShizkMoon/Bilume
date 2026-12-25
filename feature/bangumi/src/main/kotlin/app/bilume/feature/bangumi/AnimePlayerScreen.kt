@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -53,10 +53,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -75,10 +83,17 @@ import app.bilume.core.danmaku.ui.rememberDanmakuSession
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.DanmakuCandidate
 import app.bilume.core.data.anime.EmbyPlayRequest
+import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.PlaybackKeyAction
 import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.bilumeInitialFocus
+import app.bilume.core.designsystem.playbackSeekPercentTarget
+import app.bilume.core.designsystem.playbackSeekRelativeTarget
+import app.bilume.core.designsystem.playbackShortcutAction
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlaybackContentKeys
 import app.bilume.core.player.PlaybackSessionControl
@@ -167,6 +182,8 @@ fun AnimePlayerScreen(
     var danmakuEnabled by remember { mutableStateOf(true) }
     var speed by remember { mutableFloatStateOf(1f) }
     var controlsVisible by remember { mutableStateOf(true) }
+    var controlsFocusActive by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
     var interactionTick by remember { mutableIntStateOf(0) }
     var isDragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableStateOf<Float?>(null) }
@@ -183,6 +200,8 @@ fun AnimePlayerScreen(
     }.coerceAtLeast(0L)
     val latestDurationMs = rememberUpdatedState(playbackDurationMs)
     val latestSpeed = rememberUpdatedState(speed)
+    val currentControlsVisible by rememberUpdatedState(controlsVisible)
+    val currentPlayerState by rememberUpdatedState(playerState)
 
     var artworkUri by remember(subjectId, pageUrl, directMedia?.url) { mutableStateOf<String?>(null) }
     val displayTitle = remember(subjectTitle, episodeLabel, chapterTitle) {
@@ -381,10 +400,102 @@ fun AnimePlayerScreen(
         interactionTick++
     }
 
+    val togglePlay: () -> Unit = {
+        showControlsAndInteract()
+        when (val current = currentPlayerState) {
+            is PlayerState.Ready -> if (current.playWhenReady) engine.pause() else engine.play()
+            is PlayerState.Ended -> {
+                engine.seekTo(0L)
+                engine.play()
+            }
+
+            else -> Unit
+        }
+    }
+
+    fun playbackDurationMs(): Long = when (val current = currentPlayerState) {
+        is PlayerState.Ready -> current.durationMs
+        is PlayerState.Ended -> current.durationMs
+        else -> engine.durationMs
+    }.coerceAtLeast(0L)
+
+    fun seekRelative(deltaMs: Long): Boolean {
+        val duration = playbackDurationMs()
+        if (duration <= 0L) return false
+        engine.seekTo(playbackSeekRelativeTarget(engine.currentPositionMs(), deltaMs, duration))
+        showControlsAndInteract()
+        return true
+    }
+
+    fun seekToPercent(percent: Int): Boolean {
+        val duration = playbackDurationMs()
+        if (duration <= 0L) return false
+        engine.seekTo(playbackSeekPercentTarget(percent, duration))
+        showControlsAndInteract()
+        return true
+    }
+
+    val handlePlaybackKey: (KeyEvent) -> Boolean = { event ->
+        if (event.type != KeyEventType.KeyDown ||
+            resolvedUrl == null ||
+            currentPlayerState is PlayerState.Error
+        ) {
+            false
+        } else {
+            val action = playbackShortcutAction(
+                key = event.key,
+                isRepeat = event.nativeKeyEvent.repeatCount > 0,
+                focusInsideControls = controlsFocusActive,
+            )
+            if (action != null && !currentControlsVisible) {
+                showControlsAndInteract()
+            }
+            when (action) {
+                null -> false
+                PlaybackKeyAction.TogglePlayPause -> {
+                    togglePlay()
+                    true
+                }
+                PlaybackKeyAction.SeekBackward5s -> seekRelative(-5_000L)
+                PlaybackKeyAction.SeekForward5s -> seekRelative(5_000L)
+                PlaybackKeyAction.SeekBackward10s -> seekRelative(-10_000L)
+                PlaybackKeyAction.SeekForward10s -> seekRelative(10_000L)
+                PlaybackKeyAction.ToggleFullscreen -> false
+                PlaybackKeyAction.Replay -> {
+                    engine.seekTo(0L)
+                    val current = currentPlayerState
+                    if (current is PlayerState.Ready && !current.playWhenReady) engine.play()
+                    if (current is PlayerState.Ended) engine.play()
+                    showControlsAndInteract()
+                    true
+                }
+                is PlaybackKeyAction.SeekPercent -> seekToPercent(action.percent)
+            }
+        }
+    }
+
+    LaunchedEffect(controlsVisible, controlsFocusActive) {
+        if (!controlsVisible && controlsFocusActive) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // The player root may be unavailable while the route is leaving.
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BilumeFixedColors.PlayerBackground),
+            .background(BilumeFixedColors.PlayerBackground)
+            .bilumeInitialFocus(focusRequester)
+            .onPreviewKeyEvent { event -> handlePlaybackKey(event) }
+            .semantics { contentDescription = "播放器" }
+            .bilumeFocusBorder(MaterialTheme.shapes.small)
+            .onFocusChanged { focusState ->
+                controlsFocusActive = focusState.hasFocus && !focusState.isFocused
+            }
+            .focusable(),
     ) {
         val url = resolvedUrl
         if (url == null) {
@@ -435,19 +546,6 @@ fun AnimePlayerScreen(
                 if (!shouldAutoHide) return@LaunchedEffect
                 delay(CONTROLS_AUTO_HIDE_MS)
                 controlsVisible = false
-            }
-
-            val togglePlay: () -> Unit = {
-                showControlsAndInteract()
-                when (val current = playerState) {
-                    is PlayerState.Ready -> if (current.playWhenReady) engine.pause() else engine.play()
-                    is PlayerState.Ended -> {
-                        engine.seekTo(0L)
-                        engine.play()
-                    }
-
-                    else -> Unit
-                }
             }
 
             val cycleSpeed: () -> Unit = {
@@ -515,12 +613,14 @@ fun AnimePlayerScreen(
             )
 
             if (isBuffering && !showPlaybackError) {
-                CircularProgressIndicator(
+                BilumeCircularProgressIndicator(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(32.dp),
                     color = BilumeFixedColors.PlayerChrome,
                     strokeWidth = 2.dp,
+                    contentDescription = "正在缓冲",
+                    liveRegion = LiveRegionMode.Polite,
                 )
             }
 
@@ -534,8 +634,8 @@ fun AnimePlayerScreen(
             } else {
                 AnimatedVisibility(
                     visible = controlsVisible,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    enter = fadeIn(BilumeMotion.effectsFast()),
+                    exit = fadeOut(BilumeMotion.effectsFast()),
                     modifier = Modifier.matchParentSize(),
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -728,10 +828,12 @@ private fun AnimeParseStateOverlay(
                     .padding(horizontal = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CircularProgressIndicator(
+                BilumeCircularProgressIndicator(
                     modifier = Modifier.size(36.dp),
                     color = BilumeFixedColors.PlayerChrome,
                     strokeWidth = 2.dp,
+                    contentDescription = "正在解析播放地址",
+                    liveRegion = LiveRegionMode.Polite,
                 )
                 Spacer(Modifier.height(20.dp))
                 Text(

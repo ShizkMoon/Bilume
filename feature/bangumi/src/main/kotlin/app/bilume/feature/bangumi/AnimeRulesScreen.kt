@@ -26,7 +26,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +63,7 @@ import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.AnimeRule
 import app.bilume.core.data.anime.DandanplaySourceConfigSummary
 import app.bilume.core.data.anime.EmbySourceConfigSummary
+import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumePaneSheet
@@ -742,10 +742,11 @@ private fun ImportRuleSheet(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     if (importing) {
-                        CircularProgressIndicator(
+                        BilumeCircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = LocalContentColor.current,
+                            contentDescription = "正在导入规则",
                         )
                         Spacer(Modifier.width(8.dp))
                         Text("导入中")

@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.designsystem.BilumeLinearProgressIndicator
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeIconButton
@@ -407,7 +407,7 @@ private fun OfflineDownloadRow(
             record.status == DownloadStatus.Queued ||
             record.status == DownloadStatus.Paused
         ) {
-            LinearProgressIndicator(
+            BilumeLinearProgressIndicator(
                 progress = { record.percent / 100f },
                 modifier = Modifier
                     .fillMaxWidth()

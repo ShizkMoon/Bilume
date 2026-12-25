@@ -2,7 +2,7 @@
 
 package app.bilume.feature.profile
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,9 +52,11 @@ import app.bilume.core.common.formatRelativeTime
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeLinearProgressIndicator
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.FavoriteFolder
 import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
@@ -166,7 +167,8 @@ private fun FavoritesTabContent(
 ) {
     val nowSec = remember { System.currentTimeMillis() / 1_000L }
     val selectedFolder = favorites.selectedFolder
-    BackHandler(enabled = shouldHandleFavoriteFolderBack(selectedFolder)) {
+    PredictiveBackHandler(enabled = shouldHandleFavoriteFolderBack(selectedFolder)) { progress ->
+        progress.collect { }
         actions.onFolderBack()
     }
     if (selectedFolder == null) {
@@ -591,7 +593,10 @@ internal fun LoadMoreItem(
         contentAlignment = Alignment.Center,
     ) {
         if (isLoading) {
-            BilumeLoading()
+            BilumeLoading(
+                contentDescription = "正在加载更多",
+                liveRegion = LiveRegionMode.Polite,
+            )
         } else {
             TextButton(
                 onClick = onLoadMore,
@@ -619,6 +624,7 @@ private fun HistoryRow(
             .fillMaxWidth()
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.large)
+            .bilumeFocusBorder(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         leadingContent = {
             ProfileCover(
@@ -695,6 +701,7 @@ private fun FavoriteFolderRow(
             .fillMaxWidth()
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.large)
+            .bilumeFocusBorder(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         headlineContent = {
             Text(
@@ -735,6 +742,7 @@ private fun FavoriteItemRow(
             .fillMaxWidth()
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.large)
+            .bilumeFocusBorder(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         leadingContent = {
             ProfileCover(
@@ -794,6 +802,7 @@ private fun WatchLaterRow(
             .fillMaxWidth()
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.large)
+            .bilumeFocusBorder(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         leadingContent = {
             ProfileCover(
@@ -922,7 +931,7 @@ private fun ProfileCover(
             val progressModifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-            LinearProgressIndicator(
+            BilumeLinearProgressIndicator(
                 progress = { clamped },
                 modifier = progressModifier.height(4.dp),
                 color = MaterialTheme.colorScheme.primary,
