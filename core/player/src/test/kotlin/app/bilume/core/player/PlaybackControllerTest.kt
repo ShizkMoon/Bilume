@@ -401,6 +401,33 @@ class PlaybackControllerTest {
         assertTrue((controller.state.value as PlayerState.Ready).isPlaying)
     }
 
+    @Test
+    fun `adoptExisting reuses an active session without resolving or loading`() = runTest {
+        val engine = FakePlayerEngine()
+        engine.becomeReady(100_000L, playWhenReady = true)
+        engine.emitPosition(42_000L)
+        val resolver = FakeResolver(AppResult.Success(ResolvedPlayback(PlayableMedia.Unavailable(AppError.Timeout))))
+        val history = FakeHistory()
+        val controller = newController(engine, resolver, history, clock = { 0L })
+        val item = PlaybackQueueItem("BV1adopt", 7L, 80, "重连条目")
+
+        controller.adoptExisting(item)
+        advanceUntilIdle()
+
+        assertEquals(item, controller.currentItem.value)
+        assertEquals(PlayerState.Ready(100_000L, true, true, false, 1f), controller.state.value)
+        assertTrue(controller.isPlaying.value)
+        assertEquals(0, resolver.calls)
+        assertEquals(0, engine.loadCount)
+
+        controller.pause()
+        advanceUntilIdle()
+
+        assertEquals(0, engine.loadCount)
+        assertTrue(history.reports.any { it.first == "BV1adopt" && it.second == 42_000L })
+        controller.release()
+    }
+
     private fun TestScope.newController(
         engine: PlayerEngine,
         resolver: PlaybackMediaResolver,

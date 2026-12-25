@@ -23,6 +23,9 @@ import app.bilume.core.player.PlaybackMediaResolver
 import app.bilume.core.player.PlaybackQueueItem
 import app.bilume.core.player.PlaybackQueueSource
 import app.bilume.core.player.PlaybackRequest
+import app.bilume.core.player.PlaybackSessionControl
+import app.bilume.core.player.PlaybackSessionMetadata
+import app.bilume.core.player.PlaybackSessionSnapshot
 import app.bilume.core.player.PlayerEngine
 import app.bilume.core.player.PlayerState
 import app.bilume.core.player.ResolvedPlayback
@@ -105,7 +108,7 @@ fun testComment(
     rawType = null,
 )
 
-class FakePlayerEngine : PlayerEngine {
+class FakePlayerEngine : PlayerEngine, PlaybackSessionControl {
     data class LoadCall(
         val media: PlayableMedia,
         val startPositionMs: Long,
@@ -119,6 +122,12 @@ class FakePlayerEngine : PlayerEngine {
     val speedCalls = mutableListOf<Float>()
     val volumeCalls = mutableListOf<Float>()
     var releaseCalls: Int = 0
+    var adoptCalls: Int = 0
+    var stopCalls: Int = 0
+    var preserveStateOnRelease: Boolean = false
+    val metadataUpdates = mutableListOf<PlaybackSessionMetadata>()
+    val sessionSnapshotState = MutableStateFlow(PlaybackSessionSnapshot())
+    override val sessionSnapshot: StateFlow<PlaybackSessionSnapshot> = sessionSnapshotState
 
     private val _state = MutableStateFlow<PlayerState>(PlayerState.Idle)
     override val state: StateFlow<PlayerState> = _state
@@ -165,8 +174,21 @@ class FakePlayerEngine : PlayerEngine {
 
     override fun release() {
         releaseCalls++
+        if (preserveStateOnRelease) return
         _isPlaying.value = false
         _state.value = PlayerState.Released
+    }
+
+    override fun updateSessionMetadata(metadata: PlaybackSessionMetadata) {
+        metadataUpdates += metadata
+    }
+
+    override fun adoptSession() {
+        adoptCalls++
+    }
+
+    override fun stopSession() {
+        stopCalls++
     }
 
     fun emitReady(

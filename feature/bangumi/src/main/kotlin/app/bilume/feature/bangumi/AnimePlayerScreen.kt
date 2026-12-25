@@ -64,7 +64,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bilume.core.common.AppResult
@@ -80,6 +79,12 @@ import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.player.PlayableMedia
+import app.bilume.core.player.PlaybackContentKeys
+import app.bilume.core.player.PlaybackSessionControl
+import app.bilume.core.player.PlaybackSessionMetadata
+import app.bilume.core.player.PlaybackSessionRestoreDecision
+import app.bilume.core.player.PlaybackSessionRestorePolicy
 import app.bilume.core.player.PlayerEngine
 import app.bilume.core.player.PlayerState
 import app.bilume.core.player.media3.BilumeVideoSurface
@@ -169,7 +174,6 @@ fun AnimePlayerScreen(
         mutableStateOf(0L)
     }
     val isDirect = directMedia != null
-    val hasResolvedMedia = rememberUpdatedState(resolvedUrl != null)
 
     val danmakuDisplayEnabled = danmakuEnabled && danmakuConfig.enabled
     val playbackDurationMs = when (val state = playerState) {
@@ -180,8 +184,75 @@ fun AnimePlayerScreen(
     val latestDurationMs = rememberUpdatedState(playbackDurationMs)
     val latestSpeed = rememberUpdatedState(speed)
 
+    var artworkUri by remember(subjectId, pageUrl, directMedia?.url) { mutableStateOf<String?>(null) }
     val displayTitle = remember(subjectTitle, episodeLabel, chapterTitle) {
         playerTitle(subjectTitle = subjectTitle, episodeLabel = episodeLabel, chapterTitle = chapterTitle)
+    }
+    LaunchedEffect(subjectId, directMedia?.url, pageUrl) {
+        val url = artworkUri
+        if (directMedia == null && subjectId > 0L && url.isNullOrBlank()) {
+            val detail = try {
+                repository.subjectDetail(subjectId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+            if (detail is AppResult.Success) {
+                artworkUri = detail.value.subject.coverUrl.takeIf { it.isNotBlank() }
+            }
+        }
+    }
+    val sessionMetadata = remember(
+        subjectTitle,
+        episodeLabel,
+        ruleName,
+        chapterTitle,
+        pageUrl,
+        directMedia?.url,
+        artworkUri,
+    ) {
+        PlaybackSessionMetadata(
+            contentKey = PlaybackContentKeys.anime(
+                subjectId = subjectId,
+                episodeLabel = episodeLabel,
+                pageUrl = pageUrl.ifBlank { directMedia?.url.orEmpty() },
+            ),
+            title = subjectTitle.ifBlank { displayTitle },
+            subtitle = listOf(episodeLabel, ruleName, chapterTitle)
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(" · "),
+            artworkUri = artworkUri,
+        )
+    }
+    val loadSessionMedia: (PlayableMedia, Long, Boolean, Boolean) -> Unit = { media, start, playWhenReady, forceFresh ->
+        val control = engine as? PlaybackSessionControl
+        control?.updateSessionMetadata(sessionMetadata)
+        val snapshot = control?.sessionSnapshot?.value
+        val adopt = !forceFresh &&
+            control != null &&
+            snapshot != null &&
+            PlaybackSessionRestorePolicy.decide(snapshot, sessionMetadata.contentKey) ==
+            PlaybackSessionRestoreDecision.AdoptExisting
+        if (adopt) {
+            control.adoptSession()
+            (snapshot?.state as? PlayerState.Ready)?.let { restored ->
+                speed = restored.speed
+            }
+        } else {
+            engine.setSpeed(speed)
+            engine.load(media, start, playWhenReady)
+        }
+    }
+    val stopPlaybackAndBack: () -> Unit = {
+        (engine as? PlaybackSessionControl)?.stopSession()
+        onBack()
+    }
+
+    LaunchedEffect(sessionMetadata) {
+        (engine as? PlaybackSessionControl)?.updateSessionMetadata(sessionMetadata)
     }
 
     LaunchedEffect(danmakuConfig) {
@@ -195,26 +266,16 @@ fun AnimePlayerScreen(
         onDispose { PlayerKeepScreenOn.update(view, keepScreenOnOwner, false) }
     }
 
-    DisposableEffect(engine) {
-        onDispose { engine.release() }
-    }
-
-    DisposableEffect(lifecycleOwner, engine) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                if (hasResolvedMedia.value) {
-                    val state = engine.state.value
-                    if (state is PlayerState.Ready || state is PlayerState.Preparing) {
-                        resumePositionMs = engine.currentPositionMs().coerceAtLeast(0L)
-                    }
-                }
-                if (context.findActivity()?.isChangingConfigurations != true) {
-                    engine.pause()
-                }
+    DisposableEffect(engine, lifecycleOwner) {
+        onDispose {
+            val activity = context.findActivity()
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                activity?.isChangingConfigurations != true
+            ) {
+                (engine as? PlaybackSessionControl)?.stopSession()
             }
+            engine.release()
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(subjectTitle, episodeLabel) {
@@ -281,8 +342,7 @@ fun AnimePlayerScreen(
         val startPositionMs = resumePositionMs.coerceAtLeast(0L)
         val playWhenReady = startPositionMs == 0L &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        engine.setSpeed(speed)
-        engine.load(resolveEmbyMedia(media), startPositionMs, playWhenReady)
+        loadSessionMedia(resolveEmbyMedia(media), startPositionMs, playWhenReady, false)
     }
 
     val retryParse: () -> Unit = {
@@ -307,8 +367,7 @@ fun AnimePlayerScreen(
         val startPositionMs = resumePositionMs.coerceAtLeast(0L)
         val playWhenReady = startPositionMs == 0L &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        engine.setSpeed(speed)
-        engine.load(resolveMedia(url, headers), startPositionMs, playWhenReady)
+        loadSessionMedia(resolveMedia(url, headers), startPositionMs, playWhenReady, false)
     }
 
     val onSnifferTimeout: () -> Unit = {
@@ -334,7 +393,7 @@ fun AnimePlayerScreen(
                 ruleName = ruleName,
                 pageUrl = pageUrl,
                 failed = parseFailed,
-                onBack = onBack,
+                onBack = stopPlaybackAndBack,
                 onRetry = retryParse,
                 modifier = Modifier.matchParentSize(),
             )
@@ -407,8 +466,7 @@ fun AnimePlayerScreen(
                 val direct = directMedia
                 if (direct != null) {
                     resumePositionMs = 0L
-                    engine.setSpeed(speed)
-                    engine.load(resolveEmbyMedia(direct), 0L, true)
+                    loadSessionMedia(resolveEmbyMedia(direct), 0L, true, true)
                     controlsVisible = true
                     interactionTick++
                     danmakuRetryKey++
@@ -416,8 +474,7 @@ fun AnimePlayerScreen(
                     resolvedUrl?.let { currentUrl ->
                         val headers = AnimeStreamUrlDetector.streamHeaders(pageUrl)
                         resumePositionMs = 0L
-                        engine.setSpeed(speed)
-                        engine.load(resolveMedia(currentUrl, headers), 0L, true)
+                        loadSessionMedia(resolveMedia(currentUrl, headers), 0L, true, true)
                         controlsVisible = true
                         interactionTick++
                         danmakuRetryKey++
@@ -507,7 +564,7 @@ fun AnimePlayerScreen(
                         AnimePlayerTopChrome(
                             title = displayTitle,
                             ruleName = ruleName,
-                            onBack = onBack,
+                            onBack = stopPlaybackAndBack,
                             modifier = Modifier.align(Alignment.TopCenter),
                         )
                         AnimePlayerControls(

@@ -147,6 +147,29 @@ class PlaybackController(
         launchLoad(item, startPositionMsOverride = engine.currentPositionMs().coerceAtLeast(0L))
     }
 
+    /**
+     * 接管后台会话中已经在播放的条目：不重新解析或加载，直接同步控制器状态与进度节流。
+     */
+    fun adoptExisting(item: PlaybackQueueItem) {
+        loadJob?.cancel()
+        loadJob = null
+        released = false
+        autoRetryUsed = false
+        _currentItem.value = item
+        val engineState = engine.state.value
+        _state.value = engineState
+        activeMedia = null
+        activeDurationMs = engine.durationMs
+        if (engineState is PlayerState.Ready) {
+            desiredPlayWhenReady = engineState.playWhenReady
+            speed = engineState.speed
+        } else {
+            desiredPlayWhenReady = false
+        }
+        progressThrottle.reset()
+        progressThrottle.markReported(clock(), engine.currentPositionMs().coerceAtLeast(0L))
+    }
+
     /** 立即补报当前进度并释放引擎。 */
     fun release() {
         if (released) return

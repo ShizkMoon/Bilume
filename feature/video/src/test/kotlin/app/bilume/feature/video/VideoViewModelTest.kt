@@ -22,12 +22,14 @@ import app.bilume.core.danmaku.DanmakuMode
 import app.bilume.core.danmaku.DanmakuProtocolConfig
 import app.bilume.core.navigation.VideoRoute
 import app.bilume.core.player.PlayableMedia
+import app.bilume.core.player.PlaybackSessionSnapshot
 import app.bilume.core.player.PlayerState
 import app.bilume.core.player.ResolvedPlayback
 import app.bilume.core.player.SubtitleTrack
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.TimelineMarkKind
 import app.bilume.core.player.TimelineMarkSource
+import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoSummary
 import app.bilume.core.model.WatchLaterItem
 import kotlinx.coroutines.CompletableDeferred
@@ -631,6 +633,54 @@ class VideoViewModelTest {
             advanceUntilIdle()
             assertTrue(vm.playerState.value.isPlayingState())
             assertEquals(loadsAfterEnter, second.loaded.size)
+        }
+
+    @Test
+    fun `playback metadata is published and returning to an active session adopts it`() =
+        runTest(mainRule.dispatcher) {
+            val engine = FakePlayerEngine()
+            val h = VideoTestHarness(engine = engine)
+            val detailHandler: suspend (String, Boolean) -> AppResult<VideoDetail> = { bvid, _ ->
+                AppResult.Success(testDetail(bvid = bvid).copy(coverUrl = "https://i0.hdslb.com/cover.jpg"))
+            }
+            h.detailSource.handler = detailHandler
+            val first = createViewModel(h)
+            advanceUntilIdle()
+            engine.emitReady(durationMs = 600_000L)
+            engine.emitPosition(30_000L)
+            advanceUntilIdle()
+
+            val metadata = engine.metadataUpdates.last()
+            assertEquals("video:BV1test00001:1001", metadata.contentKey)
+            assertEquals("测试视频", metadata.title)
+            assertEquals("测试UP · P1 第一集", metadata.subtitle)
+            assertEquals("https://i0.hdslb.com/cover.jpg", metadata.artworkUri)
+            assertEquals(1, engine.loaded.size)
+
+            engine.preserveStateOnRelease = true
+            engine.sessionSnapshotState.value = PlaybackSessionSnapshot(
+                hasMedia = true,
+                contentKey = metadata.contentKey,
+                title = metadata.title,
+                subtitle = metadata.subtitle,
+                artworkUri = metadata.artworkUri,
+                positionMs = 30_000L,
+                durationMs = 600_000L,
+                state = engine.state.value,
+                speed = 1f,
+                playWhenReady = true,
+            )
+            releaseViewModel(first)
+
+            val secondHarness = VideoTestHarness(engine = engine)
+            secondHarness.detailSource.handler = detailHandler
+            val second = createViewModel(secondHarness)
+            advanceUntilIdle()
+
+            assertEquals(1, engine.loaded.size)
+            assertEquals(1, engine.adoptCalls)
+            assertTrue(second.playerState.value is PlayerState.Ready)
+            assertEquals(30_000L, second.positionMs.value)
         }
 
     @Test

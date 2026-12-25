@@ -21,7 +21,7 @@ import app.bilume.core.network.CommentSort
 import app.bilume.core.player.media3.Media3CdnClientProvider
 import app.bilume.core.player.media3.Media3PlayerConfig
 import app.bilume.feature.video.CursorVideoCommentPager
-import app.bilume.feature.video.Media3VideoPlayerFactory
+import app.bilume.feature.video.SessionVideoPlayerFactory
 import app.bilume.feature.video.VideoCommentPagerFactory
 import app.bilume.feature.video.VideoCommentSort
 import app.bilume.feature.video.VideoDependencies
@@ -116,14 +116,9 @@ class AppContainer(context: Context) {
     }
     val network: BiliNetwork by networkDelegate
 
-    // Media3 engines on both the video and bangumi pages reuse this shared, unowned CDN client.
+    // Video and bangumi pages share one service-owned ExoPlayer session through reconnecting proxies.
     private val media3PlayerFactoryDelegate = lazy {
-        Media3VideoPlayerFactory(
-            context = appContext,
-            cdnClient = network.cdnClient,
-            config = Media3PlayerConfig(),
-            cacheDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_DIRECTORY_NAME),
-        )
+        SessionVideoPlayerFactory(appContext)
     }
     val media3PlayerFactory: VideoPlayerFactory by media3PlayerFactoryDelegate
 

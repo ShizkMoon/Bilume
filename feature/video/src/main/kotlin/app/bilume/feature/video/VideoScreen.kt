@@ -260,9 +260,7 @@ fun VideoScreen(
                     }
                     if (pipEntering || activity?.isInPictureInPictureMode == true) {
                         inPip = true
-                        return@LifecycleEventObserver
                     }
-                    viewModel.onLeave()
                 }
                 Lifecycle.Event.ON_STOP -> {
                     if (activity?.isChangingConfigurations == true) {
@@ -270,9 +268,7 @@ fun VideoScreen(
                     }
                     if (pipEntering || activity?.isInPictureInPictureMode == true) {
                         inPip = true
-                        return@LifecycleEventObserver
                     }
-                    viewModel.onLeave()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     pipEntering = false

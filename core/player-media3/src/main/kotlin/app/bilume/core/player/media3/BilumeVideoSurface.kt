@@ -5,6 +5,8 @@ package app.bilume.core.player.media3
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
@@ -35,7 +37,13 @@ fun BilumeVideoSurface(
     modifier: Modifier = Modifier,
     surfaceType: BilumeVideoSurfaceType = BilumeVideoSurfaceType.SurfaceView,
 ) {
-    val player = (engine as? Media3PlayerAccess)?.media3PlayerForSurface
+    val observable = engine as? Media3ObservablePlayerAccess
+    val player = if (observable != null) {
+        val surfaceState by observable.media3PlayerSurfaceFlow.collectAsState()
+        surfaceState
+    } else {
+        (engine as? Media3PlayerAccess)?.media3PlayerForSurface
+    }
     if (player == null) {
         Box(modifier)
         return

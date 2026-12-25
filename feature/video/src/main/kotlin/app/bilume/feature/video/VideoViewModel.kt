@@ -27,8 +27,13 @@ import app.bilume.core.model.VideoSummary
 import app.bilume.core.model.WatchLaterItem
 import app.bilume.core.navigation.VideoRoute
 import app.bilume.core.player.DefaultCdnCandidateSelector
+import app.bilume.core.player.PlaybackContentKeys
 import app.bilume.core.player.PlaybackController
 import app.bilume.core.player.PlaybackQueueItem
+import app.bilume.core.player.PlaybackSessionControl
+import app.bilume.core.player.PlaybackSessionMetadata
+import app.bilume.core.player.PlaybackSessionRestoreDecision
+import app.bilume.core.player.PlaybackSessionRestorePolicy
 import app.bilume.core.player.PlayerEngine
 import app.bilume.core.player.PlayerState
 import app.bilume.core.player.SubtitleController
@@ -630,8 +635,51 @@ class VideoViewModel(
             requestedStartPositionMs = startPosition
             return
         }
+        val metadata = playbackMetadata(detail, page)
+        val sessionControl = engine as? PlaybackSessionControl
+        if (sessionControl != null) {
+            sessionControl.updateSessionMetadata(metadata)
+            if (PlaybackSessionRestorePolicy.decide(
+                    sessionControl.sessionSnapshot.value,
+                    metadata.contentKey,
+                ) == PlaybackSessionRestoreDecision.AdoptExisting
+            ) {
+                sessionControl.adoptSession()
+                val position = engine.currentPositionMs().coerceAtLeast(0L)
+                desiredItem = item
+                requestedStartPositionMs = position
+                lastDanmakuDurationMs = durationMs
+                controller.adoptExisting(item)
+                startDanmakuForCid(cid, durationMs, startPositionMs = position)
+                return
+            }
+        }
         loadItem(item, playWhenReady = _uiState.value.autoplay, startPositionMs = startPosition)
         startDanmakuForCid(cid, durationMs)
+    }
+
+    private fun playbackMetadata(detail: VideoDetail, page: VideoPage): PlaybackSessionMetadata {
+        val subtitleParts = buildList {
+            if (detail.up.name.isNotBlank()) add(detail.up.name)
+            if (detail.pages.size > 1) {
+                val pageTitlePart = page.title.takeIf { it.isNotBlank() && it != detail.title }
+                add(if (pageTitlePart != null) "P${page.page} $pageTitlePart" else "P${page.page}")
+            }
+        }
+        return PlaybackSessionMetadata(
+            contentKey = PlaybackContentKeys.video(detail.bvid.ifBlank { _uiState.value.bvid }, page.cid),
+            title = detail.title.ifBlank { page.title },
+            subtitle = subtitleParts.joinToString(" · "),
+            artworkUri = detail.coverUrl.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun syncCurrentSessionMetadata(item: PlaybackQueueItem) {
+        val detail = _uiState.value.detail ?: return
+        val page = detail.pages.firstOrNull { it.cid == item.cid }
+            ?: currentPage(detail, _uiState.value)
+            ?: return
+        (engine as? PlaybackSessionControl)?.updateSessionMetadata(playbackMetadata(detail, page))
     }
 
     private fun loadItem(item: PlaybackQueueItem, playWhenReady: Boolean, startPositionMs: Long) {
@@ -639,6 +687,7 @@ class VideoViewModel(
         endedHandled = false
         desiredItem = item
         requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
+        syncCurrentSessionMetadata(item)
         synchronized(positionLock) { autoSkipState = AutoSkipState() }
         val previous = controller.currentItem.value
         if (previous != null && previous.bvid == item.bvid && previous.cid == item.cid) {
@@ -1106,6 +1155,7 @@ class VideoViewModel(
         playerStateJob = null
         subtitleJob = null
         positionCollectorJob = null
+        (engine as? PlaybackSessionControl)?.stopSession()
         controller.release()
         _playerState.value = PlayerState.Released
         _positionMs.value = position

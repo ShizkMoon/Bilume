@@ -28,16 +28,13 @@ import app.bilume.core.player.PlayerEngine
 import app.bilume.core.player.SubtitleCue
 import app.bilume.core.player.SubtitleParser
 import app.bilume.core.player.TimelineMark
-import app.bilume.core.network.CdnClient
-import app.bilume.core.player.media3.Media3PlayerConfig
-import app.bilume.core.player.media3.Media3PlayerEngineFactory
+import app.bilume.core.player.media3.PlaybackSessionPlayerEngineFactory
 import app.bilume.core.common.CursorPager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -47,23 +44,13 @@ fun interface VideoPlayerFactory {
 }
 
 /**
- * 默认 Media3 引擎工厂；缓存目录、清单目录与共享 [CdnClient] 由 app 注入。
- * 引擎只借用共享客户端，释放时不会关闭它。
+ * 后台播放会话代理工厂；真实 ExoPlayer 由 App 的 PlaybackService 持有并在视频/番剧间共享。
+ * 页面只拿到可重连的代理，不再各自创建 ExoPlayer 抢音频焦点。
  */
-class Media3VideoPlayerFactory(
-    context: Context,
-    private val cdnClient: CdnClient,
-    private val config: Media3PlayerConfig = Media3PlayerConfig(),
-    private val cacheDirectory: File? = null,
-) : VideoPlayerFactory {
+class SessionVideoPlayerFactory(context: Context) : VideoPlayerFactory {
     private val appContext: Context = context.applicationContext
 
-    override fun create(): PlayerEngine = Media3PlayerEngineFactory.create(
-        context = appContext,
-        config = config,
-        cdnClient = cdnClient,
-        cacheDirectory = cacheDirectory,
-    )
+    override fun create(): PlayerEngine = PlaybackSessionPlayerEngineFactory.create(appContext)
 }
 
 /** 视频详情与相关推荐数据源（由 `VideoRepository` 适配）。 */
