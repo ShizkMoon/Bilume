@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -37,8 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -98,7 +101,10 @@ fun VideoCommentSheet(
             )
         },
         subheader = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 CommentSortToggle(
                     label = "热门",
                     selected = state.sort == VideoCommentSort.Hot,
@@ -173,6 +179,7 @@ fun VideoCommentsPage(
             onDismiss = onDismiss,
             listState = listState,
             modifier = Modifier.weight(1f),
+            showTitle = false,
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -205,6 +212,7 @@ private fun CommentListPane(
     listState: LazyListState,
     modifier: Modifier = Modifier,
     includeHeader: Boolean = true,
+    showTitle: Boolean = true,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         if (includeHeader) {
@@ -212,6 +220,7 @@ private fun CommentListPane(
                 sort = state.sort,
                 onSortChange = onSortChange,
                 onDismiss = onDismiss,
+                showTitle = showTitle,
             )
         }
         when {
@@ -275,7 +284,7 @@ private fun CommentListPane(
                             modifier = bilumeAnimateItem(),
                             showReplies = true,
                             maxContentLines = 6,
-                            isUpAuthor = upAuthorMid != null && comment.author.mid == upAuthorMid,
+                            upAuthorMid = upAuthorMid,
                         )
                     }
                     item(key = "load-more", contentType = "footer") {
@@ -298,31 +307,37 @@ private fun CommentSheetHeader(
     sort: VideoCommentSort,
     onSortChange: (VideoCommentSort) -> Unit,
     onDismiss: (() -> Unit)?,
+    showTitle: Boolean = true,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "评论",
-                style = MaterialTheme.typography.titleLargeEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            if (onDismiss != null) {
-                BilumeIconButton(
-                    icon = BilumeIcons.Close,
-                    contentDescription = "关闭评论",
-                    onClick = onDismiss,
+        if (showTitle) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "评论",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
                 )
+                if (onDismiss != null) {
+                    BilumeIconButton(
+                        icon = BilumeIcons.Close,
+                        contentDescription = "关闭评论",
+                        onClick = onDismiss,
+                    )
+                }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             CommentSortToggle(
                 label = "热门",
                 selected = sort == VideoCommentSort.Hot,
@@ -351,7 +366,10 @@ private fun CommentSortToggle(
         modifier = Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .bilumeFocusBorder(MaterialTheme.shapes.medium)
-            .semantics { contentDescription = "按$label 排序" },
+            .semantics {
+                role = Role.RadioButton
+                contentDescription = "按$label 排序"
+            },
     ) {
         Text(
             text = label,
@@ -460,10 +478,10 @@ private fun CommentComposer(
             ),
             placeholder = {
                 Text(
-                    text = if (replyTarget != null) {
-                        "回复 @${replyTarget.author.name}"
-                    } else {
-                        "发一条友善的评论"
+                    text = when {
+                        !isLoggedIn -> "登录后发表评论"
+                        replyTarget != null -> "回复 @${replyTarget.author.name}"
+                        else -> "发一条友善的评论"
                     },
                 )
             },
@@ -471,7 +489,9 @@ private fun CommentComposer(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(
                 onSend = {
-                    if (state.draft.isNotBlank() && !state.sending && isLoggedIn) onSend()
+                    if (state.draft.isNotBlank() && !state.sending) {
+                        if (isLoggedIn) onSend() else onLogin()
+                    }
                 },
             ),
         )
@@ -637,7 +657,7 @@ private fun ReplyThreadPane(
             comment = state.root,
             onLike = onRootLike,
             onDislike = onRootDislike,
-            onReply = { onReplyTarget(null) },
+            onReply = null,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             showReplies = false,
             maxContentLines = 10,
@@ -703,6 +723,7 @@ private fun ReplyThreadPane(
                             onReply = { onReplyTarget(reply) },
                             modifier = bilumeAnimateItem(),
                             maxLines = 6,
+                            isUpAuthor = upAuthorMid != null && reply.author.mid == upAuthorMid,
                         )
                     }
                     item(key = "reply-load-more", contentType = "footer") {
@@ -777,14 +798,20 @@ private fun ReplyComposer(
             ),
             placeholder = {
                 Text(
-                    text = if (target != null) "回复 @${target.author.name}" else "发一条友善的回复",
+                    text = when {
+                        !isLoggedIn -> "登录后回复"
+                        target != null -> "回复 @${target.author.name}"
+                        else -> "回复 @${state.root.author.name}"
+                    },
                 )
             },
             maxLines = 4,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(
                 onSend = {
-                    if (state.draft.isNotBlank() && !state.sending && isLoggedIn) onSend()
+                    if (state.draft.isNotBlank() && !state.sending) {
+                        if (isLoggedIn) onSend() else onLogin()
+                    }
                 },
             ),
         )

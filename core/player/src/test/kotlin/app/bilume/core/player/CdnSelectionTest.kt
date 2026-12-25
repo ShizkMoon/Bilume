@@ -52,6 +52,8 @@ class CdnSelectionTest {
         assertFalse(CdnProbePolicy.shouldProbe(enabled = true, network = NetworkClass.Cellular))
         assertFalse(CdnProbePolicy.shouldProbe(context))
         assertTrue(CdnProbePolicy.shouldProbe(enabled = true, network = NetworkClass.Wifi))
+        assertTrue(CdnProbePolicy.shouldProbe(enabled = true, network = NetworkClass.Ethernet))
+        assertFalse(CdnProbePolicy.shouldProbe(enabled = true, network = NetworkClass.Unknown))
         assertFalse(CdnProbePolicy.shouldProbe(enabled = false, network = NetworkClass.Wifi))
         assertTrue(CdnProbePolicy.planProbes(candidates, cached, context).isEmpty())
     }

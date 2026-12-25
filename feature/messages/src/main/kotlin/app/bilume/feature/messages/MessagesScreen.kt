@@ -273,9 +273,7 @@ internal fun MessagesScreenContent(
                         title = MSG_EMPTY_TITLE,
                         description = MSG_EMPTY_DESCRIPTION,
                         icon = BilumeIcons.Chat,
-                        actionLabel = MSG_EMPTY_ACTION,
                     ),
-                    onRetry = onOpenSearch,
                     modifier = Modifier.fillMaxSize(),
                 )
 

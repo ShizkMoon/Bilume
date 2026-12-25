@@ -12,6 +12,9 @@ import androidx.media3.exoplayer.offline.Download
 object DownloadNotifications {
     const val CHANNEL_ID = "bilume_download"
 
+    /** 点击通知时直达离线下载页的 Intent extra，与导航深链互不冲突。 */
+    const val EXTRA_OPEN_DOWNLOADS = "app.bilume.extra.OPEN_DOWNLOADS"
+
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
@@ -49,8 +52,9 @@ object DownloadNotifications {
             allStopped -> context.getString(R.string.download_notification_paused)
             else -> context.getString(R.string.download_notification_queued)
         }
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName)
+        val launchIntent = (context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName))
+            .putExtra(EXTRA_OPEN_DOWNLOADS, true)
         val contentIntent = PendingIntent.getActivity(
             context,
             0,

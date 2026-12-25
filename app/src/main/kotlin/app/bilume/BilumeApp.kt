@@ -3,8 +3,13 @@ package app.bilume
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -25,7 +30,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.bilume.core.auth.AuthState
+import app.bilume.core.designsystem.BilumeButton
+import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.navigation.AnimeEmbyPlayerRoute
 import app.bilume.core.navigation.AnimePlayerRoute
 import app.bilume.core.navigation.BilumeRoute
@@ -67,6 +75,9 @@ fun BilumeApp(
     container: AppContainer,
     deepLink: DeepLinkEntry = DeepLinkEntry.None,
     deepLinkEventId: Long = 0L,
+    playbackNotificationRationale: Boolean = false,
+    onConfirmPlaybackNotification: () -> Unit = {},
+    onDismissPlaybackNotification: () -> Unit = {},
     themeState: BilumeAppThemeState? = null,
     paneModeState: AppPaneModeState = rememberAppPaneModeState(),
 ) {
@@ -76,6 +87,9 @@ fun BilumeApp(
             container = container,
             deepLink = deepLink,
             deepLinkEventId = deepLinkEventId,
+            playbackNotificationRationale = playbackNotificationRationale,
+            onConfirmPlaybackNotification = onConfirmPlaybackNotification,
+            onDismissPlaybackNotification = onDismissPlaybackNotification,
             themeState = themeState,
             paneModeState = paneModeState,
         )
@@ -104,6 +118,9 @@ private fun BilumeReadyApp(
     container: AppContainer,
     deepLink: DeepLinkEntry,
     deepLinkEventId: Long,
+    playbackNotificationRationale: Boolean,
+    onConfirmPlaybackNotification: () -> Unit,
+    onDismissPlaybackNotification: () -> Unit,
     themeState: BilumeAppThemeState?,
     paneModeState: AppPaneModeState,
 ) {
@@ -203,5 +220,56 @@ private fun BilumeReadyApp(
                 }
             }
         }
+        if (playbackNotificationRationale) {
+            PlaybackNotificationRationaleDialog(
+                onConfirm = onConfirmPlaybackNotification,
+                onDismiss = onDismissPlaybackNotification,
+            )
+        }
     }
+}
+
+@Composable
+private fun PlaybackNotificationRationaleDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = "开启播放通知",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+            )
+        },
+        text = {
+            Text(
+                text = "用于显示播放控制与进度；开启后可在通知栏暂停、继续或切换视频。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        confirmButton = {
+            BilumeButton(
+                text = "开启",
+                onClick = onConfirm,
+                style = BilumeButtonStyle.Primary,
+            )
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+            ) {
+                Text(
+                    text = "暂不",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                )
+            }
+        },
+    )
 }

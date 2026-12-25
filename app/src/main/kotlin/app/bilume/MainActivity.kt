@@ -17,6 +17,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.bilume.core.designsystem.BilumeSkeletonPulseProvider
+import app.bilume.core.navigation.DownloadsRoute
+import app.bilume.core.navigation.NavigationDestination
+import app.bilume.core.offline.DownloadNotifications
 import app.bilume.core.player.PlaybackNotificationPermissionPolicy
 import app.bilume.core.player.media3.PlaybackNotificationPermissionRequests
 import app.bilume.navigation.DeepLinkEntry
@@ -28,6 +31,8 @@ class MainActivity : ComponentActivity() {
     // Starts at 0 so composition applies the launch deep link only through the initial stack.
     private var deepLinkEventId by mutableLongStateOf(0L)
 
+    private var playbackNotificationRationale by mutableStateOf(false)
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { _ -> }
@@ -35,7 +40,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        deepLink = DeepLinkEntry.parse(intent?.dataString)
+        deepLink = parseLaunchEntry(intent)
         val container = (application as BilumeApplication).container
         observePlaybackNotificationPermissionRequests()
         setContent {
@@ -44,6 +49,9 @@ class MainActivity : ComponentActivity() {
                     container = container,
                     deepLink = deepLink,
                     deepLinkEventId = deepLinkEventId,
+                    playbackNotificationRationale = playbackNotificationRationale,
+                    onConfirmPlaybackNotification = ::confirmPlaybackNotificationRationale,
+                    onDismissPlaybackNotification = ::dismissPlaybackNotificationRationale,
                 )
             }
         }
@@ -52,7 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deepLink = DeepLinkEntry.parse(intent.dataString)
+        deepLink = parseLaunchEntry(intent)
         deepLinkEventId += 1L
     }
 
@@ -71,7 +79,8 @@ class MainActivity : ComponentActivity() {
         val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         val preferences = getSharedPreferences(NOTIFICATION_PREFERENCES, MODE_PRIVATE)
-        val requestedBefore = preferences.getBoolean(KEY_NOTIFICATION_REQUESTED, false)
+        val requestedBefore = preferences.getBoolean(KEY_NOTIFICATION_REQUESTED, false) ||
+            preferences.getBoolean(KEY_NOTIFICATION_EXPLAINED, false)
         if (!PlaybackNotificationPermissionPolicy.shouldRequest(
                 sdkInt = Build.VERSION.SDK_INT,
                 hasPermission = granted,
@@ -80,14 +89,43 @@ class MainActivity : ComponentActivity() {
         ) {
             return
         }
+        playbackNotificationRationale = true
+    }
+
+    private fun confirmPlaybackNotificationRationale() {
+        if (!playbackNotificationRationale) return
+        playbackNotificationRationale = false
+        val preferences = getSharedPreferences(NOTIFICATION_PREFERENCES, MODE_PRIVATE)
         preferences.edit()
+            .putBoolean(KEY_NOTIFICATION_EXPLAINED, true)
             .putBoolean(KEY_NOTIFICATION_REQUESTED, true)
             .apply()
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    private fun dismissPlaybackNotificationRationale() {
+        if (!playbackNotificationRationale) return
+        playbackNotificationRationale = false
+        getSharedPreferences(NOTIFICATION_PREFERENCES, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NOTIFICATION_EXPLAINED, true)
+            .apply()
+    }
+
     private companion object {
         const val NOTIFICATION_PREFERENCES: String = "bilume_playback_permissions"
         const val KEY_NOTIFICATION_REQUESTED: String = "post_notifications_requested"
+        const val KEY_NOTIFICATION_EXPLAINED: String = "post_notifications_explained"
     }
+}
+
+internal fun parseLaunchEntry(intent: Intent?): DeepLinkEntry {
+    val parsed = DeepLinkEntry.parse(intent?.dataString)
+    if (parsed != DeepLinkEntry.None) return parsed
+    if (intent?.getBooleanExtra(DownloadNotifications.EXTRA_OPEN_DOWNLOADS, false) == true) {
+        return DeepLinkEntry.Route(
+            listOf(NavigationDestination.DEFAULT.route, DownloadsRoute),
+        )
+    }
+    return DeepLinkEntry.None
 }

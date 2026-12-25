@@ -157,6 +157,7 @@ fun VideoScreen(
     onOpenComments: (() -> Unit)? = null,
     onTwoPaneChange: (Boolean) -> Unit = {},
     onOpenVideo: ((String) -> Unit)? = null,
+    onPlayOfflineVideo: ((String, Long) -> Unit)? = null,
     isActive: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -609,6 +610,17 @@ fun VideoScreen(
                 onResume = viewModel::resumeDownload,
                 onRetry = viewModel::retryDownload,
                 onRemove = viewModel::removeDownload,
+                onPlayVideo = { bvid, cid ->
+                    showDownloadSheet = false
+                    val target = onPlayOfflineVideo
+                    if (target != null) {
+                        target(bvid, cid)
+                    } else if (onOpenVideo != null) {
+                        onOpenVideo(bvid)
+                    } else {
+                        viewModel.openVideo(bvid)
+                    }
+                },
             )
         }
     }
@@ -626,6 +638,7 @@ fun VideoScreen(
     onOpenComments: (() -> Unit)? = null,
     onTwoPaneChange: (Boolean) -> Unit = {},
     onOpenVideo: ((String) -> Unit)? = null,
+    onPlayOfflineVideo: ((String, Long) -> Unit)? = null,
     isActive: Boolean = true,
 ) {
     val viewModel: VideoViewModel = viewModel(
@@ -642,6 +655,7 @@ fun VideoScreen(
         onOpenComments = onOpenComments,
         onTwoPaneChange = onTwoPaneChange,
         onOpenVideo = onOpenVideo,
+        onPlayOfflineVideo = onPlayOfflineVideo,
         isActive = isActive,
     )
 }

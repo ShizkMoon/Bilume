@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 class MessagesFormattingTest {
@@ -15,6 +16,13 @@ class MessagesFormattingTest {
     private val zone = ZoneOffset.UTC
 
     private fun epoch(iso: String): Long = Instant.parse(iso).epochSecond
+
+    @Test
+    fun `empty and logged out copy do not promise starting conversations`() {
+        assertEquals("收到的私信会显示在这里", MSG_EMPTY_DESCRIPTION)
+        assertFalse(MSG_EMPTY_DESCRIPTION.contains("发起私信"))
+        assertEquals("登录后可查看会话并回复私信", MSG_LOGIN_DESCRIPTION)
+    }
 
     @Test
     fun `conversation time covers recent today yesterday same year and older`() {

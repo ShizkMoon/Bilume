@@ -84,10 +84,10 @@ object CdnProbePolicy {
     /**
      * 是否允许主动探测。
      *
-     * 蜂窝网络是硬规则：无论 CDN 开关是否开启都返回 false，不提供开关覆盖。
+     * 仅在 Wi-Fi 与以太网下允许探测；蜂窝网络与未知网络类型始终返回 false，不提供开关覆盖。
      */
     fun shouldProbe(enabled: Boolean, network: NetworkClass): Boolean =
-        enabled && network != NetworkClass.Cellular
+        enabled && (network == NetworkClass.Wifi || network == NetworkClass.Ethernet)
 
     fun shouldProbe(context: CdnSelectionContext): Boolean =
         shouldProbe(context.enabled, context.network)

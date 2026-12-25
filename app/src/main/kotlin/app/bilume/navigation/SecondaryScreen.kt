@@ -145,6 +145,7 @@ fun SecondaryScreen(
                         paneModeState?.paneMode = if (twoPane) AppPaneMode.TwoPane else AppPaneMode.SinglePane
                     },
                     onOpenVideo = { bvid -> openVideo(bvid, null, 1) },
+                    onPlayOfflineVideo = { bvid, cid -> openVideo(bvid, cid, 1) },
                     isActive = isActive,
                 )
             }

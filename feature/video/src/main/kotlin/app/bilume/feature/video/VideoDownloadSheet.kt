@@ -61,6 +61,7 @@ fun VideoDownloadSheet(
     onResume: (String) -> Unit,
     onRetry: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onPlayVideo: (String, Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pages = detail?.pages.orEmpty()
@@ -110,7 +111,8 @@ fun VideoDownloadSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = if (isWide) 0.dp else 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
         ) {
             if (detail == null) {
@@ -141,7 +143,7 @@ fun VideoDownloadSheet(
                                 modifier = Modifier
                                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                                    .semantics { contentDescription = "第 ${page.page} P ${page.title}" },
+                                    .semantics { contentDescription = "第 ${page.page} P，${page.title}" },
                             ) {
                                 Text(
                                     text = "P${page.page} ${page.title}",
@@ -208,6 +210,7 @@ fun VideoDownloadSheet(
                         onResume = { onResume(record.id) },
                         onRetry = { onRetry(record.id) },
                         onRemove = { onRemove(record.id) },
+                        onPlay = { onPlayVideo(record.bvid, record.cid) },
                     )
                 }
             }
@@ -223,6 +226,7 @@ internal fun DownloadRow(
     onRetry: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
+    onPlay: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -276,29 +280,37 @@ internal fun DownloadRow(
                 DownloadStatus.Downloading, DownloadStatus.Queued -> {
                     BilumeIconButton(
                         icon = BilumeIcons.Pause,
-                        contentDescription = "暂停下载 ${record.title}",
+                        contentDescription = "暂停下载 ${record.displayTitle}",
                         onClick = onPause,
                     )
                 }
                 DownloadStatus.Paused -> {
                     BilumeIconButton(
                         icon = BilumeIcons.PlayArrow,
-                        contentDescription = "继续下载 ${record.title}",
+                        contentDescription = "继续下载 ${record.displayTitle}",
                         onClick = onResume,
                     )
                 }
                 DownloadStatus.Failed -> {
                     BilumeIconButton(
                         icon = BilumeIcons.Refresh,
-                        contentDescription = "重试下载 ${record.title}",
+                        contentDescription = "重试下载 ${record.displayTitle}",
                         onClick = onRetry,
                     )
                 }
-                DownloadStatus.Completed -> Unit
+                DownloadStatus.Completed -> {
+                    if (onPlay != null) {
+                        BilumeIconButton(
+                            icon = BilumeIcons.PlayArrow,
+                            contentDescription = "播放离线视频 ${record.displayTitle}",
+                            onClick = onPlay,
+                        )
+                    }
+                }
             }
             BilumeIconButton(
                 icon = BilumeIcons.Delete,
-                contentDescription = "删除下载 ${record.title}",
+                contentDescription = "删除下载 ${record.displayTitle}",
                 onClick = onRemove,
             )
         }

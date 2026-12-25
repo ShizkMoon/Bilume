@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -76,6 +79,7 @@ fun SettingsScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsScreenContent(
     state: SettingsUiState,
@@ -86,12 +90,14 @@ internal fun SettingsScreenContent(
     modifier: Modifier = Modifier,
 ) {
     val horizontalPadding = bilumeContentWidthClass(currentBilumeContentWidth).horizontalPadding
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     BilumeSurface(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 BilumeMediumFlexibleTopAppBar(
                     title = "设置",
                     onNavigationClick = onBack,
+                    scrollBehavior = scrollBehavior,
                 )
                 val preferences = state.preferences
                 when {
@@ -114,6 +120,7 @@ internal fun SettingsScreenContent(
                         horizontalPadding = horizontalPadding,
                         onEvent = onEvent,
                         onToggle = onToggle,
+                        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
                     )
                 }
             }
@@ -138,11 +145,11 @@ private fun SettingsSingleColumn(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
         LazyColumn(
-            modifier = Modifier
+            modifier = modifier
                 .widthIn(max = BilumeWidthTokens.Reading)
                 .fillMaxSize(),
             contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = BilumeSpacing.CardPadding),

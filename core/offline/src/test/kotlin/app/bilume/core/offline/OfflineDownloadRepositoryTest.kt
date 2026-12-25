@@ -257,7 +257,7 @@ class OfflineDownloadRepositoryTest {
 
         val record = repository.state.value.records.single()
         assertEquals(DownloadStatus.Failed, record.status)
-        assertTrue(record.errorMessage.orEmpty().contains("下载索引已丢失"))
+        assertTrue(record.errorMessage.orEmpty().contains("离线文件信息已失效"))
 
         assertTrue(repository.retry(record.id).isSuccess)
         assertEquals(1, backend.added.size)

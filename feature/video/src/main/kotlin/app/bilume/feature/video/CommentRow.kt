@@ -59,6 +59,7 @@ fun VideoCommentRow(
     showReplies: Boolean = false,
     maxContentLines: Int = 6,
     isUpAuthor: Boolean = false,
+    upAuthorMid: Long? = null,
 ) {
     val nowSec = remember { System.currentTimeMillis() / 1000L }
     var expanded by rememberSaveable(comment.rpid) { mutableStateOf(false) }
@@ -92,7 +93,7 @@ fun VideoCommentRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (isUpAuthor) {
+                if (isUpAuthor || (upAuthorMid != null && comment.author.mid == upAuthorMid)) {
                     Spacer(Modifier.width(8.dp))
                     CommentTonalLabel(
                         text = "UP",
@@ -154,7 +155,11 @@ fun VideoCommentRow(
                 if (preview.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         preview.forEach { reply ->
-                            ReplyRow(reply = reply, nowSec = nowSec)
+                            ReplyRow(
+                                reply = reply,
+                                nowSec = nowSec,
+                                isUpAuthor = upAuthorMid != null && reply.author.mid == upAuthorMid,
+                            )
                         }
                     }
                 }
@@ -168,17 +173,24 @@ fun VideoCommentRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (onOpenReplies != null) {
+                        val allShown = total <= preview.size
                         TextButton(
                             onClick = { onOpenReplies(comment) },
                             shapes = ButtonDefaults.shapes(),
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                                .semantics { contentDescription = "查看全部 ${total} 条回复" },
+                                .semantics {
+                                    contentDescription = if (allShown) {
+                                        "查看 ${total} 条回复"
+                                    } else {
+                                        "查看全部 ${total} 条回复"
+                                    }
+                                },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = "查看全部",
+                                text = if (allShown) "查看回复" else "查看全部",
                                 style = MaterialTheme.typography.labelLargeEmphasized,
                             )
                         }
@@ -202,8 +214,8 @@ fun VideoCommentRow(
                     active = comment.disliked,
                     icon = BilumeIcons.ThumbDown,
                     count = 0,
-                    activeDescription = "取消点踩，当前 ${comment.likeCount} 赞",
-                    inactiveDescription = "点踩，当前 ${comment.likeCount} 赞",
+                    activeDescription = "取消点踩",
+                    inactiveDescription = "点踩",
                     nextActive = !comment.disliked,
                     onClick = { onDislike(comment) },
                     showCount = false,
@@ -310,6 +322,7 @@ internal fun ReplyRow(
     onDislike: ((Reply) -> Unit)? = null,
     onReply: ((Reply) -> Unit)? = null,
     maxLines: Int = 3,
+    isUpAuthor: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -327,16 +340,27 @@ internal fun ReplyRow(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             val target = reply.replyToName?.takeIf { it.isNotBlank() }
-            Text(
-                text = buildString {
-                    append(reply.author.name.ifBlank { "我" })
-                    if (target != null) append(" 回复 $target")
-                },
-                style = MaterialTheme.typography.labelMediumEmphasized,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = buildString {
+                        append(reply.author.name.ifBlank { "我" })
+                        if (target != null) append(" 回复 $target")
+                    },
+                    style = MaterialTheme.typography.labelMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isUpAuthor) {
+                    Spacer(Modifier.width(8.dp))
+                    CommentTonalLabel(
+                        text = "UP",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
             CommentBody(
                 content = reply.content,
                 images = reply.images,

@@ -18,10 +18,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 internal const val MSG_EMPTY_TITLE: String = "还没有私信"
-internal const val MSG_EMPTY_DESCRIPTION: String = "去搜索页找到 UP 主，发起私信后会显示在这里"
-internal const val MSG_EMPTY_ACTION: String = "去搜索"
+internal const val MSG_EMPTY_DESCRIPTION: String = "收到的私信会显示在这里"
 internal const val MSG_LOGIN_TITLE: String = "登录后查看私信"
-internal const val MSG_LOGIN_DESCRIPTION: String = "登录后可查看会话历史并发送私信"
+internal const val MSG_LOGIN_DESCRIPTION: String = "登录后可查看会话并回复私信"
 internal const val MSG_UNKNOWN_PEER: String = "未知用户"
 internal const val MSG_EMPTY_PREVIEW: String = "暂无消息"
 internal const val MESSAGE_TIME_GROUP_GAP_SEC: Long = 5L * 60L

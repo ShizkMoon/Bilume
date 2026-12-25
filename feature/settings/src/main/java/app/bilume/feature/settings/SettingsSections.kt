@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,7 +62,7 @@ internal enum class SettingsSection(
     About("关于", BilumeIcons.Info),
 }
 
-private const val CACHE_LIMIT_STEPS = 127
+private val CACHE_LIMIT_PRESETS = listOf(0, 128, 256, 512, 1024, 2048, 4096, 8192)
 private const val DIALOG_LICENSE = "license"
 private const val DIALOG_DEPENDENCIES = "dependencies"
 private const val DIALOG_PRIVACY = "privacy"
@@ -98,6 +99,21 @@ private val DANMAKU_AREA_OPTIONS = listOf(
 
 private val HEX_COLOR_PATTERN = Regex("[0-9a-fA-F]{6}")
 
+internal fun cacheLimitOptions(currentMb: Int): List<Int> {
+    val clamped = currentMb.coerceIn(
+        StoragePreferences.MIN_CACHE_LIMIT_MB,
+        StoragePreferences.MAX_CACHE_LIMIT_MB,
+    )
+    if (clamped in CACHE_LIMIT_PRESETS) return CACHE_LIMIT_PRESETS
+    return (CACHE_LIMIT_PRESETS + clamped).sorted()
+}
+
+internal fun cacheLimitLabel(mb: Int): String = when {
+    mb <= 0 -> "关闭"
+    mb % 1024 == 0 -> "${mb / 1024} GB"
+    else -> "$mb MB"
+}
+
 @Composable
 internal fun SettingsSectionContent(
     section: SettingsSection,
@@ -113,7 +129,7 @@ internal fun SettingsSectionContent(
         SettingsSection.Playback -> PlaybackSection(preferences, revision, onEvent, onToggle, modifier)
         SettingsSection.Danmaku -> DanmakuSection(preferences, revision, onEvent, onToggle, modifier)
         SettingsSection.Content -> ContentPrivacySection(preferences, onEvent, onToggle, modifier)
-        SettingsSection.Storage -> StorageSection(preferences, revision, cacheUsage, onEvent, modifier)
+        SettingsSection.Storage -> StorageSection(preferences, cacheUsage, onEvent, modifier)
         SettingsSection.About -> AboutSection(modifier)
     }
 }
@@ -216,6 +232,7 @@ private fun PlaybackSection(
                 onCheckedChange = { onToggle(SettingsEvent.SetRememberSpeed(it)) },
                 supporting = "离开播放页后保留最近一次倍速",
             )
+            PlaybackNotificationPermissionItem()
         }
         Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
             SettingsGroupLabel("字幕")
@@ -620,7 +637,6 @@ private fun SponsorBlockNodeDialog(
 @Composable
 private fun StorageSection(
     preferences: AppPreferences,
-    revision: Long,
     cacheUsage: CacheUsage?,
     onEvent: (SettingsEvent) -> Unit,
     modifier: Modifier = Modifier,
@@ -639,24 +655,16 @@ private fun StorageSection(
         verticalArrangement = Arrangement.spacedBy(BilumeSpacing.SectionGap),
     ) {
         SettingsGroup {
-            SettingsSliderItem(
+            SettingsCacheLimitItem(
                 label = "图片缓存上限",
-                value = storage.imageCacheLimitMb.toFloat(),
-                syncKey = revision,
-                valueRange = 0f..StoragePreferences.MAX_CACHE_LIMIT_MB.toFloat(),
-                steps = CACHE_LIMIT_STEPS,
-                formatValue = { "${it.roundToInt()} MB" },
-                onValueChangeFinished = { onEvent(SettingsEvent.SetImageCacheLimitMb(it.roundToInt())) },
+                valueMb = storage.imageCacheLimitMb,
+                onSelect = { onEvent(SettingsEvent.SetImageCacheLimitMb(it)) },
                 supporting = IMAGE_CACHE_LIMIT_SUPPORTING,
             )
-            SettingsSliderItem(
+            SettingsCacheLimitItem(
                 label = "视频缓存上限",
-                value = storage.videoCacheLimitMb.toFloat(),
-                syncKey = revision,
-                valueRange = 0f..StoragePreferences.MAX_CACHE_LIMIT_MB.toFloat(),
-                steps = CACHE_LIMIT_STEPS,
-                formatValue = { "${it.roundToInt()} MB" },
-                onValueChangeFinished = { onEvent(SettingsEvent.SetVideoCacheLimitMb(it.roundToInt())) },
+                valueMb = storage.videoCacheLimitMb,
+                onSelect = { onEvent(SettingsEvent.SetVideoCacheLimitMb(it)) },
                 supporting = VIDEO_CACHE_LIMIT_SUPPORTING,
             )
             SettingsInfoItem(
@@ -885,6 +893,55 @@ private fun formatPercent(value: Float): String = "${(value * 100).roundToInt()}
 private fun formatMultiplier(value: Float): String = String.format(Locale.ROOT, "%.2f×", value)
 
 private fun formatColor(value: Int): String = String.format(Locale.ROOT, "#%06X", value and 0xFFFFFF)
+
+@Composable
+private fun SettingsCacheLimitItem(
+    label: String,
+    valueMb: Int,
+    onSelect: (Int) -> Unit,
+    supporting: String,
+    modifier: Modifier = Modifier,
+) {
+    val options = cacheLimitOptions(valueMb)
+    Column(
+        modifier = modifier.settingsRowFrame(),
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = cacheLimitLabel(valueMb),
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                SettingsSelectableChip(
+                    label = cacheLimitLabel(option),
+                    selected = option == valueMb,
+                    onClick = { if (option != valueMb) onSelect(option) },
+                )
+            }
+        }
+        Text(
+            text = supporting,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 
 private fun DanmakuType.label(): String = when (this) {
     DanmakuType.Scroll -> "滚动"

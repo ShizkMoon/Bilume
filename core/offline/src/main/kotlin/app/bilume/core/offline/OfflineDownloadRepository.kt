@@ -288,7 +288,7 @@ class OfflineDownloadRepository(
                     val manifestPath = meta.manifestPath
                     if (manifestPath == null || !File(manifestPath).exists()) {
                         return@withLock AppResult.Failure(
-                            AppError.Unknown(IllegalStateException("离线清单已丢失，请删除后重新下载")),
+                            AppError.Unknown(IllegalStateException("离线文件已失效，请删除后重新下载")),
                         )
                     }
                 }
@@ -509,7 +509,7 @@ class OfflineDownloadRepository(
                     downloadedBytes = 0L,
                     totalBytes = meta.estimatedBytes,
                     status = DownloadStatus.Failed,
-                    errorMessage = "下载索引已丢失，请重试",
+                    errorMessage = "离线文件信息已失效，点重试可重新下载",
                     speedBytesPerSec = 0L,
                     requestUri = meta.requestUri,
                     mimeType = meta.mimeType,

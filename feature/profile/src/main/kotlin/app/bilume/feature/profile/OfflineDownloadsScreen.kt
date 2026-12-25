@@ -1,6 +1,5 @@
 package app.bilume.feature.profile
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,9 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +31,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,11 +44,13 @@ import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSnackbarHost
-import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeTopAppBar
+import app.bilume.core.designsystem.BilumeWidthTokens
+import app.bilume.core.designsystem.bilumeContentWidthClass
 import app.bilume.core.designsystem.bilumeFocusBorder
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.offline.DownloadRecord
 import app.bilume.core.offline.DownloadStatus
 import app.bilume.core.offline.DownloadText
@@ -89,6 +93,8 @@ fun OfflineDownloadsScreen(
     var availableBytes by remember { mutableStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val widthClass = bilumeContentWidthClass(currentBilumeContentWidth)
+    val horizontalPadding = widthClass.horizontalPadding
 
     LaunchedEffect(offlineDownloads) {
         offlineDownloads.refresh()
@@ -113,125 +119,140 @@ fun OfflineDownloadsScreen(
                 title = "离线下载",
                 onNavigationClick = onBack,
             )
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = BilumeSpacing.CardPadding),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                Text(
-                    text = "离线内容占用 ${DownloadText.formatBytes(usageBytes)} · " +
-                        "设备可用 ${DownloadText.formatBytes(availableBytes)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (state.waitingForRequirements) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = BilumeWidthTokens.List)
+                        .fillMaxSize(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalPadding),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "等待 Wi-Fi 连接后继续下载；可在设置中关闭“仅 Wi-Fi 下载”",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "离线内容占用 ${DownloadText.formatBytes(usageBytes)} · " +
+                                "设备可用 ${DownloadText.formatBytes(availableBytes)}",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                }
-                val loadError = state.loadError
-                if (!loadError.isNullOrBlank()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = loadError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.weight(1f),
-                        )
-                        BilumeButton(
-                            text = "重试",
-                            style = BilumeButtonStyle.Secondary,
-                            onClick = { scope.launch { offlineDownloads.refresh() } },
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OfflineDownloadFilter.entries.forEach { option ->
-                        val selected = option == filter
-                        ToggleButton(
-                            checked = selected,
-                            onCheckedChange = { checked -> if (checked) filter = option },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        if (state.waitingForRequirements) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "等待 Wi-Fi 连接后继续下载；可在设置中关闭“仅 Wi-Fi 下载”",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        val loadError = state.loadError
+                        if (!loadError.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = loadError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                BilumeButton(
+                                    text = "重试",
+                                    style = BilumeButtonStyle.Secondary,
+                                    onClick = { scope.launch { offlineDownloads.refresh() } },
+                                )
+                            }
+                        }
+                        Row(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .bilumeFocusBorder(MaterialTheme.shapes.medium),
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelLargeEmphasized,
-                            )
+                            OfflineDownloadFilter.entries.forEach { option ->
+                                val selected = option == filter
+                                ToggleButton(
+                                    checked = selected,
+                                    onCheckedChange = { checked -> if (checked) filter = option },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                                        .semantics { role = Role.RadioButton },
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-            }
-            val visible = state.records.filter(filter::matches)
-            when {
-                state.loading && state.records.isEmpty() -> {
-                    BilumeStateMessage(
-                        state = BilumeState.Loading,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                visible.isEmpty() -> {
-                    BilumeStateMessage(
-                        state = BilumeState.Empty(
-                            title = if (filter == OfflineDownloadFilter.All) {
-                                "还没有离线下载"
-                            } else {
-                                "没有${filter.label}的下载"
-                            },
-                            description = if (filter == OfflineDownloadFilter.All) {
-                                "在视频详情页点“下载”，选择清晰度与分P后即可离线观看"
-                            } else {
-                                "切换筛选查看其他下载"
-                            },
-                            icon = BilumeIcons.Download,
-                        ),
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            horizontal = BilumeSpacing.CardPadding,
-                            vertical = 8.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(visible, key = { it.id }) { record ->
-                            OfflineDownloadRow(
-                                record = record,
-                                onPause = {
-                                    runAction("已暂停下载") { offlineDownloads.pause(record.id) }
-                                },
-                                onResume = {
-                                    runAction("已继续下载") { offlineDownloads.resume(record.id) }
-                                },
-                                onRetry = {
-                                    runAction("已重新开始下载") { offlineDownloads.retry(record.id) }
-                                },
-                                onDelete = { pendingDelete = record },
-                                onPlay = { onPlayVideo(record.bvid, record.cid) },
+                    val visible = state.records.filter(filter::matches)
+                    when {
+                        state.loading && state.records.isEmpty() -> {
+                            BilumeStateMessage(
+                                state = BilumeState.Loading,
+                                modifier = Modifier.fillMaxSize(),
                             )
+                        }
+                        visible.isEmpty() -> {
+                            BilumeStateMessage(
+                                state = BilumeState.Empty(
+                                    title = if (filter == OfflineDownloadFilter.All) {
+                                        "还没有离线下载"
+                                    } else {
+                                        "没有${filter.label}的下载"
+                                    },
+                                    description = if (filter == OfflineDownloadFilter.All) {
+                                        "在视频详情页点“下载”，选择清晰度与分P后即可离线观看"
+                                    } else {
+                                        "切换筛选查看其他下载"
+                                    },
+                                    icon = BilumeIcons.Download,
+                                ),
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    horizontal = horizontalPadding,
+                                    vertical = 8.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                items(visible, key = { it.id }) { record ->
+                                    OfflineDownloadRow(
+                                        record = record,
+                                        onPause = {
+                                            runAction("已暂停下载") { offlineDownloads.pause(record.id) }
+                                        },
+                                        onResume = {
+                                            runAction("已继续下载") { offlineDownloads.resume(record.id) }
+                                        },
+                                        onRetry = {
+                                            runAction("已重新开始下载") { offlineDownloads.retry(record.id) }
+                                        },
+                                        onDelete = { pendingDelete = record },
+                                        onPlay = { onPlayVideo(record.bvid, record.cid) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -304,19 +325,7 @@ private fun OfflineDownloadRow(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .then(
-                        if (completed) {
-                            Modifier
-                                .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                                .clickable(onClick = onPlay)
-                                .semantics {
-                                    contentDescription = "播放离线视频 ${record.displayTitle}"
-                                }
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .heightIn(min = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
@@ -361,35 +370,35 @@ private fun OfflineDownloadRow(
                 DownloadStatus.Downloading, DownloadStatus.Queued -> {
                     BilumeIconButton(
                         icon = BilumeIcons.Pause,
-                        contentDescription = "暂停下载 ${record.title}",
+                        contentDescription = "暂停下载 ${record.displayTitle}",
                         onClick = onPause,
                     )
                 }
                 DownloadStatus.Paused -> {
                     BilumeIconButton(
                         icon = BilumeIcons.PlayArrow,
-                        contentDescription = "继续下载 ${record.title}",
+                        contentDescription = "继续下载 ${record.displayTitle}",
                         onClick = onResume,
                     )
                 }
                 DownloadStatus.Failed -> {
                     BilumeIconButton(
                         icon = BilumeIcons.Refresh,
-                        contentDescription = "重试下载 ${record.title}",
+                        contentDescription = "重试下载 ${record.displayTitle}",
                         onClick = onRetry,
                     )
                 }
                 DownloadStatus.Completed -> {
                     BilumeIconButton(
                         icon = BilumeIcons.PlayArrow,
-                        contentDescription = "播放离线视频 ${record.title}",
+                        contentDescription = "播放离线视频 ${record.displayTitle}",
                         onClick = onPlay,
                     )
                 }
             }
             BilumeIconButton(
                 icon = BilumeIcons.Delete,
-                contentDescription = "删除下载 ${record.title}",
+                contentDescription = "删除下载 ${record.displayTitle}",
                 onClick = onDelete,
             )
         }
