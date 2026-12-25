@@ -16,6 +16,7 @@ import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.network.BiliApi
 import app.bilume.core.network.CookieStore
 import app.bilume.core.network.PlayUrl
+import app.bilume.core.network.PlayerV2Info
 import app.bilume.core.player.CdnCandidate
 import app.bilume.core.player.CdnProbeCache
 import app.bilume.core.player.CdnProbePolicy
@@ -27,6 +28,7 @@ import app.bilume.core.player.OfflinePlaybackSource
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlaybackMediaResolver
 import app.bilume.core.player.PlaybackRequest
+import app.bilume.core.player.PlaybackSupplement
 import app.bilume.core.player.ResolvedPlayback
 import app.bilume.core.player.SubtitleParser
 import app.bilume.core.player.SubtitleTrack
@@ -36,8 +38,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
@@ -66,6 +72,7 @@ class PlaybackRepository(
     private val cdnProbeRunner: (suspend (List<CdnCandidate>, CdnSelectionContext) -> List<CdnProbeRecord>)? = null,
     private val cdnProbeCache: CdnProbeCache? = null,
     private val probeScope: CoroutineScope? = null,
+    private val playerInfoTimeoutMs: Long = PLAYER_V2_TIMEOUT_MS,
 ) : PlaybackMediaResolver {
 
     private data class CacheKey(val bvid: String, val cid: Long, val qn: Int)
@@ -74,7 +81,7 @@ class PlaybackRepository(
 
     private data class CachePlayerKey(val bvid: String, val cid: Long)
 
-    private data class CachedPlayerInfo(val info: app.bilume.core.network.PlayerV2Info, val fetchedAtMs: Long)
+    private data class CachedPlayerInfo(val info: PlayerV2Info, val fetchedAtMs: Long)
 
     private val playUrlCache = object : LinkedHashMap<CacheKey, CachedPlayUrl>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CachedPlayUrl>?): Boolean =
@@ -87,7 +94,7 @@ class PlaybackRepository(
     }
 
     private val playUrlFlight = SingleFlight<CacheKey, AppResult<PlayUrl>>()
-    private val playerInfoFlight = SingleFlight<CachePlayerKey, Box<app.bilume.core.network.PlayerV2Info?>>()
+    private val playerInfoFlight = SingleFlight<CachePlayerKey, Box<PlayerV2Info?>>()
     private val cdnSelector = DefaultCdnCandidateSelector()
     private val probingHosts = HashSet<String>()
 
@@ -135,46 +142,20 @@ class PlaybackRepository(
                     is PlaybackMediaBuild.Ready -> build
                     is PlaybackMediaBuild.Failed -> throw app.bilume.core.common.AppException(build.error)
                 }
-                val playerInfo = fetchPlayerInfoBestEffort(request.bvid, request.cid)
-                val chapters = playerInfo?.viewPoints.orEmpty().mapNotNull { point ->
-                    val fromMs = point.fromSec * 1000L
-                    val toMs = point.toSec * 1000L
-                    if (toMs <= fromMs || toMs <= 0L) return@mapNotNull null
-                    TimelineChapter(fromMs = fromMs, toMs = toMs, content = point.content)
-                }
-                val subtitles = playerInfo?.subtitles.orEmpty().mapNotNull { track ->
-                    val url = SubtitleParser.normalizeUrl(track.subtitleUrl)
-                    if (url.isBlank()) return@mapNotNull null
-                    SubtitleTrack(
-                        id = track.id,
-                        lan = track.lan,
-                        lanDoc = track.lanDoc,
-                        url = url,
-                    )
-                }
+                val cachedInfo = cachedPlayerInfo(CachePlayerKey(request.bvid, request.cid))
+                val chapters = chaptersOf(cachedInfo)
+                val subtitles = subtitlesOf(cachedInfo)
                 val durationMs = ready.durationMs.takeIf { it > 0L }
                     ?: playUrl.timelengthMs.takeIf { it > 0L }
                     ?: playUrl.dash?.durationMs
                     ?: 0L
-                val timelineRequest = TimelineMarkRequest(
+                val marks = immediateTimelineMarks(
                     bvid = request.bvid,
+                    cid = request.cid,
                     durationMs = durationMs,
-                    viewPoints = chapters,
-                    danmakuProgressMs = danmakuRepository?.loadedProgressMs(request.cid).orEmpty(),
+                    chapters = chapters,
+                    refresh = true,
                 )
-                val marks = if (timelineMarkRepository != null) {
-                    try {
-                        val immediate = timelineMarkRepository.immediateMarks(timelineRequest)
-                        timelineMarkRepository.refreshInBackground(timelineRequest)
-                        immediate
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                } else {
-                    emptyList()
-                }
                 ResolvedPlayback(
                     media = ready.media,
                     durationMs = durationMs,
@@ -183,6 +164,33 @@ class PlaybackRepository(
                 )
             }
         }
+    }
+
+    /**
+     * 后台补齐 playerV2 派生的字幕轨与时间轴标记。
+     *
+     * 与 playurl/清单解析分离：独立超时，超时或失败只返回空补充，不阻塞首帧、不影响播放。
+     */
+    override fun supplements(request: PlaybackRequest): Flow<PlaybackSupplement>? {
+        if (request.bvid.isBlank()) return null
+        return flow {
+            val info = withTimeoutOrNull(playerInfoTimeoutMs) {
+                fetchPlayerInfoBestEffort(request.bvid, request.cid)
+            } ?: return@flow
+            val marks = immediateTimelineMarks(
+                bvid = request.bvid,
+                cid = request.cid,
+                durationMs = cachedDurationMs(request.bvid, request.cid),
+                chapters = chaptersOf(info),
+                refresh = false,
+            )
+            emit(
+                PlaybackSupplement(
+                    subtitles = subtitlesOf(info),
+                    timelineMarks = marks,
+                ),
+            )
+        }.flowOn(dispatcherProvider.io)
     }
 
     /**
@@ -363,7 +371,61 @@ class PlaybackRepository(
         return AppResult.Failure(error)
     }
 
-    private suspend fun fetchPlayerInfoBestEffort(bvid: String, cid: Long): app.bilume.core.network.PlayerV2Info? {
+    private fun subtitlesOf(info: PlayerV2Info?): List<SubtitleTrack> =
+        info?.subtitles.orEmpty().mapNotNull { track ->
+            val url = SubtitleParser.normalizeUrl(track.subtitleUrl)
+            if (url.isBlank()) return@mapNotNull null
+            SubtitleTrack(
+                id = track.id,
+                lan = track.lan,
+                lanDoc = track.lanDoc,
+                url = url,
+            )
+        }
+
+    private fun chaptersOf(info: PlayerV2Info?): List<TimelineChapter> =
+        info?.viewPoints.orEmpty().mapNotNull { point ->
+            val fromMs = point.fromSec * 1000L
+            val toMs = point.toSec * 1000L
+            if (toMs <= fromMs || toMs <= 0L) return@mapNotNull null
+            TimelineChapter(fromMs = fromMs, toMs = toMs, content = point.content)
+        }
+
+    private suspend fun immediateTimelineMarks(
+        bvid: String,
+        cid: Long,
+        durationMs: Long,
+        chapters: List<TimelineChapter>,
+        refresh: Boolean,
+    ): List<app.bilume.core.player.TimelineMark> {
+        val repository = timelineMarkRepository ?: return emptyList()
+        val timelineRequest = TimelineMarkRequest(
+            bvid = bvid,
+            durationMs = durationMs,
+            viewPoints = chapters,
+            danmakuProgressMs = danmakuRepository?.loadedProgressMs(cid).orEmpty(),
+        )
+        return try {
+            val immediate = repository.immediateMarks(timelineRequest)
+            if (refresh) repository.refreshInBackground(timelineRequest)
+            immediate
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun cachedDurationMs(bvid: String, cid: Long): Long {
+        val entry = synchronized(playUrlCache) {
+            playUrlCache.entries.firstOrNull { it.key.bvid == bvid && it.key.cid == cid }?.value
+        } ?: return 0L
+        return entry.playUrl.timelengthMs.takeIf { it > 0L }
+            ?: entry.playUrl.dash?.durationMs
+            ?: 0L
+    }
+
+    private suspend fun fetchPlayerInfoBestEffort(bvid: String, cid: Long): PlayerV2Info? {
         val key = CachePlayerKey(bvid, cid)
         cachedPlayerInfo(key)?.let { return it }
         return playerInfoFlight.run(key) {
@@ -382,7 +444,7 @@ class PlaybackRepository(
         }.value
     }
 
-    private fun cachedPlayerInfo(key: CachePlayerKey): app.bilume.core.network.PlayerV2Info? {
+    private fun cachedPlayerInfo(key: CachePlayerKey): PlayerV2Info? {
         val now = clockMs()
         return synchronized(playerInfoCache) {
             val entry = playerInfoCache[key]
@@ -395,7 +457,7 @@ class PlaybackRepository(
         }
     }
 
-    private suspend fun fetchPlayerInfoFromApi(bvid: String, cid: Long): app.bilume.core.network.PlayerV2Info? {
+    private suspend fun fetchPlayerInfoFromApi(bvid: String, cid: Long): PlayerV2Info? {
         return try {
             when (val result = api.playerV2(bvid, cid)) {
                 is AppResult.Success -> result.value
@@ -433,6 +495,9 @@ class PlaybackRepository(
         const val SIGNED_URL_CACHE_TTL_MS: Long = 2 * 60_000L
 
         const val PLAY_URL_CACHE_CAPACITY: Int = 16
+
+        /** playerV2 独立超时：超时后只放弃字幕/时间轴补充，不阻塞首帧。 */
+        const val PLAYER_V2_TIMEOUT_MS: Long = 5_000L
 
         private val LOGIN_REQUIRED_CODES = setOf(-101, -111)
     }

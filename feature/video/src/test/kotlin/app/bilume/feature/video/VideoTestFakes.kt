@@ -453,6 +453,7 @@ class FakeCommentPort : VideoCommentPort {
     override val interactions = MutableStateFlow<Map<Long, CommentInteraction>>(emptyMap())
     override val pendingComments = MutableStateFlow<List<Comment>>(emptyList())
     val pagers = mutableListOf<Triple<Long, VideoCommentSort, FakeCommentPager>>()
+    var createPagerFailure: Throwable? = null
     val replyPagers = mutableListOf<Triple<Long, Long, FakeReplyPager>>()
     val sendCalls = mutableListOf<SendCall>()
     val likeCalls = mutableListOf<Triple<Long, Long, Boolean>>()
@@ -502,6 +503,7 @@ class FakeCommentPort : VideoCommentPort {
     }
 
     override fun createPager(scope: CoroutineScope, oid: Long, sort: VideoCommentSort): VideoCommentPager {
+        createPagerFailure?.let { throw it }
         val pager = FakeCommentPager(pageState(oid, sort))
         pagers += Triple(oid, sort, pager)
         return pager

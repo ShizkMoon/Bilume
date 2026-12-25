@@ -552,6 +552,7 @@ class VideoViewModel(
                         )
                     }
                     refreshActionStates()
+                    preloadComments(detail.aid)
                     deps.registerVideo?.invoke(
                         detail.bvid.ifBlank { bvid },
                         detail.aid,
@@ -579,6 +580,7 @@ class VideoViewModel(
                                 upActionState = ActionState(),
                             )
                         }
+                        preloadComments(detail.aid)
                         startPlayback(detail, selectedPage)
                     } else {
                         _uiState.update { state ->
@@ -587,6 +589,23 @@ class VideoViewModel(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * 详情就绪后立即预取评论第一页（docs/technical-design.md §5.4）。
+     *
+     * 与播放源解析并行，失败只停留在评论域，不阻塞播放；切换视频时由 CommentController
+     * 按 oid 去重/重建，重复切到评论页签不会再次请求。
+     */
+    private fun preloadComments(aid: Long) {
+        if (aid <= 0L) return
+        try {
+            commentController.ensureLoaded()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // 评论预取失败不影响详情与播放。
         }
     }
 

@@ -5,6 +5,7 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.common.MediaErrorKind
 import app.bilume.core.data.support.fakeBiliApi
 import app.bilume.core.data.support.testDispatchers
+import app.bilume.core.data.timeline.TimelineMarkRepository
 import app.bilume.core.network.BiliApi
 import app.bilume.core.network.DashInfo
 import app.bilume.core.network.DashMediaTrack
@@ -17,12 +18,19 @@ import app.bilume.core.network.SubtitleTrack
 import app.bilume.core.network.ViewPoint
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlaybackRequest
+import app.bilume.core.player.TimelineMarkSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.lastOrNull
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,9 +95,14 @@ class PlaybackRepositoryTest {
                 },
             ),
         )
-        val repository = PlaybackRepository(api = api, dispatcherProvider = dispatchers)
+        val repository = PlaybackRepository(
+            api = api,
+            dispatcherProvider = dispatchers,
+            timelineMarkRepository = TimelineMarkRepository(),
+        )
+        val request = PlaybackRequest(bvid = "BV1", cid = 2000L)
 
-        val result = repository.resolve(PlaybackRequest(bvid = "BV1", cid = 2000L))
+        val result = repository.resolve(request)
 
         val resolved = (result as AppResult.Success).value
         val media = resolved.media as PlayableMedia.Dash
@@ -97,8 +110,49 @@ class PlaybackRepositoryTest {
         assertTrue(media.manifestXml.contains("https://backup.example/video.m4s?sign=2"))
         assertTrue(media.manifestXml.contains("https://upos.example/audio.m4s?sign=3"))
         assertEquals(120_000L, resolved.durationMs)
-        assertEquals(1, resolved.subtitles.size)
-        assertEquals("https://sub.example/zh.json", resolved.subtitles.single().url)
+        assertTrue(resolved.subtitles.isEmpty())
+
+        val supplement = repository.supplements(request)?.lastOrNull()
+        assertNotNull(supplement)
+        assertEquals(1, supplement!!.subtitles.size)
+        assertEquals("https://sub.example/zh.json", supplement.subtitles.single().url)
+        assertTrue(supplement.timelineMarks.any { it.source == TimelineMarkSource.ViewPoints })
+    }
+
+    @Test
+    fun resolve_doesNotWaitForSlowPlayerV2_andSupplementTimesOutIndependently() = runTest {
+        val dispatchers = testDispatchers()
+        val playerStarted = CompletableDeferred<Unit>()
+        val never = CompletableDeferred<Unit>()
+        val api = object : BiliApi by fakeBiliApi(emptyMap()) {
+            override suspend fun playUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> =
+                AppResult.Success(dashPlayUrl())
+
+            override suspend fun playerV2(bvid: String, cid: Long): AppResult<PlayerV2Info> {
+                playerStarted.complete(Unit)
+                never.await()
+                return AppResult.Success(PlayerV2Info())
+            }
+        }
+        val repository = PlaybackRepository(
+            api = api,
+            dispatcherProvider = dispatchers,
+            playerInfoTimeoutMs = 1_000L,
+        )
+        val request = PlaybackRequest(bvid = "BV1", cid = 2000L)
+
+        val resolved = repository.resolve(request)
+
+        assertTrue(resolved is AppResult.Success)
+        assertFalse(playerStarted.isCompleted)
+        assertTrue((resolved as AppResult.Success).value.subtitles.isEmpty())
+
+        val collectJob = async { repository.supplements(request)?.lastOrNull() }
+        playerStarted.await()
+        advanceTimeBy(1_000L)
+        advanceUntilIdle()
+
+        assertNull(collectJob.await())
     }
 
     @Test
@@ -170,6 +224,7 @@ class PlaybackRepositoryTest {
         val repository = PlaybackRepository(
             api = api,
             dispatcherProvider = dispatchers,
+            timelineMarkRepository = TimelineMarkRepository(),
             clockMs = { nowMs },
         )
         val request = PlaybackRequest(bvid = "BV1", cid = 2000L, qn = 80)
@@ -274,6 +329,14 @@ class PlaybackRepositoryTest {
                     playerV2Calls++
                     AppResult.Success(
                         PlayerV2Info(
+                            subtitles = listOf(
+                                SubtitleTrack(
+                                    lan = "zh-CN",
+                                    lanDoc = "中文",
+                                    subtitleUrl = "https://sub.example/zh.json",
+                                    id = 1L,
+                                ),
+                            ),
                             viewPoints = listOf(ViewPoint(type = 1, fromSec = 0L, toSec = 30L, content = "开头")),
                         ),
                     )
@@ -283,26 +346,36 @@ class PlaybackRepositoryTest {
         val repository = PlaybackRepository(
             api = api,
             dispatcherProvider = dispatchers,
+            timelineMarkRepository = TimelineMarkRepository(),
             clockMs = { nowMs },
         )
         val request = PlaybackRequest(bvid = "BV1", cid = 2000L, qn = 80)
 
-        repeat(2) { assertTrue(repository.resolve(request) is AppResult.Success) }
+        repeat(2) {
+            assertTrue(repository.resolve(request) is AppResult.Success)
+            repository.supplements(request)?.lastOrNull()
+        }
         assertEquals(1, playUrlCalls)
         assertEquals(1, playerV2Calls)
 
         nowMs += 60_000L
-        assertTrue(repository.resolve(request) is AppResult.Success)
+        val cached = (repository.resolve(request) as AppResult.Success).value
+        assertEquals(1, cached.subtitles.size)
+        assertTrue(cached.timelineMarks.any { it.source == TimelineMarkSource.ViewPoints })
+        repository.supplements(request)?.lastOrNull()
         assertEquals(1, playUrlCalls)
         assertEquals(1, playerV2Calls)
 
         nowMs += 60_000L
-        assertTrue(repository.resolve(request) is AppResult.Success)
+        val expired = (repository.resolve(request) as AppResult.Success).value
+        assertTrue(expired.subtitles.isEmpty())
+        repository.supplements(request)?.lastOrNull()
         assertEquals(2, playUrlCalls)
         assertEquals(2, playerV2Calls)
 
         repository.clearSignedUrlCache()
         assertTrue(repository.resolve(request) is AppResult.Success)
+        repository.supplements(request)?.lastOrNull()
         assertEquals(3, playUrlCalls)
         assertEquals(3, playerV2Calls)
     }
@@ -334,16 +407,23 @@ class PlaybackRepositoryTest {
         val repository = PlaybackRepository(api = api, dispatcherProvider = dispatchers)
         val request = PlaybackRequest(bvid = "BV1", cid = 2000L, qn = 80)
 
-        val jobs = List(5) { async { repository.resolve(request) } }
+        val jobs = List(5) {
+            async {
+                val resolved = repository.resolve(request)
+                val supplement = repository.supplements(request)?.lastOrNull()
+                resolved to supplement
+            }
+        }
         playUrlStarted.await()
-        advanceUntilIdle()
         releasePlayUrl.complete(Unit)
+        runCurrent()
         playerStarted.await()
-        advanceUntilIdle()
         releasePlayer.complete(Unit)
+        runCurrent()
         val results = jobs.awaitAll()
 
-        assertTrue("results=$results", results.all { it is AppResult.Success<*> })
+        assertTrue("results=$results", results.all { it.first is AppResult.Success<*> })
+        assertTrue("supplements=$results", results.all { it.second != null })
         assertEquals(1, playUrlCalls)
         assertEquals(1, playerV2Calls)
     }

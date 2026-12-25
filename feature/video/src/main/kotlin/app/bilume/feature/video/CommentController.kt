@@ -38,6 +38,7 @@ class CommentController(
 
     private var sheetJob: Job? = null
     private var sheetPager: VideoCommentPager? = null
+    private var sheetOid: Long = 0L
     private var sheetBase: List<Comment> = emptyList()
     private var sentComments: List<Comment> = emptyList()
     private var sentCommentsAid: Long? = null
@@ -72,18 +73,21 @@ class CommentController(
         }
     }
 
-    /** 打开评论面板；若评论区分页尚未创建则创建。 */
+    /** 打开评论面板；若当前目标的评论区分页尚未创建则创建，避免重复请求。 */
     fun open() {
         val oid = oidProvider()
         if (oid <= 0L) return
         _state.update { it.copy(visible = true) }
-        createSheetPager(oid, _state.value.sort)
+        if (sheetPager == null || sheetOid != oid) {
+            createSheetPager(oid, _state.value.sort)
+        }
     }
 
-    /** 预加载评论页签，不改变面板可见性。 */
+    /** 预加载评论页签，不改变面板可见性；同目标已创建分页时直接复用。 */
     fun ensureLoaded() {
         val oid = oidProvider()
-        if (oid <= 0L || sheetPager != null) return
+        if (oid <= 0L) return
+        if (sheetPager != null && sheetOid == oid) return
         createSheetPager(oid, _state.value.sort)
     }
 
@@ -483,12 +487,14 @@ class CommentController(
 
     private fun createSheetPager(oid: Long, sort: VideoCommentSort) {
         sheetJob?.cancel()
+        sheetPager = null
         sheetBase = emptyList()
         if (sentCommentsAid != null && sentCommentsAid != oid) {
             sentComments = emptyList()
             sentCommentsAid = null
         }
         val pager = comments.createPager(scope, oid, sort)
+        sheetOid = oid
         sheetPager = pager
         _state.update {
             it.copy(

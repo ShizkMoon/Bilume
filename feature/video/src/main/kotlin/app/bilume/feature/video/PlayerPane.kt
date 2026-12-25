@@ -112,6 +112,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -157,8 +158,11 @@ import app.bilume.core.player.SubtitleState
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.TimelineMarkKind
 import app.bilume.core.player.media3.BilumeVideoSurface
+import app.bilume.core.ui.BiliImageUrl
 import app.bilume.core.ui.UiNextAction
 import app.bilume.core.ui.toUiMessage
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import java.time.LocalTime
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -221,6 +225,7 @@ fun VideoPlayerPane(
     externalControlsHold: Boolean = false,
     panelsWide: Boolean = false,
     onVerticalPageScroll: ((Float) -> Boolean)? = null,
+    coverUrl: String? = null,
 ) {
     val activity = LocalActivity.current
     val context = LocalContext.current
@@ -264,6 +269,12 @@ fun VideoPlayerPane(
     val controlsFadeSpec: FiniteAnimationSpec<Float> =
         if (reduceMotion) BilumeMotion.reducedFade() else playerMotion.fastEffectsSpec()
     val durationMs = playerState.durationOrZero(engine.durationMs)
+    var firstFrameSeen by remember(uiState.selectedCid) { mutableStateOf(false) }
+    val firstFrameAvailable = playerFirstFrameAvailable(playerState)
+    LaunchedEffect(uiState.selectedCid, firstFrameAvailable) {
+        if (firstFrameAvailable) firstFrameSeen = true
+    }
+    val showPlayerCover = shouldShowPlayerCover(playerState, firstFrameSeen, inPip)
 
     var interactionTick by remember { mutableIntStateOf(0) }
     val resetHide: () -> Unit = { interactionTick++ }
@@ -527,6 +538,17 @@ fun VideoPlayerPane(
         )
 
         if (!inPip) {
+            AnimatedVisibility(
+                visible = showPlayerCover,
+                enter = fadeIn(animationSpec = controlsFadeSpec),
+                exit = fadeOut(animationSpec = controlsFadeSpec),
+            ) {
+                PlayerCoverPlaceholder(
+                    coverUrl = coverUrl,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
             PlayerScrims(
                 visible = controlsVisible && !locked,
                 topBarHeightPx = topBarHeightPx,
@@ -1007,6 +1029,47 @@ fun VideoPlayerPane(
  * Top and bottom chrome gradients. Kept below danmaku and subtitles so the scrim never dims
  * flying comments or captions; controls rely on their own containers for contrast.
  */
+@Composable
+private fun PlayerCoverPlaceholder(
+    coverUrl: String?,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.background(BilumeFixedColors.PlayerBackground)) {
+        val normalized = remember(coverUrl) { BiliImageUrl.normalize(coverUrl) }
+        var retryOriginal by remember(coverUrl) { mutableStateOf(false) }
+        var failed by remember(coverUrl) { mutableStateOf(false) }
+        if (normalized != null && !failed) {
+            val original = remember(normalized) { BiliImageUrl.original(normalized) ?: normalized }
+            val model = remember(normalized, retryOriginal) {
+                if (retryOriginal) {
+                    original
+                } else {
+                    BiliImageUrl.cover(normalized, 720) ?: original
+                }
+            }
+            AsyncImage(
+                model = model,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                onState = { state ->
+                    when (state) {
+                        is AsyncImagePainter.State.Success -> Unit
+                        is AsyncImagePainter.State.Error -> {
+                            if (!retryOriginal && model != original) {
+                                retryOriginal = true
+                            } else {
+                                failed = true
+                            }
+                        }
+                        else -> Unit
+                    }
+                },
+            )
+        }
+    }
+}
+
 @Composable
 private fun PlayerScrims(
     visible: Boolean,

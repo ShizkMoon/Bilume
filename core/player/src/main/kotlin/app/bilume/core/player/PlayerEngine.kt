@@ -61,6 +61,10 @@ sealed interface PlayerState {
         val isPlaying: Boolean,
         val isBuffering: Boolean,
         val speed: Float,
+        /** 展示方向上的视频宽度（像素）；未知或纯音频为 0。 */
+        val videoWidth: Int = 0,
+        /** 展示方向上的视频高度（像素）；未知或纯音频为 0。 */
+        val videoHeight: Int = 0,
     ) : PlayerState
 
     data class Ended(val durationMs: Long) : PlayerState

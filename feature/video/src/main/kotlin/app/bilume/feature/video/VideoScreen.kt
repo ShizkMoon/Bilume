@@ -1,8 +1,11 @@
 package app.bilume.feature.video
 
+import android.app.Activity
 import android.app.PictureInPictureParams
+import androidx.activity.ComponentActivity
 import android.content.pm.ActivityInfo
 import android.os.Build
+import android.view.View
 import android.util.Rational
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -64,6 +67,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -80,6 +85,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import app.bilume.core.player.PlayerState
 import app.bilume.core.player.media3.DevicePlaybackCapabilities
 import app.bilume.core.player.media3.PlayerKeepScreenOn
 import app.bilume.core.player.media3.PlayerStatusBarIcons
@@ -101,6 +107,9 @@ import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.ui.videoCardBoundsKey
 import app.bilume.core.designsystem.rememberBilumeWidthClass
 import app.bilume.core.navigation.VideoRoute
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -161,15 +170,10 @@ fun VideoScreen(
     isActive: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
-    val subtitleState by viewModel.subtitleState.collectAsStateWithLifecycle()
-    val danmakuConfig by viewModel.danmakuConfig.collectAsStateWithLifecycle()
-    val danmakuSegments by viewModel.danmakuSegments.collectAsStateWithLifecycle()
-    val currentDanmakuSegment by viewModel.currentDanmakuSegment.collectAsStateWithLifecycle()
-    val skippableMark by viewModel.skippableMark.collectAsStateWithLifecycle()
-    val danmakuPrefs by viewModel.danmakuPreferences.collectAsStateWithLifecycle()
-    val commentSheet by viewModel.commentSheet.collectAsStateWithLifecycle()
-    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+    // 高频播放/弹幕/评论/下载状态在各自消费的子组合中收集，避免细粒度变化重组整棵视频页。
+    val commentSheetVisible by remember(viewModel) {
+        viewModel.commentSheet.map { it.visible }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.commentSheet.value.visible)
 
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -184,6 +188,7 @@ fun VideoScreen(
     var locked by rememberSaveable { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
     var pipEntering by remember { mutableStateOf(false) }
+    var playerBounds by remember { mutableStateOf<VideoPipRect?>(null) }
     var showDanmakuSettings by rememberSaveable { mutableStateOf(false) }
     var showTimeline by rememberSaveable { mutableStateOf(false) }
     var showDownloadSheet by rememberSaveable { mutableStateOf(false) }
@@ -214,17 +219,31 @@ fun VideoScreen(
         }
     }
 
+    val buildPipParams: (Boolean) -> PictureInPictureParams = { autoEnter ->
+        val ready = viewModel.playerState.value as? PlayerState.Ready
+        val aspect = VideoPipPolicy.aspectRatio(
+            videoWidth = ready?.videoWidth ?: 0,
+            videoHeight = ready?.videoHeight ?: 0,
+        )
+        PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(aspect.width, aspect.height))
+            .apply {
+                VideoPipPolicy.sourceRectHint(playerBounds)?.let { rect ->
+                    setSourceRectHint(android.graphics.Rect(rect.left, rect.top, rect.right, rect.bottom))
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setAutoEnterEnabled(autoEnter)
+                }
+            }
+            .build()
+    }
     val enterPip: () -> Boolean = {
-        val component = activity as? androidx.activity.ComponentActivity
+        val component = activity as? ComponentActivity
         val result = if (component == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             false
         } else {
             try {
-                component.enterPictureInPictureMode(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(16, 9))
-                        .build(),
-                )
+                component.enterPictureInPictureMode(buildPipParams(false))
             } catch (_: Throwable) {
                 false
             }
@@ -233,12 +252,22 @@ fun VideoScreen(
         result
     }
 
+    VideoPipAutoEnterEffect(
+        viewModel = viewModel,
+        activity = activity,
+        inPip = inPip,
+        isActive = isActive,
+        buildParams = buildPipParams,
+    )
+
     // Automatic PiP is tied to the user-leave hint, not every ON_PAUSE. Back navigation inside
     // Bilume therefore leaves the page normally instead of unexpectedly converting it to PiP.
+    // Android 12+ uses auto-enter params maintained by VideoPipAutoEnterEffect.
     DisposableEffect(activity, viewModel) {
-        val component = activity as? androidx.activity.ComponentActivity
+        val component = activity as? ComponentActivity
             ?: return@DisposableEffect onDispose {}
         val listener = Runnable {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return@Runnable
             val state = viewModel.uiState.value
             val playing = viewModel.playerState.value.isPlayingState()
             if (!component.isChangingConfigurations && state.pipAutoEnter && playing) {
@@ -350,12 +379,7 @@ fun VideoScreen(
     }
 
     val view = LocalView.current
-    val keepScreenOnOwner = remember { Any() }
-    val playing = playerState.isPlayingState()
-    DisposableEffect(view, isActive, playing) {
-        PlayerKeepScreenOn.update(view, keepScreenOnOwner, isActive && playing)
-        onDispose { PlayerKeepScreenOn.update(view, keepScreenOnOwner, false) }
-    }
+    VideoKeepScreenOnEffect(viewModel = viewModel, view = view, isActive = isActive)
     val statusBarOwner = remember { Any() }
     DisposableEffect(window, isActive) {
         val activeWindow = window
@@ -432,7 +456,7 @@ fun VideoScreen(
     val panelContentVisible by remember(immersive, fullscreenProgress) {
         derivedStateOf { !immersive || fullscreenProgress.value < 1f }
     }
-    val externalPanelOpen = showDanmakuSettings || showTimeline || commentSheet.visible
+    val externalPanelOpen = showDanmakuSettings || showTimeline || commentSheetVisible
 
     Box(
         modifier = modifier
@@ -484,7 +508,6 @@ fun VideoScreen(
                         VideoTabbedPanel(
                             viewModel = viewModel,
                             uiState = uiState,
-                            commentSheet = commentSheet,
                             scrollController = pagerScrollController,
                             twoPane = twoPane,
                             isLoggedIn = uiState.isLoggedIn,
@@ -501,16 +524,9 @@ fun VideoScreen(
                 }
             },
             player = {
-                VideoPlayerPane(
-                    engine = viewModel.playerEngine,
-                    playerState = playerState,
-                    positionMs = viewModel.positionMs,
+                VideoPlayerSlot(
+                    viewModel = viewModel,
                     uiState = uiState,
-                    subtitleState = subtitleState,
-                    danmakuConfig = danmakuConfig,
-                    danmakuSegments = danmakuSegments,
-                    currentDanmakuSegment = currentDanmakuSegment,
-                    skippableMark = skippableMark,
                     controlsVisible = controlsVisible,
                     onControlsVisibleChange = { controlsVisible = it },
                     locked = locked,
@@ -519,7 +535,6 @@ fun VideoScreen(
                     onToggleFullscreen = { isFullscreen = !isFullscreen },
                     inPip = inPip,
                     actions = playerActions,
-                    modifier = Modifier.fillMaxSize(),
                     externalControlsHold = externalPanelOpen,
                     panelsWide = twoPane,
                     onVerticalPageScroll = if (!twoPane && !isFullscreen) {
@@ -527,6 +542,10 @@ fun VideoScreen(
                     } else {
                         null
                     },
+                    onBoundsChanged = { rect ->
+                        if (rect != playerBounds) playerBounds = rect
+                    },
+                    modifier = Modifier.fillMaxSize(),
                 )
             },
         )
@@ -540,9 +559,8 @@ fun VideoScreen(
         )
 
         if (showDanmakuSettings) {
-            VideoDanmakuSettingsSheet(
-                prefs = danmakuPrefs,
-                onUpdate = { transform -> viewModel.updateDanmaku(transform) },
+            VideoDanmakuSettingsHost(
+                viewModel = viewModel,
                 onDismiss = { showDanmakuSettings = false },
                 isWide = twoPane,
             )
@@ -555,61 +573,19 @@ fun VideoScreen(
                 isWide = twoPane,
             )
         }
-        if (commentSheet.visible && onOpenComments == null) {
-            VideoCommentSheet(
-                state = commentSheet,
-                isLoggedIn = uiState.isLoggedIn,
-                onDismiss = { viewModel.closeComments() },
-                onSortChange = { sort -> viewModel.setCommentSort(sort) },
-                onRefresh = { viewModel.refreshComments() },
-                onLoadMore = { viewModel.loadMoreComments() },
-                onDraftChange = { text -> viewModel.setCommentDraft(text) },
-                onSend = { viewModel.sendComment() },
-                onLike = { comment -> viewModel.toggleCommentLike(comment) },
-                onDislike = { comment -> viewModel.toggleCommentDislike(comment) },
-                onReplyTarget = { comment -> viewModel.setReplyTarget(comment) },
-                onLogin = onLogin,
-                upAuthorMid = uiState.detail?.up?.mid,
-                isWide = twoPane,
-                onOpenReplies = { comment -> viewModel.openCommentReplies(comment) },
-            )
-        }
-        commentSheet.replyThread?.let { thread ->
-            VideoReplyThreadSheet(
-                state = thread,
-                isLoggedIn = uiState.isLoggedIn,
-                onDismiss = { viewModel.closeCommentReplies() },
-                onRefresh = { viewModel.refreshCommentReplies() },
-                onLoadMore = { viewModel.loadMoreCommentReplies() },
-                onDraftChange = { text -> viewModel.setReplyDraft(text) },
-                onSend = { viewModel.sendReply() },
-                onLike = { reply -> viewModel.toggleReplyLike(reply) },
-                onDislike = { reply -> viewModel.toggleReplyDislike(reply) },
-                onReplyTarget = { reply -> viewModel.setReplyTargetReply(reply) },
-                onRootLike = { comment -> viewModel.toggleCommentLike(comment) },
-                onRootDislike = { comment -> viewModel.toggleCommentDislike(comment) },
-                onLogin = onLogin,
-                upAuthorMid = uiState.detail?.up?.mid,
-                isWide = false,
-            )
-        }
+        VideoCommentOverlayHost(
+            viewModel = viewModel,
+            uiState = uiState,
+            onLogin = onLogin,
+            isWide = twoPane,
+            enabled = onOpenComments == null,
+        )
         if (showDownloadSheet) {
-            val pages = uiState.detail?.pages.orEmpty()
-            val currentPage = pages.firstOrNull { it.cid == uiState.selectedCid }
-                ?: pages.firstOrNull()
-            VideoDownloadSheet(
+            VideoDownloadSheetHost(
+                viewModel = viewModel,
+                uiState = uiState,
                 isWide = twoPane,
-                detail = uiState.detail,
-                initialPage = currentPage,
-                initialQuality = uiState.selectedQuality,
-                isLoggedIn = uiState.isLoggedIn,
-                downloadState = downloadState,
                 onDismiss = { showDownloadSheet = false },
-                onDownload = { page, quality -> viewModel.downloadPage(page, quality) },
-                onPause = viewModel::pauseDownload,
-                onResume = viewModel::resumeDownload,
-                onRetry = viewModel::retryDownload,
-                onRemove = viewModel::removeDownload,
                 onPlayVideo = { bvid, cid ->
                     showDownloadSheet = false
                     val target = onPlayOfflineVideo
@@ -820,6 +796,233 @@ private fun calculateVideoGeometry(
 }
 
 @Composable
+private fun VideoPlayerSlot(
+    viewModel: VideoViewModel,
+    uiState: VideoUiState,
+    controlsVisible: Boolean,
+    onControlsVisibleChange: (Boolean) -> Unit,
+    locked: Boolean,
+    onLockedChange: (Boolean) -> Unit,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    inPip: Boolean,
+    actions: PlayerActions,
+    externalControlsHold: Boolean,
+    panelsWide: Boolean,
+    onVerticalPageScroll: ((Float) -> Boolean)?,
+    onBoundsChanged: (VideoPipRect?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val subtitleState by viewModel.subtitleState.collectAsStateWithLifecycle()
+    val danmakuConfig by viewModel.danmakuConfig.collectAsStateWithLifecycle()
+    val danmakuSegments by viewModel.danmakuSegments.collectAsStateWithLifecycle()
+    val currentDanmakuSegment by viewModel.currentDanmakuSegment.collectAsStateWithLifecycle()
+    val skippableMark by viewModel.skippableMark.collectAsStateWithLifecycle()
+    Box(
+        modifier = modifier.onGloballyPositioned { coordinates ->
+            val bounds = coordinates.boundsInWindow()
+            onBoundsChanged(
+                VideoPipRect(
+                    left = bounds.left.roundToInt(),
+                    top = bounds.top.roundToInt(),
+                    right = bounds.right.roundToInt(),
+                    bottom = bounds.bottom.roundToInt(),
+                ),
+            )
+        },
+    ) {
+        VideoPlayerPane(
+            engine = viewModel.playerEngine,
+            playerState = playerState,
+            positionMs = viewModel.positionMs,
+            uiState = uiState,
+            subtitleState = subtitleState,
+            danmakuConfig = danmakuConfig,
+            danmakuSegments = danmakuSegments,
+            currentDanmakuSegment = currentDanmakuSegment,
+            skippableMark = skippableMark,
+            controlsVisible = controlsVisible,
+            onControlsVisibleChange = onControlsVisibleChange,
+            locked = locked,
+            onLockedChange = onLockedChange,
+            isFullscreen = isFullscreen,
+            onToggleFullscreen = onToggleFullscreen,
+            inPip = inPip,
+            actions = actions,
+            modifier = Modifier.fillMaxSize(),
+            externalControlsHold = externalControlsHold,
+            panelsWide = panelsWide,
+            onVerticalPageScroll = onVerticalPageScroll,
+            coverUrl = uiState.detail?.coverUrl,
+        )
+    }
+}
+
+@Composable
+private fun VideoKeepScreenOnEffect(
+    viewModel: VideoViewModel,
+    view: View,
+    isActive: Boolean,
+) {
+    val playing by remember(viewModel) {
+        viewModel.playerState.map { it.isPlayingState() }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.playerState.value.isPlayingState())
+    val owner = remember { Any() }
+    DisposableEffect(view, isActive, playing) {
+        PlayerKeepScreenOn.update(view, owner, isActive && playing)
+        onDispose { PlayerKeepScreenOn.update(view, owner, false) }
+    }
+}
+
+private data class VideoPipAutoEnterState(
+    val autoEnter: Boolean,
+    val playing: Boolean,
+    val videoWidth: Int,
+    val videoHeight: Int,
+)
+
+@Composable
+private fun VideoPipAutoEnterEffect(
+    viewModel: VideoViewModel,
+    activity: Activity?,
+    inPip: Boolean,
+    isActive: Boolean,
+    buildParams: (Boolean) -> PictureInPictureParams,
+) {
+    val component = activity as? ComponentActivity ?: return
+    if (!VideoPipPolicy.supportsAutoEnter(Build.VERSION.SDK_INT)) return
+    val state by remember(viewModel) {
+        combine(
+            viewModel.uiState.map { it.pipAutoEnter }.distinctUntilChanged(),
+            viewModel.playerState.map { playerState ->
+                val ready = playerState as? PlayerState.Ready
+                Triple(
+                    playerState.isPlayingState(),
+                    ready?.videoWidth ?: 0,
+                    ready?.videoHeight ?: 0,
+                )
+            }.distinctUntilChanged(),
+        ) { autoEnter, playback ->
+            VideoPipAutoEnterState(
+                autoEnter = autoEnter,
+                playing = playback.first,
+                videoWidth = playback.second,
+                videoHeight = playback.third,
+            )
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = VideoPipAutoEnterState(false, false, 0, 0))
+    val enabled = VideoPipPolicy.shouldAutoEnter(
+        autoEnterEnabled = state.autoEnter,
+        isPlaying = state.playing,
+        isActive = isActive,
+        inPip = inPip,
+        sdkInt = Build.VERSION.SDK_INT,
+    )
+    val latestBuildParams by rememberUpdatedState(buildParams)
+    DisposableEffect(component, enabled, state.videoWidth, state.videoHeight) {
+        runCatching { component.setPictureInPictureParams(latestBuildParams(enabled)) }
+        onDispose {
+            if (enabled) {
+                runCatching { component.setPictureInPictureParams(latestBuildParams(false)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoDanmakuSettingsHost(
+    viewModel: VideoViewModel,
+    onDismiss: () -> Unit,
+    isWide: Boolean,
+) {
+    val prefs by viewModel.danmakuPreferences.collectAsStateWithLifecycle()
+    VideoDanmakuSettingsSheet(
+        prefs = prefs,
+        onUpdate = { transform -> viewModel.updateDanmaku(transform) },
+        onDismiss = onDismiss,
+        isWide = isWide,
+    )
+}
+
+@Composable
+private fun VideoCommentOverlayHost(
+    viewModel: VideoViewModel,
+    uiState: VideoUiState,
+    onLogin: () -> Unit,
+    isWide: Boolean,
+    enabled: Boolean,
+) {
+    val commentSheet by viewModel.commentSheet.collectAsStateWithLifecycle()
+    if (enabled && commentSheet.visible) {
+        VideoCommentSheet(
+            state = commentSheet,
+            isLoggedIn = uiState.isLoggedIn,
+            onDismiss = { viewModel.closeComments() },
+            onSortChange = { sort -> viewModel.setCommentSort(sort) },
+            onRefresh = { viewModel.refreshComments() },
+            onLoadMore = { viewModel.loadMoreComments() },
+            onDraftChange = { text -> viewModel.setCommentDraft(text) },
+            onSend = { viewModel.sendComment() },
+            onLike = { comment -> viewModel.toggleCommentLike(comment) },
+            onDislike = { comment -> viewModel.toggleCommentDislike(comment) },
+            onReplyTarget = { comment -> viewModel.setReplyTarget(comment) },
+            onLogin = onLogin,
+            upAuthorMid = uiState.detail?.up?.mid,
+            isWide = isWide,
+            onOpenReplies = { comment -> viewModel.openCommentReplies(comment) },
+        )
+    }
+    commentSheet.replyThread?.let { thread ->
+        VideoReplyThreadSheet(
+            state = thread,
+            isLoggedIn = uiState.isLoggedIn,
+            onDismiss = { viewModel.closeCommentReplies() },
+            onRefresh = { viewModel.refreshCommentReplies() },
+            onLoadMore = { viewModel.loadMoreCommentReplies() },
+            onDraftChange = { text -> viewModel.setReplyDraft(text) },
+            onSend = { viewModel.sendReply() },
+            onLike = { reply -> viewModel.toggleReplyLike(reply) },
+            onDislike = { reply -> viewModel.toggleReplyDislike(reply) },
+            onReplyTarget = { reply -> viewModel.setReplyTargetReply(reply) },
+            onRootLike = { comment -> viewModel.toggleCommentLike(comment) },
+            onRootDislike = { comment -> viewModel.toggleCommentDislike(comment) },
+            onLogin = onLogin,
+            upAuthorMid = uiState.detail?.up?.mid,
+            isWide = false,
+        )
+    }
+}
+
+@Composable
+private fun VideoDownloadSheetHost(
+    viewModel: VideoViewModel,
+    uiState: VideoUiState,
+    isWide: Boolean,
+    onDismiss: () -> Unit,
+    onPlayVideo: (String, Long) -> Unit,
+) {
+    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+    val pages = uiState.detail?.pages.orEmpty()
+    val currentPage = pages.firstOrNull { it.cid == uiState.selectedCid } ?: pages.firstOrNull()
+    VideoDownloadSheet(
+        isWide = isWide,
+        detail = uiState.detail,
+        initialPage = currentPage,
+        initialQuality = uiState.selectedQuality,
+        isLoggedIn = uiState.isLoggedIn,
+        downloadState = downloadState,
+        onDismiss = onDismiss,
+        onDownload = { page, quality -> viewModel.downloadPage(page, quality) },
+        onPause = viewModel::pauseDownload,
+        onResume = viewModel::resumeDownload,
+        onRetry = viewModel::retryDownload,
+        onRemove = viewModel::removeDownload,
+        onPlayVideo = onPlayVideo,
+    )
+}
+
+@Composable
 private fun VideoStageBackdrop(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
@@ -833,7 +1036,6 @@ private fun VideoStageBackdrop(modifier: Modifier = Modifier) {
 private fun VideoTabbedPanel(
     viewModel: VideoViewModel,
     uiState: VideoUiState,
-    commentSheet: CommentSheetUiState,
     scrollController: VideoPagerScrollController,
     twoPane: Boolean,
     isLoggedIn: Boolean,
@@ -995,7 +1197,9 @@ private fun VideoTabbedPanel(
                             onOpenDownload = onOpenDownload,
                             scrollState = scrollController.infoScrollState,
                         )
-                        VIDEO_TAB_COMMENTS -> VideoCommentsPage(
+                        VIDEO_TAB_COMMENTS -> {
+                            val commentSheet by viewModel.commentSheet.collectAsStateWithLifecycle()
+                            VideoCommentsPage(
                             state = commentSheet,
                             isLoggedIn = isLoggedIn,
                             upAuthorMid = uiState.detail?.up?.mid,
@@ -1011,7 +1215,8 @@ private fun VideoTabbedPanel(
                             listState = scrollController.commentsListState,
                             modifier = Modifier.fillMaxSize(),
                             onOpenReplies = { comment -> viewModel.openCommentReplies(comment) },
-                        )
+                            )
+                        }
                         else -> VideoRelatedPage(
                             viewModel = viewModel,
                             uiState = uiState,

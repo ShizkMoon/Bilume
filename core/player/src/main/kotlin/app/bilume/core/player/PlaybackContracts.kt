@@ -4,6 +4,7 @@ import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.MediaErrorKind
+import kotlinx.coroutines.flow.Flow
 
 /**
  * 播放请求：视频与分P标识 + 目标清晰度 qn。
@@ -34,6 +35,16 @@ data class ResolvedPlayback(
     val timelineMarks: List<TimelineMark> = emptyList(),
 )
 
+/**
+ * 解析后到达的补充信息：字幕轨与时间轴标记。
+ *
+ * playerV2 等次级请求不阻塞 [ResolvedPlayback] 与首帧加载，由实现方以流式方式异步补齐。
+ */
+data class PlaybackSupplement(
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    val timelineMarks: List<TimelineMark> = emptyList(),
+)
+
 /** 已下载条目定位结果：离线播放所需的最小信息。 */
 data class OfflinePlaybackSource(
     val downloadId: String,
@@ -47,6 +58,12 @@ data class OfflinePlaybackSource(
  */
 interface PlaybackMediaResolver {
     suspend fun resolve(request: PlaybackRequest): AppResult<ResolvedPlayback>
+
+    /**
+     * 可选：播放开始后在后台补齐字幕与时间轴。返回 null 表示该解析器没有补充信息。
+     * 流失败只影响补充内容，不得影响当前播放。
+     */
+    fun supplements(request: PlaybackRequest): Flow<PlaybackSupplement>? = null
 }
 
 /**

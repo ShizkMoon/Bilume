@@ -159,15 +159,35 @@ class VideoViewModelTest {
 
         assertTrue(h.danmaku.prefetchCalls.isNotEmpty())
         assertEquals(1002L, h.danmaku.prefetchCalls.first().cid)
-        assertTrue(h.comments.pagers.isEmpty())
 
-        vm.ensureCommentsLoaded()
-        advanceUntilIdle()
         assertEquals(1, h.comments.pagers.size)
         assertEquals(100L, h.comments.pagers.single().first)
         assertEquals(VideoCommentSort.Hot, h.comments.pagers.single().second)
         assertEquals(1, vm.commentSheet.value.items.size)
         assertFalse(vm.commentSheet.value.visible)
+        val pager = h.comments.pagers.single().third
+        assertEquals(1, pager.refreshCalls)
+
+        vm.ensureCommentsLoaded()
+        vm.ensureCommentsLoaded()
+        advanceUntilIdle()
+        assertEquals(1, h.comments.pagers.size)
+        assertEquals(1, pager.refreshCalls)
+        assertFalse(vm.commentSheet.value.visible)
+    }
+
+    @Test
+    fun `comment preload failure does not block playback`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        h.comments.createPagerFailure = IllegalStateException("comment preload failed")
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.detail)
+        assertFalse(vm.uiState.value.detailLoading)
+        assertEquals(1, h.engine.loaded.size)
+        assertTrue(h.comments.pagers.isEmpty())
+        assertTrue(vm.commentSheet.value.items.isEmpty())
     }
 
     @Test

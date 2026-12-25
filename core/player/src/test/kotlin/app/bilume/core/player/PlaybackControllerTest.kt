@@ -7,7 +7,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -48,6 +50,59 @@ class PlaybackControllerTest {
         advanceUntilIdle()
         assertEquals(PlayerState.Ready(100_000L, true, true, false, 1f), controller.state.value)
         assertTrue(controller.isPlaying.value)
+    }
+
+    @Test
+    fun `supplements arrive after engine load without blocking first frame`() = runTest {
+        val engine = FakePlayerEngine()
+        val media = PlayableMedia.Progressive("https://cdn.example.com/v.m4s", audioUrl = null)
+        val subtitles = listOf(SubtitleTrack(2, "zh-CN", "中文", "https://cdn.example.com/s.json"))
+        val marks = listOf(TimelineMark(3_000L, 4_000L, TimelineMarkKind.Chapter, "章节", TimelineMarkSource.ViewPoints))
+        val supplements = MutableSharedFlow<PlaybackSupplement>(extraBufferCapacity = 4)
+        val resolver = object : PlaybackMediaResolver {
+            override suspend fun resolve(request: PlaybackRequest): AppResult<ResolvedPlayback> =
+                AppResult.Success(ResolvedPlayback(media = media, durationMs = 100_000L))
+
+            override fun supplements(request: PlaybackRequest) = supplements
+        }
+        val controller = newController(engine, resolver, FakeHistory(), clock = { 0L })
+
+        controller.load("BV1slow", 1L)
+        advanceUntilIdle()
+
+        assertEquals(1, engine.loadCount)
+        assertEquals(media, engine.loadedMedia)
+        assertTrue(controller.subtitles.value.isEmpty())
+        assertTrue(controller.timelineMarks.value.isEmpty())
+
+        supplements.emit(PlaybackSupplement(subtitles = subtitles, timelineMarks = marks))
+        advanceUntilIdle()
+
+        assertEquals(subtitles, controller.subtitles.value)
+        assertEquals(marks, controller.timelineMarks.value)
+        assertEquals(1, engine.loadCount)
+    }
+
+    @Test
+    fun `supplement failure is ignored and playback stays loaded`() = runTest {
+        val engine = FakePlayerEngine()
+        val media = PlayableMedia.Progressive("https://cdn.example.com/v.m4s", audioUrl = null)
+        val resolver = object : PlaybackMediaResolver {
+            override suspend fun resolve(request: PlaybackRequest): AppResult<ResolvedPlayback> =
+                AppResult.Success(ResolvedPlayback(media = media, durationMs = 100_000L))
+
+            override fun supplements(request: PlaybackRequest) = flow<PlaybackSupplement> {
+                throw IllegalStateException("playerV2 failed")
+            }
+        }
+        val controller = newController(engine, resolver, FakeHistory(), clock = { 0L })
+
+        controller.load("BV1fail", 1L)
+        advanceUntilIdle()
+
+        assertEquals(1, engine.loadCount)
+        assertEquals(media, engine.loadedMedia)
+        assertEquals(PlayerState.Preparing, controller.state.value)
     }
 
     @Test

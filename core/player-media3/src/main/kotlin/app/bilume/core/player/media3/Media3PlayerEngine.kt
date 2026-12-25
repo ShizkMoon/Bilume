@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -389,6 +390,10 @@ class Media3PlayerEngine internal constructor(
             syncState()
         }
 
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            syncState()
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             handlePlayerError(error)
         }
@@ -550,12 +555,18 @@ class Media3PlayerEngine internal constructor(
     private fun readyState(isBuffering: Boolean): PlayerState.Ready {
         val duration = readDurationMs()
         durationMsValue = duration
+        val size = player.videoSize
+        val rotated = size.unappliedRotationDegrees == 90 || size.unappliedRotationDegrees == 270
+        val videoWidth = if (rotated) size.height else size.width
+        val videoHeight = if (rotated) size.width else size.height
         return PlayerState.Ready(
             durationMs = duration,
             playWhenReady = player.playWhenReady,
             isPlaying = player.isPlaying,
             isBuffering = isBuffering,
             speed = player.playbackParameters.speed,
+            videoWidth = videoWidth.coerceAtLeast(0),
+            videoHeight = videoHeight.coerceAtLeast(0),
         )
     }
 

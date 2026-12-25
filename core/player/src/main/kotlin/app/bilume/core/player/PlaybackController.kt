@@ -62,6 +62,7 @@ class PlaybackController(
     private val progressThrottle = ProgressReportThrottle(config.progressHeartbeatMs)
     private val resumeCache = HashMap<Pair<String, Long>, Long>()
     private var loadJob: Job? = null
+    private var supplementJob: Job? = null
     private var activeMedia: PlayableMedia? = null
     private var activeDurationMs: Long = 0L
     private var desiredPlayWhenReady: Boolean = true
@@ -153,6 +154,8 @@ class PlaybackController(
     fun adoptExisting(item: PlaybackQueueItem) {
         loadJob?.cancel()
         loadJob = null
+        supplementJob?.cancel()
+        supplementJob = null
         released = false
         autoRetryUsed = false
         _currentItem.value = item
@@ -177,6 +180,8 @@ class PlaybackController(
         released = true
         loadJob?.cancel()
         loadJob = null
+        supplementJob?.cancel()
+        supplementJob = null
         engine.release()
         _state.value = PlayerState.Released
     }
@@ -206,10 +211,13 @@ class PlaybackController(
         startPositionMsOverride: Long? = null,
     ) {
         loadJob?.cancel()
+        supplementJob?.cancel()
+        supplementJob = null
         _state.value = PlayerState.Preparing
         autoRetryUsed = false
         loadJob = scope.launch {
-            val resolved = when (val result = resolver.resolve(PlaybackRequest(item.bvid, item.cid, item.qn))) {
+            val request = PlaybackRequest(item.bvid, item.cid, item.qn)
+            val resolved = when (val result = resolver.resolve(request)) {
                 is AppResult.Success -> result.value
                 is AppResult.Failure -> {
                     _state.value = PlayerState.Error(result.error)
@@ -240,6 +248,39 @@ class PlaybackController(
             progressThrottle.markReported(clock(), clampedStart)
             engine.load(resolved.media, clampedStart, desiredPlayWhenReady)
             applyDesiredParameters()
+            subscribeSupplements(request)
+        }
+    }
+
+    /**
+     * 首帧加载完成后订阅补充分片：playerV2 字幕/时间轴异步到达时更新，失败静默忽略。
+     * 独立于 [loadJob]，不阻塞 [PlayerEngine.load] 也不影响引擎状态归约。
+     */
+    private fun subscribeSupplements(request: PlaybackRequest) {
+        supplementJob?.cancel()
+        supplementJob = null
+        val supplements = try {
+            resolver.supplements(request)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            null
+        } ?: return
+        supplementJob = scope.launch {
+            try {
+                supplements.collect { supplement ->
+                    if (supplement.subtitles.isNotEmpty()) {
+                        _subtitles.value = supplement.subtitles
+                    }
+                    if (supplement.timelineMarks.isNotEmpty()) {
+                        _timelineMarks.value = supplement.timelineMarks
+                    }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // 补充信息失败只影响字幕/时间轴，不影响播放。
+            }
         }
     }
 
