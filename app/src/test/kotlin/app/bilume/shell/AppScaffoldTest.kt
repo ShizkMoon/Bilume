@@ -59,4 +59,31 @@ class AppScaffoldTest {
         assertFalse(shouldShowNavigationChrome(backStackSize = 1, hasPendingShortLink = true))
         assertFalse(shouldShowNavigationChrome(backStackSize = 2, hasPendingShortLink = true))
     }
+
+    @Test
+    fun `reduce motion snaps shell motion while default motion animates`() {
+        assertEquals(ShellMotionPolicy.Snap, shellMotionPolicy(reduceMotion = true))
+        assertEquals(ShellMotionPolicy.Animated, shellMotionPolicy(reduceMotion = false))
+    }
+
+    @Test
+    fun `shell inset flags keep content clear of system bars except in full bleed`() {
+        assertEquals(
+            ShellInsetFlags(start = true, top = true, end = true, bottom = true),
+            shellInsetFlags(fullBleedContent = false, showRail = false, showBottomBar = false),
+        )
+        assertEquals(
+            ShellInsetFlags(start = false, top = true, end = true, bottom = true),
+            shellInsetFlags(fullBleedContent = false, showRail = true, showBottomBar = false),
+        )
+        assertEquals(
+            ShellInsetFlags(start = true, top = true, end = true, bottom = false),
+            shellInsetFlags(fullBleedContent = false, showRail = false, showBottomBar = true),
+        )
+        assertEquals(
+            ShellInsetFlags(start = false, top = false, end = false, bottom = false),
+            shellInsetFlags(fullBleedContent = true, showRail = false, showBottomBar = false),
+        )
+    }
+
 }

@@ -72,6 +72,16 @@ internal fun SettingsRepository.themeStateFlow(): Flow<BilumeAppThemeState> = pr
     .map { appPreferences -> appPreferences.appearance.toBilumeAppThemeState() }
     .distinctUntilChanged()
 
+/** 保存首帧是否已经过去；提在主题宿主层，跨启动壳层切正式界面时不重建。 */
+internal class LaunchFrameLatch {
+    var firstFramePassed: Boolean by mutableStateOf(false)
+        private set
+
+    fun markFirstFramePassed() {
+        firstFramePassed = true
+    }
+}
+
 /**
  * Applies [BilumeTheme] and keeps the Android window in sync with the resolved color mode.
  *
@@ -82,8 +92,9 @@ internal fun SettingsRepository.themeStateFlow(): Flow<BilumeAppThemeState> = pr
  * padding keeps working.
  */
 @Composable
-fun BilumeAppTheme(
+internal fun BilumeAppTheme(
     state: BilumeAppThemeState = BilumeAppThemeState(),
+    launchFrame: LaunchFrameLatch,
     motionScheme: MotionScheme = MotionScheme.expressive(),
     content: @Composable () -> Unit,
 ) {
@@ -108,13 +119,13 @@ fun BilumeAppTheme(
     ) {
         val themeBackground = MaterialTheme.colorScheme.background
         // 首帧与启动窗口/Splash 保持同一品牌底色，随后再平滑过渡到动态取色方案。
-        var firstFramePassed by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
+        // launchFrame 由 App 根部持有；启动壳层切到正式界面时不重置淡入。
+        LaunchedEffect(launchFrame) {
             withFrameNanos { }
-            firstFramePassed = true
+            launchFrame.markFirstFramePassed()
         }
         val surfaceColor by animateColorAsState(
-            targetValue = if (firstFramePassed) themeBackground else launchBackground,
+            targetValue = if (launchFrame.firstFramePassed) themeBackground else launchBackground,
             animationSpec = tween(durationMillis = LaunchAppearance.BACKGROUND_TRANSITION_MS),
             label = "launchBackground",
         )

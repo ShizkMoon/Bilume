@@ -126,6 +126,34 @@ class OfflineDownloadRepositoryTest {
     }
 
     @Test
+    fun `enqueue applies backend state immediately even when add event is lost`() =
+        runTest(UnconfinedTestDispatcher()) {
+            backend.emitEvents = false
+            val repository = repository()
+
+            assertEquals(EnqueueOutcome.Enqueued, repository.enqueue(downloadRequest()))
+
+            val record = repository.state.value.records.single()
+            assertEquals(backend.added.single().id, record.id)
+            assertEquals(DownloadStatus.Queued, record.status)
+            assertFalse(repository.state.value.loading)
+        }
+
+    @Test
+    fun `download backend event is delivered to a delayed subscriber`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val events = downloadBackendEventFlow()
+            assertTrue(events.tryEmit(Unit))
+
+            val received = mutableListOf<Unit>()
+            val job = launch { events.collect { received += it } }
+            runCurrent()
+
+            assertEquals(1, received.size)
+            job.cancel()
+        }
+
+    @Test
     fun `duplicate enqueue returns already exists without second backend add`() = runTest(UnconfinedTestDispatcher()) {
         val repository = repository()
 
@@ -532,6 +560,7 @@ private class FakeDownloadBackend : DownloadBackend {
     var snapshotFailuresRemaining: Int = 0
     var removeKeepsRemoving: Boolean = false
     var snapshotCount: Int = 0
+    var emitEvents: Boolean = true
 
     override suspend fun initialize() {
         initializeCount++
@@ -562,7 +591,7 @@ private class FakeDownloadBackend : DownloadBackend {
             percent = 0f,
             updateTimeMs = 0L,
         )
-        mutableEvents.tryEmit(Unit)
+        emitEvent()
     }
 
     override suspend fun remove(id: String) {
@@ -575,7 +604,7 @@ private class FakeDownloadBackend : DownloadBackend {
         } else {
             downloads.remove(id)
         }
-        mutableEvents.tryEmit(Unit)
+        emitEvent()
     }
 
     override suspend fun setStopReason(id: String, reason: Int) {
@@ -585,7 +614,7 @@ private class FakeDownloadBackend : DownloadBackend {
         } else {
             current.copy(state = Download.STATE_STOPPED, stopReason = reason)
         }
-        mutableEvents.tryEmit(Unit)
+        emitEvent()
     }
 
     override suspend fun resumeAll() {
@@ -595,20 +624,24 @@ private class FakeDownloadBackend : DownloadBackend {
                 downloads[id] = current.copy(state = Download.STATE_QUEUED, stopReason = Download.STOP_REASON_NONE)
             }
         }
-        mutableEvents.tryEmit(Unit)
+        emitEvent()
     }
 
     override suspend fun setWifiOnly(wifiOnly: Boolean) {
         lastWifiOnly = wifiOnly
-        mutableEvents.tryEmit(Unit)
+        emitEvent()
     }
 
     fun setDownload(download: BackendDownload) {
         downloads[download.id] = download
-        mutableEvents.tryEmit(Unit)
+        emitEvent()
     }
 
     fun currentDownload(id: String): BackendDownload? = downloads[id]
+
+    private fun emitEvent() {
+        if (emitEvents) mutableEvents.tryEmit(Unit)
+    }
 }
 
 private class FakeSettingsRepository : SettingsRepository {

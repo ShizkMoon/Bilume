@@ -7,6 +7,8 @@ import app.bilume.core.network.QrGenerate
 import app.bilume.core.network.QrPoll
 import app.bilume.core.network.QrPollStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -325,4 +327,36 @@ class DefaultAuthRepositoryQrTest {
         assertEquals(listOf("tv-key"), harness.api.tvQrPollCodes)
         assertTrue(harness.api.qrPollKeys.isEmpty())
     }
+
+    @Test
+    fun `logout during qr confirm rejects stale response and clears its cookie`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.qrPollHandler = {
+            started.complete(Unit)
+            release.await()
+            harness.cookieStore.writeAll(listOf(sessionCookie(value = "stale-qr")))
+            AppResult.Success(
+                QrPoll(
+                    status = QrPollStatus.Success,
+                    code = 0,
+                    refreshToken = "stale-qr-refresh",
+                ),
+            )
+        }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+
+        val pending = async { harness.repository.pollQrLogin("key-stale") }
+        started.await()
+        harness.repository.logout()
+        release.complete(Unit)
+
+        assertIs<QrLoginState.Error>(pending.await())
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+        assertEquals(0, harness.api.navCalls)
+    }
+
 }

@@ -52,22 +52,28 @@ import app.bilume.shell.rememberAppPaneModeState
 import app.bilume.shell.shouldShowNavigationChrome
 import app.bilume.theme.BilumeAppTheme
 import app.bilume.theme.BilumeAppThemeState
+import app.bilume.theme.LaunchFrameLatch
 import app.bilume.theme.themeStateFlow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-/**
- * 导航壳层在路由转场 settle 前继续使用上一次的可见状态，避免首帧移除 Rail 或切换 inset。
- *
- * 700ms 对齐 navigation3 NavDisplay 的默认最长转场时间；材质标准弹簧会在此前稳定。
- */
-internal const val ShellTransitionSettleMillis: Long = 700L
 
 /** 计算导航壳层所需的返回栈快照。 */
 internal data class ShellBackStackSnapshot(
     val size: Int,
     val route: BilumeRoute?,
 )
+
+internal enum class BilumeRootStage {
+    Bootstrap,
+    Ready,
+}
+
+/** BilumeApp 根部状态：启动壳层与正式界面切换时共用同一主题和首帧锁。 */
+internal class BilumeRootState {
+    val launchFrame = LaunchFrameLatch()
+
+    fun stage(ready: Boolean): BilumeRootStage =
+        if (ready) BilumeRootStage.Ready else BilumeRootStage.Bootstrap
+}
 
 internal fun isFullBleedBilumeRoute(route: BilumeRoute?): Boolean =
     route is VideoRoute || route is AnimePlayerRoute || route is AnimeEmbyPlayerRoute
@@ -112,35 +118,44 @@ fun BilumeApp(
 ) {
     val ready by container.ready.collectAsStateWithLifecycle()
     val launchThemeState = themeState ?: container.initialThemeState
-    if (ready) {
-        BilumeReadyApp(
-            container = container,
-            deepLink = deepLink,
-            deepLinkEventId = deepLinkEventId,
-            playbackNotificationRationale = playbackNotificationRationale,
-            onConfirmPlaybackNotification = onConfirmPlaybackNotification,
-            onDismissPlaybackNotification = onDismissPlaybackNotification,
-            themeState = themeState,
-            initialThemeState = launchThemeState,
-            paneModeState = paneModeState,
-        )
+    val resolvedThemeState = if (ready) {
+        val settingsRepository = container.settingsRepository
+        val storedThemeState by remember(settingsRepository) {
+            settingsRepository.themeStateFlow()
+        }.collectAsStateWithLifecycle(initialValue = launchThemeState)
+        themeState ?: storedThemeState
     } else {
-        BilumeBootstrapShell(themeState = launchThemeState)
+        launchThemeState
+    }
+    // 根部状态挂在 ready 分支之上，切换启动壳层与正式界面时不重建主题和首帧淡入。
+    val rootState = remember { BilumeRootState() }
+    BilumeAppTheme(state = resolvedThemeState, launchFrame = rootState.launchFrame) {
+        when (rootState.stage(ready)) {
+            BilumeRootStage.Ready -> BilumeReadyApp(
+                container = container,
+                deepLink = deepLink,
+                deepLinkEventId = deepLinkEventId,
+                playbackNotificationRationale = playbackNotificationRationale,
+                onConfirmPlaybackNotification = onConfirmPlaybackNotification,
+                onDismissPlaybackNotification = onDismissPlaybackNotification,
+                paneModeState = paneModeState,
+            )
+
+            BilumeRootStage.Bootstrap -> BilumeBootstrapShell()
+        }
     }
 }
 
 @Composable
-private fun BilumeBootstrapShell(themeState: BilumeAppThemeState) {
+private fun BilumeBootstrapShell() {
     val loadingLabel = stringResource(R.string.bootstrap_loading)
-    BilumeAppTheme(state = themeState) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .semantics { contentDescription = loadingLabel },
-            contentAlignment = Alignment.Center,
-        ) {
-            BilumeLoading(modifier = Modifier.size(24.dp))
-        }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .semantics { contentDescription = loadingLabel },
+        contentAlignment = Alignment.Center,
+    ) {
+        BilumeLoading(modifier = Modifier.size(24.dp))
     }
 }
 
@@ -152,122 +167,105 @@ private fun BilumeReadyApp(
     playbackNotificationRationale: Boolean,
     onConfirmPlaybackNotification: () -> Unit,
     onDismissPlaybackNotification: () -> Unit,
-    themeState: BilumeAppThemeState?,
-    initialThemeState: BilumeAppThemeState,
     paneModeState: AppPaneModeState,
 ) {
-    val settingsRepository = container.settingsRepository
-    val storedThemeState by remember(settingsRepository) {
-        settingsRepository.themeStateFlow()
-    }.collectAsStateWithLifecycle(initialValue = initialThemeState)
-    val resolvedThemeState = themeState ?: storedThemeState
-    BilumeAppTheme(state = resolvedThemeState) {
-        val authState by container.authState.collectAsStateWithLifecycle()
-        val loggedIn by container.isLoggedIn.collectAsStateWithLifecycle()
-        val unreadMessages by container.repositories.message.unreadCount.collectAsStateWithLifecycle()
-        val lifecycleOwner = LocalLifecycleOwner.current
-        LaunchedEffect(loggedIn, lifecycleOwner) {
-            val messageRepository = container.repositories.message
-            if (!loggedIn) {
-                messageRepository.resetUnread()
-                return@LaunchedEffect
-            }
-            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                messageRepository.refreshUnread()
-            }
+    val authState by container.authState.collectAsStateWithLifecycle()
+    val loggedIn by container.isLoggedIn.collectAsStateWithLifecycle()
+    val unreadMessages by container.repositories.message.unreadCount.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(loggedIn, lifecycleOwner) {
+        val messageRepository = container.repositories.message
+        if (!loggedIn) {
+            messageRepository.resetUnread()
+            return@LaunchedEffect
         }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            messageRepository.refreshUnread()
+        }
+    }
 
-        val initialStack = remember { deepLink.initialStack() }
-        val backStack = rememberBilumeBackStack(initialStack)
-        var pendingShortLink by rememberSaveable {
-            mutableStateOf((deepLink as? DeepLinkEntry.ShortLink)?.code)
+    val initialStack = remember { deepLink.initialStack() }
+    val backStack = rememberBilumeBackStack(initialStack)
+    var pendingShortLink by rememberSaveable {
+        mutableStateOf((deepLink as? DeepLinkEntry.ShortLink)?.code)
+    }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val showMessage: (String) -> Unit = remember(coroutineScope, snackbarHostState) {
+        { message ->
+            coroutineScope.launch { snackbarHostState.showSnackbar(message) }
         }
-        val snackbarHostState = remember { SnackbarHostState() }
-        val coroutineScope = rememberCoroutineScope()
-        val showMessage: (String) -> Unit = remember(coroutineScope, snackbarHostState) {
-            { message ->
-                coroutineScope.launch { snackbarHostState.showSnackbar(message) }
-            }
-        }
+    }
 
-        LaunchedEffect(deepLinkEventId) {
-            if (deepLinkEventId == 0L) return@LaunchedEffect
-            when (val entry = deepLink) {
-                DeepLinkEntry.None -> Unit
-                is DeepLinkEntry.ShortLink -> {
-                    pendingShortLink = entry.code
-                }
-                is DeepLinkEntry.Route -> {
-                    pendingShortLink = null
-                    entry.stack.forEach { route -> backStack.navigate(route) }
+    LaunchedEffect(deepLinkEventId) {
+        if (deepLinkEventId == 0L) return@LaunchedEffect
+        when (val entry = deepLink) {
+            DeepLinkEntry.None -> Unit
+            is DeepLinkEntry.ShortLink -> {
+                pendingShortLink = entry.code
+            }
+            is DeepLinkEntry.Route -> {
+                pendingShortLink = null
+                entry.stack.forEach { route -> backStack.navigate(route) }
+            }
+        }
+    }
+    val selectedDestination = NavigationDestination.fromRoute(
+        backStack.firstOrNull() as? BilumeRoute,
+    ) ?: NavigationDestination.DEFAULT
+    val currentShellSnapshot = ShellBackStackSnapshot(
+        size = backStack.size,
+        route = backStack.lastOrNull() as? BilumeRoute,
+    )
+    CompositionLocalProvider(LocalAppPaneModeState provides paneModeState) {
+        AppScaffold(
+            selectedDestination = selectedDestination,
+            onSelectDestination = { destination ->
+                pendingShortLink = null
+                backStack.switchRoot(destination)
+            },
+            snackbarHostState = snackbarHostState,
+            unreadMessages = unreadMessages,
+            showNavigationChrome = shellChromeVisible(
+                snapshot = currentShellSnapshot,
+                hasPendingShortLink = pendingShortLink != null,
+            ),
+            fullBleedContent = shellContentFullBleed(currentShellSnapshot),
+        ) {
+            val shortLinkCode = pendingShortLink
+            PredictiveBackHandler(enabled = shortLinkCode != null) { progress ->
+                // The gesture can be cancelled mid-way: the flow only completes when the
+                // user commits the back gesture, so the overlay stays unless it completes.
+                progress.collect { }
+                pendingShortLink = null
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (shortLinkCode != null) {
+                    ShortLinkScreen(
+                        container = container,
+                        code = shortLinkCode,
+                        onBack = { pendingShortLink = null },
+                        onOpenRoute = { route ->
+                            pendingShortLink = null
+                            backStack.navigate(route)
+                        },
+                    )
+                } else {
+                    BilumeNavDisplay(
+                        backStack = backStack,
+                        container = container,
+                        authState = authState,
+                        onShowMessage = showMessage,
+                    )
                 }
             }
         }
-        val selectedDestination = NavigationDestination.fromRoute(
-            backStack.firstOrNull() as? BilumeRoute,
-        ) ?: NavigationDestination.DEFAULT
-        val currentShellSnapshot = ShellBackStackSnapshot(
-            size = backStack.size,
-            route = backStack.lastOrNull() as? BilumeRoute,
+    }
+    if (playbackNotificationRationale) {
+        PlaybackNotificationRationaleDialog(
+            onConfirm = onConfirmPlaybackNotification,
+            onDismiss = onDismissPlaybackNotification,
         )
-        var settledShellSnapshot by remember { mutableStateOf(currentShellSnapshot) }
-        LaunchedEffect(currentShellSnapshot) {
-            if (settledShellSnapshot != currentShellSnapshot) {
-                delay(ShellTransitionSettleMillis)
-                settledShellSnapshot = currentShellSnapshot
-            }
-        }
-
-        CompositionLocalProvider(LocalAppPaneModeState provides paneModeState) {
-            AppScaffold(
-                selectedDestination = selectedDestination,
-                onSelectDestination = { destination ->
-                    pendingShortLink = null
-                    backStack.switchRoot(destination)
-                },
-                snackbarHostState = snackbarHostState,
-                unreadMessages = unreadMessages,
-                showNavigationChrome = shellChromeVisible(
-                    snapshot = settledShellSnapshot,
-                    hasPendingShortLink = pendingShortLink != null,
-                ),
-                fullBleedContent = shellContentFullBleed(settledShellSnapshot),
-            ) {
-                val shortLinkCode = pendingShortLink
-                PredictiveBackHandler(enabled = shortLinkCode != null) { progress ->
-                    // The gesture can be cancelled mid-way: the flow only completes when the
-                    // user commits the back gesture, so the overlay stays unless it completes.
-                    progress.collect { }
-                    pendingShortLink = null
-                }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (shortLinkCode != null) {
-                        ShortLinkScreen(
-                            container = container,
-                            code = shortLinkCode,
-                            onBack = { pendingShortLink = null },
-                            onOpenRoute = { route ->
-                                pendingShortLink = null
-                                backStack.navigate(route)
-                            },
-                        )
-                    } else {
-                        BilumeNavDisplay(
-                            backStack = backStack,
-                            container = container,
-                            authState = authState,
-                            onShowMessage = showMessage,
-                        )
-                    }
-                }
-            }
-        }
-        if (playbackNotificationRationale) {
-            PlaybackNotificationRationaleDialog(
-                onConfirm = onConfirmPlaybackNotification,
-                onDismiss = onDismissPlaybackNotification,
-            )
-        }
     }
 }
 

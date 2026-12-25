@@ -156,7 +156,8 @@ class BiliCookieJar(
 
     private fun syncFromStoreLocked() {
         val snapshot = store.snapshot()
-        if (snapshot.version == observedVersion) return
+        // version 0 是旧 CookieStore 的默认值，不能证明外部未改写；退化为逐次比较快照。
+        if (snapshot.version != 0L && snapshot.version == observedVersion) return
         val now = nowMs()
         val sanitized = sanitize(snapshot.cookies, now)
         if (sanitized == snapshot.cookies) {

@@ -111,6 +111,7 @@ class KeystoreAesGcmCipher(
 internal class EncryptedBlobStore(
     private val file: File,
     private val cipher: SecretCipher,
+    private val deleteFile: (File) -> Boolean = { it.delete() },
 ) {
     private val lock = Any()
 
@@ -154,16 +155,16 @@ internal class EncryptedBlobStore(
         }
     }
 
-    fun clear() = synchronized(lock) {
+    fun clear(): Boolean = synchronized(lock) {
         deleteQuietly(File(file.parentFile, "${file.name}.tmp"))
         deleteQuietly(file)
+        !file.exists()
     }
 
-    private fun deleteQuietly(target: File) {
-        try {
-            if (target.exists()) target.delete()
-        } catch (_: Exception) {
-            // 清理失败不覆盖主流程；下次读取会再次尝试。
-        }
+    private fun deleteQuietly(target: File): Boolean = try {
+        if (target.exists()) deleteFile(target) else true
+    } catch (_: Exception) {
+        // 清理失败不覆盖主流程；调用方保留 dirty 并在稍后重试。
+        false
     }
 }

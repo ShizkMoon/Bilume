@@ -41,8 +41,9 @@ class EncryptedCookieStore(
     cipher: SecretCipher,
     private val writeDebounceMs: Long = DEFAULT_WRITE_DEBOUNCE_MS,
     scheduler: ScheduledExecutorService? = null,
+    deleteFile: (File) -> Boolean = { it.delete() },
 ) : CookieStore {
-    private val blobStore = EncryptedBlobStore(file, cipher)
+    private val blobStore = EncryptedBlobStore(file, cipher, deleteFile)
     private val scheduler = scheduler ?: sharedCookieScheduler
     private val stateLock = Any()
     private val ioLock = Any()
@@ -75,7 +76,10 @@ class EncryptedCookieStore(
             }
             val persisted = persist(snapshot)
             if (!persisted) {
-                synchronized(stateLock) { dirty = true }
+                synchronized(stateLock) {
+                    dirty = true
+                    scheduleLocked()
+                }
             }
         }
     }
@@ -115,7 +119,10 @@ class EncryptedCookieStore(
             }
             val persisted = persist(snapshot)
             if (!persisted) {
-                synchronized(stateLock) { dirty = true }
+                synchronized(stateLock) {
+                    dirty = true
+                    scheduleLocked()
+                }
             }
         }
     }
@@ -144,15 +151,17 @@ class EncryptedCookieStore(
             }
             val persisted = persist(snapshot)
             if (!persisted) {
-                synchronized(stateLock) { dirty = true }
+                synchronized(stateLock) {
+                    dirty = true
+                    scheduleLocked()
+                }
             }
         }
     }
 
     private fun persist(snapshot: List<StoredCookie>): Boolean {
         if (snapshot.isEmpty()) {
-            blobStore.clear()
-            return true
+            return blobStore.clear()
         }
         return blobStore.write(CookieSnapshotCodec.encode(snapshot).toByteArray(Charsets.UTF_8))
     }

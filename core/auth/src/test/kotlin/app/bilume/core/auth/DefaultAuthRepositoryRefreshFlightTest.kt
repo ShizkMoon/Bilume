@@ -4,10 +4,13 @@ import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.network.CookieRefreshInfo
 import app.bilume.core.network.CookieRefreshResult
+import app.bilume.core.network.LoginResult
+import app.bilume.core.network.PasswordKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -190,4 +193,70 @@ class DefaultAuthRepositoryRefreshFlightTest {
             harness.repository.authState.value,
         )
     }
+
+    private fun AuthHarness.setupRefreshRacingLoginB(
+        refreshResult: AppResult<CookieRefreshResult>,
+    ): Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>> {
+        val navQueue = ArrayDeque(
+            listOf(
+                sampleNav.copy(mid = 2002L, uname = "B用户", face = "https://i0.hdslb.com/b.png"),
+                sampleNav,
+                sampleNav,
+            ),
+        )
+        api.navHandler = { AppResult.Success(navQueue.removeFirst()) }
+        api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
+        api.appPasswordLoginHandler = {
+            cookieStore.writeAll(listOf(sessionCookie(value = "b-cookie")))
+            AppResult.Success(LoginResult(status = 0, refreshToken = "b-refresh", accessToken = "b-access"))
+        }
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        api.cookieRefreshHandler = {
+            started.complete(Unit)
+            release.await()
+            refreshResult
+        }
+        return started to release
+    }
+
+    private suspend fun AuthHarness.assertLoginBRacingRefresh(refreshResult: AppResult<CookieRefreshResult>) =
+        coroutineScope {
+            restoreLoggedIn()
+            val beforeNavCalls = api.navCalls
+            val (started, release) = setupRefreshRacingLoginB(refreshResult)
+            val refresh = async { repository.refreshCookieIfNeeded() }
+            started.await()
+            assertEquals(AuthState.Refreshing, repository.authState.value)
+
+            val login = async { repository.loginByPassword("13800000000", "pw-b") }
+            val session = login.await()
+            assertIs<AuthResult.Success<AuthSession>>(session)
+            assertEquals(2002L, session.value.mid)
+
+            release.complete(Unit)
+            val refreshOutcome = refresh.await()
+
+            assertIs<AppResult.Failure>(refreshOutcome)
+            assertEquals(
+                AuthState.LoggedIn(2002L, "B用户", "https://i0.hdslb.com/b.png"),
+                repository.authState.value,
+            )
+            assertEquals(2002L, sessionStore.stored?.mid)
+            assertEquals("b-cookie", cookieStore.cookies.singleOrNull()?.value)
+            assertEquals(beforeNavCalls + 1, api.navCalls)
+        }
+
+    @Test
+    fun `login B invalidates in-flight refresh A success and keeps B`() = runTest {
+        val harness = AuthHarness(session = storedSession(uname = "A用户"), cookies = listOf(sessionCookie()))
+        harness.assertLoginBRacingRefresh(refreshSuccess())
+    }
+
+    @Test
+    fun `login B invalidates in-flight refresh A failure rollback and keeps B`() = runTest {
+        val harness = AuthHarness(session = storedSession(uname = "A用户"), cookies = listOf(sessionCookie()))
+        harness.assertLoginBRacingRefresh(AppResult.Failure(AppError.Timeout))
+    }
+
 }

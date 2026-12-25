@@ -248,6 +248,32 @@ class BiliCookieJarTest {
     }
 
     @Test
+    fun `legacy store external clear is observed without version tracking`() {
+        val store = LegacyCookieStore()
+        val jar = BiliCookieJar(store, nowMs = { now })
+        jar.saveFromResponse(apiUrl, listOf(cookie("SESSDATA", "sess")))
+        assertEquals(listOf("SESSDATA"), jar.loadForRequest(apiUrl).map { it.name })
+
+        store.writeAll(emptyList())
+
+        assertTrue(jar.loadForRequest(apiUrl).isEmpty())
+        assertTrue(jar.all().isEmpty())
+        assertNull(jar.cookieValue("SESSDATA"))
+    }
+
+    @Test
+    fun `legacy store migration write is visible without version tracking`() {
+        val store = LegacyCookieStore()
+        val jar = BiliCookieJar(store, nowMs = { now })
+        assertTrue(jar.loadForRequest(apiUrl).isEmpty())
+
+        store.writeAll(listOf(StoredCookie(name = "SESSDATA", value = "migrated", domain = "bilibili.com")))
+
+        assertEquals(listOf("SESSDATA"), jar.loadForRequest(apiUrl).map { it.name })
+        assertEquals("migrated", jar.cookieValue("SESSDATA"))
+    }
+
+    @Test
     fun `cookie mutations use deferred writes and flush delegates to store`() {
         val store = RecordingCookieStore()
         val jar = BiliCookieJar(store, nowMs = { now })
@@ -297,6 +323,17 @@ class BiliCookieJarTest {
         assertEquals(80, jar.all().size)
         assertEquals(jar.all().map { it.name }.toSet(), store.readAll().map { it.name }.toSet())
         assertEquals(80, jar.loadForRequest(apiUrl).size)
+    }
+
+    /** 旧实现只支持 readAll/writeAll，不覆盖任何 version 能力。 */
+    private class LegacyCookieStore : CookieStore {
+        private var cookies: List<StoredCookie> = emptyList()
+
+        override fun readAll(): List<StoredCookie> = cookies
+
+        override fun writeAll(cookies: List<StoredCookie>) {
+            this.cookies = cookies.toList()
+        }
     }
 
     private class RecordingCookieStore : CookieStore {

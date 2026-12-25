@@ -16,6 +16,7 @@ import app.bilume.core.network.CdnClient
 import app.bilume.core.player.media3.Media3CdnClientProvider
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -30,7 +31,7 @@ class Media3DownloadBackend(
 ) : DownloadBackend {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val eventsFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 32)
+    private val eventsFlow = downloadBackendEventFlow()
     override val events: Flow<Unit> = eventsFlow
 
     @Volatile
@@ -180,3 +181,13 @@ class Media3DownloadBackend(
         )
     }
 }
+
+/**
+ * 下载后端事件流：保留最近一次事件，晚于事件到达的订阅者仍会收到通知。
+ * 轮询器依赖首事件进入下载中状态，不能用 replay=0 的共享流丢事件。
+ */
+internal fun downloadBackendEventFlow(): MutableSharedFlow<Unit> = MutableSharedFlow(
+    replay = 1,
+    extraBufferCapacity = 32,
+    onBufferOverflow = BufferOverflow.DROP_OLDEST,
+)

@@ -2,6 +2,8 @@ package app.bilume.feature.dynamic
 
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.common.PagingState
+import app.bilume.core.data.action.ActionState
 import app.bilume.core.data.comment.CommentSent
 import app.bilume.core.model.CommentTarget
 import app.bilume.core.model.DynamicItem
@@ -10,6 +12,7 @@ import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoSummary
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -449,6 +452,76 @@ class DynamicViewModelTest {
         assertSame(before[1], after[1])
         assertSame(before[2], after[2])
     }
+
+    @Test
+    fun `merge rebuilds only cards affected by bvid id mid comment or pending`() {
+        val v1 = videoItem("v1", bvid = "BV1", authorMid = 1L)
+        val v2 = videoItem("v2", bvid = "BV2", authorMid = 1L)
+        val d3 = textItem("d3", authorMid = 1L, commentTarget = CommentTarget(7003L, 17))
+        val d4 = textItem("d4", authorMid = 2L, commentTarget = CommentTarget(7004L, 18))
+        val items = listOf(v1, v2, d3, d4)
+        val base = feedSnapshot(items)
+        val previous = items.map { it.toCardUi(base) }
+        val changed = base.copy(
+            videoStates = mapOf("BV2" to ActionState(liked = true, likeCount = 20, forwarded = true, forwardCount = 4)),
+            dynamicStates = mapOf("d3" to ActionState(liked = true, likeCount = 5)),
+            commentBoosts = mapOf(commentTargetKey(d3.commentTarget!!) to 2),
+            userStates = mapOf(2L to ActionState(followed = true)),
+            pending = setOf(forwardActionKey("BV2"), followActionKey(2L)),
+        )
+        val builds = mutableListOf<DynamicItem>()
+
+        val merged = mergeDynamicCards(previous, base, changed) { item, snapshot ->
+            builds += item
+            item.toCardUi(snapshot)
+        }
+
+        assertEquals(listOf<DynamicItem>(v2, d3, d4), builds)
+        assertSame(previous[0], merged[0])
+        assertNotSame(previous[1], merged[1])
+        assertNotSame(previous[2], merged[2])
+        assertNotSame(previous[3], merged[3])
+        assertTrue(merged[1].stats.liked)
+        assertTrue(merged[1].stats.forwarded)
+        assertTrue(merged[1].forwardPending)
+        assertTrue(merged[2].stats.liked)
+        assertEquals(2, merged[2].stats.commentCount)
+        assertTrue(merged[3].authorFollowed)
+        assertTrue(merged[3].followPending)
+    }
+
+    @Test
+    fun `merge does not rebuild cards on changes outside their bvid id and mid`() {
+        val items = listOf(videoItem("v1", bvid = "BV1", authorMid = 1L), textItem("d2", authorMid = 1L))
+        val base = feedSnapshot(items)
+        val previous = items.map { it.toCardUi(base) }
+        val unrelated = base.copy(
+            dynamicStates = mapOf("other" to ActionState(liked = true)),
+            videoStates = mapOf("BV999" to ActionState(liked = true)),
+            commentBoosts = mapOf("2:99" to 3),
+            userStates = mapOf(99L to ActionState(followed = true)),
+            pending = setOf(likeActionKey("BV999"), followActionKey(99L)),
+        )
+        val builds = mutableListOf<DynamicItem>()
+
+        val merged = mergeDynamicCards(previous, base, unrelated) { item, snapshot ->
+            builds += item
+            item.toCardUi(snapshot)
+        }
+
+        assertTrue(builds.isEmpty())
+        assertSame(previous, merged)
+    }
+
+    private fun feedSnapshot(items: List<DynamicItem>): DynamicFeedSnapshot = DynamicFeedSnapshot(
+        paging = PagingState(items = items),
+        dynamicStates = emptyMap(),
+        commentBoosts = emptyMap(),
+        videoStates = emptyMap(),
+        userStates = emptyMap(),
+        pending = emptySet(),
+        loginRequired = false,
+    )
 
     @Test
     fun `failed forward rollback replaces optimistically forwarded card on merge`() = runTest(dispatcher) {

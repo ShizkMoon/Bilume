@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
+import app.bilume.BilumeRootStage
+import app.bilume.BilumeRootState
 import app.bilume.core.designsystem.BilumeColors
 import app.bilume.core.designsystem.BilumeContrast
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -128,4 +131,21 @@ class LaunchAppearanceTest {
         assertEquals(BilumeColors.darkScheme(BilumeContrast.Standard).background.toArgb(), forcedDarkInDay)
         assertEquals(BilumeColors.darkScheme(BilumeContrast.Standard).background.toArgb(), systemNight)
     }
+
+    @Test
+    fun `root stage switches keep the passed launch frame latch`() {
+        val root = BilumeRootState()
+        val latch = root.launchFrame
+        assertFalse(latch.firstFramePassed)
+        assertEquals(BilumeRootStage.Bootstrap, root.stage(ready = false))
+
+        latch.markFirstFramePassed()
+        listOf(true, false, true).forEach { ready ->
+            root.stage(ready)
+            assertSame(latch, root.launchFrame)
+            assertTrue(root.launchFrame.firstFramePassed)
+        }
+        assertEquals(BilumeRootStage.Ready, root.stage(ready = true))
+    }
+
 }

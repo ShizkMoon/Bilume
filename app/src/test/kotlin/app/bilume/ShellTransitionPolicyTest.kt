@@ -47,7 +47,7 @@ class ShellTransitionPolicyTest {
     }
 
     @Test
-    fun `settled shell snapshot drives full bleed and chrome visibility`() {
+    fun `current shell snapshot drives full bleed and chrome visibility`() {
         val home = ShellBackStackSnapshot(size = 1, route = HomeRoute)
         val video = ShellBackStackSnapshot(size = 2, route = videoRoute)
         val shortLink = ShellBackStackSnapshot(size = 1, route = HomeRoute)
@@ -61,11 +61,11 @@ class ShellTransitionPolicyTest {
     }
 
     @Test
-    fun `shell snapshot delays only when back stack or route changes`() {
+    fun `shell snapshot updates immediately when back stack or route changes`() {
         assertEquals(
             ShellBackStackSnapshot(size = 1, route = HomeRoute),
             ShellBackStackSnapshot(size = 1, route = HomeRoute),
         )
-        assertEquals(700L, ShellTransitionSettleMillis)
+        assertTrue(shellChromeVisible(ShellBackStackSnapshot(size = 1, route = HomeRoute), hasPendingShortLink = false))
     }
 }

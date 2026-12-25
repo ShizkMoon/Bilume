@@ -261,6 +261,65 @@ class EncryptedCookieStoreTest {
         assertEquals(emptyList<StoredCookie>(), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
     }
 
+    @Test
+    fun failedDeleteKeepsDirtyAndRetriesWithoutResurrectingCookies() {
+        val file = newFile()
+        val store = EncryptedCookieStore(
+            file = file,
+            cipher = FakeSecretCipher(),
+            writeDebounceMs = 40L,
+            deleteFile = { target -> !deleteFails && target.delete() },
+        )
+        store.writeAll(sampleCookies)
+        assertTrue(file.exists())
+
+        deleteFails = true
+        store.clear()
+
+        assertTrue(file.exists())
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+
+        deleteFails = false
+        assertTrue(awaitUntil { !file.exists() })
+
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+        assertEquals(emptyList<StoredCookie>(), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
+    @Test
+    fun failedScheduledWriteRetriesAutomaticallyWithLatestSnapshot() {
+        val file = newFile()
+        val cipher = FakeSecretCipher()
+        val store = EncryptedCookieStore(file, cipher, writeDebounceMs = 40L)
+        store.writeAll(sampleCookies)
+        val updated = sampleCookies.take(1)
+
+        cipher.failEncrypt = true
+        store.writeAllDeferred(updated)
+        Thread.sleep(80L)
+        cipher.failEncrypt = false
+
+        assertTrue(awaitUntil { EncryptedCookieStore(file, FakeSecretCipher()).readAll() == updated })
+    }
+
+    @Test
+    fun failedSynchronousWriteRetriesAutomaticallyWithoutAnotherWrite() {
+        val file = newFile()
+        val cipher = FakeSecretCipher()
+        val store = EncryptedCookieStore(file, cipher, writeDebounceMs = 40L)
+        store.writeAll(sampleCookies)
+        val updated = sampleCookies.take(1)
+
+        cipher.failEncrypt = true
+        store.writeAll(updated)
+        assertEquals(sampleCookies, EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+        cipher.failEncrypt = false
+
+        assertTrue(awaitUntil { EncryptedCookieStore(file, FakeSecretCipher()).readAll() == updated })
+    }
+
+    private var deleteFails: Boolean = false
+
     private fun awaitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean): Boolean {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (System.nanoTime() < deadline) {

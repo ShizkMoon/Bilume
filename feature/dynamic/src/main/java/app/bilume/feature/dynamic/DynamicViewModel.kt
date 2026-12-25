@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -78,6 +79,21 @@ internal fun forwardActionKey(bvid: String): String = "forward:$bvid"
 
 internal fun followActionKey(mid: Long): String = "follow:$mid"
 
+internal data class DynamicFeedSnapshot(
+    val paging: PagingState<DynamicItem>,
+    val dynamicStates: Map<String, ActionState>,
+    val commentBoosts: Map<String, Int>,
+    val videoStates: Map<String, ActionState>,
+    val userStates: Map<Long, ActionState>,
+    val pending: Set<String>,
+    val loginRequired: Boolean,
+)
+
+private data class MergeState(
+    val ui: DynamicUiState,
+    val snapshot: DynamicFeedSnapshot?,
+)
+
 /**
  * View model for the followed dynamics feed.
  *
@@ -123,9 +139,9 @@ class DynamicViewModel(
             pending = pending,
             loginRequired = login,
         )
-    }.scan(DynamicUiState(loginRequired = loginRequired.value)) { previous, snapshot ->
-        previous.merge(snapshot)
-    }.stateIn(
+    }.scan(MergeState(DynamicUiState(loginRequired = loginRequired.value), null)) { previous, snapshot ->
+        MergeState(previous.ui.merge(snapshot, previous.snapshot), snapshot)
+    }.map { it.ui }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = DynamicUiState(loginRequired = loginRequired.value),
@@ -324,8 +340,11 @@ class DynamicViewModel(
     private fun DynamicItem.supportedVideo(): DynamicItem.Video? =
         (this as? DynamicItem.Video)?.takeIf { it.video.bvid.isNotBlank() }
 
-    private fun DynamicUiState.merge(snapshot: DynamicFeedSnapshot): DynamicUiState = DynamicUiState(
-        items = mergeCards(items, snapshot),
+    private fun DynamicUiState.merge(
+        snapshot: DynamicFeedSnapshot,
+        previousSnapshot: DynamicFeedSnapshot?,
+    ): DynamicUiState = DynamicUiState(
+        items = mergeDynamicCards(items, previousSnapshot, snapshot),
         initialized = snapshot.paging.initialized,
         refreshing = snapshot.paging.refreshing,
         loadingMore = snapshot.paging.loadingMore,
@@ -333,74 +352,6 @@ class DynamicViewModel(
         refreshError = snapshot.paging.refreshError,
         loadMoreError = snapshot.paging.loadMoreError,
         loginRequired = snapshot.loginRequired,
-    )
-
-    private fun mergeCards(
-        previous: List<DynamicCardUi>,
-        snapshot: DynamicFeedSnapshot,
-    ): List<DynamicCardUi> {
-        val items = snapshot.paging.items
-        if (items.isEmpty()) return if (previous.isEmpty()) previous else emptyList()
-        var changed = previous.size != items.size
-        val merged = items.mapIndexed { index, item ->
-            val existing = previous.getOrNull(index)?.takeIf { it.item == item }
-            val refreshed = item.toCardUi(snapshot)
-            if (existing == refreshed) {
-                existing
-            } else {
-                changed = true
-                refreshed
-            }
-        }
-        return if (changed) merged else previous
-    }
-
-    private fun DynamicItem.toCardUi(snapshot: DynamicFeedSnapshot): DynamicCardUi {
-        val video = this as? DynamicItem.Video
-        val bvid = video?.video?.bvid.orEmpty()
-        val hasVideo = bvid.isNotBlank()
-        val videoState = if (hasVideo) snapshot.videoStates[bvid] else null
-        val dynamicState = if (!hasVideo && id.isNotBlank()) snapshot.dynamicStates[id] else null
-        val boost = commentTarget?.let { snapshot.commentBoosts[commentTargetKey(it)] } ?: 0
-        val withBoost = stats.copy(commentCount = (stats.commentCount + boost).coerceAtLeast(0))
-        val mergedStats = when {
-            videoState != null -> withBoost.copy(
-                liked = videoState.liked,
-                likeCount = videoState.likeCount,
-                forwarded = videoState.forwarded,
-                forwardCount = videoState.forwardCount,
-            )
-            dynamicState != null -> withBoost.copy(
-                liked = dynamicState.liked,
-                likeCount = dynamicState.likeCount,
-            )
-            else -> withBoost
-        }
-        val mid = author.mid
-        val followed = snapshot.userStates[mid]?.followed ?: false
-        val likeKey = when {
-            hasVideo -> likeActionKey(bvid)
-            id.isNotBlank() -> dynamicLikeActionKey(id)
-            else -> null
-        }
-        return DynamicCardUi(
-            item = this,
-            stats = mergedStats,
-            authorFollowed = followed,
-            likePending = likeKey != null && likeKey in snapshot.pending,
-            forwardPending = hasVideo && forwardActionKey(bvid) in snapshot.pending,
-            followPending = mid > 0L && followActionKey(mid) in snapshot.pending,
-        )
-    }
-
-    private data class DynamicFeedSnapshot(
-        val paging: PagingState<DynamicItem>,
-        val dynamicStates: Map<String, ActionState>,
-        val commentBoosts: Map<String, Int>,
-        val videoStates: Map<String, ActionState>,
-        val userStates: Map<Long, ActionState>,
-        val pending: Set<String>,
-        val loginRequired: Boolean,
     )
 
     companion object {
@@ -421,4 +372,126 @@ class DynamicViewModel(
             }
         }
     }
+}
+
+
+private fun dynamicCardIndexKey(item: DynamicItem): String? {
+    val video = item as? DynamicItem.Video
+    val bvid = video?.video?.bvid.orEmpty()
+    return when {
+        bvid.isNotBlank() -> "video:$bvid"
+        item.id.isNotBlank() -> "dynamic:${item.id}"
+        else -> null
+    }
+}
+
+private fun cardNeedsRebuild(
+    item: DynamicItem,
+    previous: DynamicFeedSnapshot,
+    snapshot: DynamicFeedSnapshot,
+): Boolean {
+    val video = item as? DynamicItem.Video
+    val bvid = video?.video?.bvid.orEmpty()
+    val hasVideo = bvid.isNotBlank()
+    if (hasVideo) {
+        if (previous.videoStates[bvid] != snapshot.videoStates[bvid]) return true
+    } else if (item.id.isNotBlank()) {
+        if (previous.dynamicStates[item.id] != snapshot.dynamicStates[item.id]) return true
+    }
+    item.commentTarget?.let { target ->
+        val key = commentTargetKey(target)
+        if (previous.commentBoosts[key] != snapshot.commentBoosts[key]) return true
+    }
+    val mid = item.author.mid
+    if (previous.userStates[mid] != snapshot.userStates[mid]) return true
+    val likeKey = when {
+        hasVideo -> likeActionKey(bvid)
+        item.id.isNotBlank() -> dynamicLikeActionKey(item.id)
+        else -> null
+    }
+    if (likeKey != null && ((likeKey in previous.pending) != (likeKey in snapshot.pending))) return true
+    if (hasVideo && ((forwardActionKey(bvid) in previous.pending) != (forwardActionKey(bvid) in snapshot.pending))) {
+        return true
+    }
+    if (mid > 0L && ((followActionKey(mid) in previous.pending) != (followActionKey(mid) in snapshot.pending))) {
+        return true
+    }
+    return false
+}
+
+internal fun mergeDynamicCards(
+    previous: List<DynamicCardUi>,
+    previousSnapshot: DynamicFeedSnapshot?,
+    snapshot: DynamicFeedSnapshot,
+    build: (DynamicItem, DynamicFeedSnapshot) -> DynamicCardUi = { item, feed -> item.toCardUi(feed) },
+): List<DynamicCardUi> {
+    val items = snapshot.paging.items
+    if (items.isEmpty()) return if (previous.isEmpty()) previous else emptyList()
+    val previousByKey = HashMap<String, ArrayDeque<DynamicCardUi>>()
+    previous.forEach { card ->
+        dynamicCardIndexKey(card.item)?.let { key ->
+            previousByKey.getOrPut(key) { ArrayDeque() }.addLast(card)
+        }
+    }
+    var changed = previous.size != items.size
+    val merged = ArrayList<DynamicCardUi>(items.size)
+    items.forEach { item ->
+        val existing = dynamicCardIndexKey(item)
+            ?.let { key -> previousByKey[key]?.removeFirstOrNull() }
+            ?.takeIf { it.item == item }
+        val mustBuild = existing == null ||
+            previousSnapshot == null ||
+            cardNeedsRebuild(item, previousSnapshot, snapshot)
+        val candidate: DynamicCardUi = if (mustBuild) build(item, snapshot) else checkNotNull(existing)
+        val card = if (existing != null && candidate == existing) existing else candidate
+        if (card !== existing) changed = true
+        merged += card
+    }
+    if (!changed) {
+        for (index in merged.indices) {
+            if (merged[index] !== previous[index]) {
+                changed = true
+                break
+            }
+        }
+    }
+    return if (changed) merged else previous
+}
+
+internal fun DynamicItem.toCardUi(snapshot: DynamicFeedSnapshot): DynamicCardUi {
+    val video = this as? DynamicItem.Video
+    val bvid = video?.video?.bvid.orEmpty()
+    val hasVideo = bvid.isNotBlank()
+    val videoState = if (hasVideo) snapshot.videoStates[bvid] else null
+    val dynamicState = if (!hasVideo && id.isNotBlank()) snapshot.dynamicStates[id] else null
+    val boost = commentTarget?.let { snapshot.commentBoosts[commentTargetKey(it)] } ?: 0
+    val withBoost = stats.copy(commentCount = (stats.commentCount + boost).coerceAtLeast(0))
+    val mergedStats = when {
+        videoState != null -> withBoost.copy(
+            liked = videoState.liked,
+            likeCount = videoState.likeCount,
+            forwarded = videoState.forwarded,
+            forwardCount = videoState.forwardCount,
+        )
+        dynamicState != null -> withBoost.copy(
+            liked = dynamicState.liked,
+            likeCount = dynamicState.likeCount,
+        )
+        else -> withBoost
+    }
+    val mid = author.mid
+    val followed = snapshot.userStates[mid]?.followed ?: false
+    val likeKey = when {
+        hasVideo -> likeActionKey(bvid)
+        id.isNotBlank() -> dynamicLikeActionKey(id)
+        else -> null
+    }
+    return DynamicCardUi(
+        item = this,
+        stats = mergedStats,
+        authorFollowed = followed,
+        likePending = likeKey != null && likeKey in snapshot.pending,
+        forwardPending = hasVideo && forwardActionKey(bvid) in snapshot.pending,
+        followPending = mid > 0L && followActionKey(mid) in snapshot.pending,
+    )
 }

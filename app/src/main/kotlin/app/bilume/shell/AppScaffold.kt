@@ -1,6 +1,16 @@
 package app.bilume.shell
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -17,11 +27,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.ShortNavigationBar
@@ -44,8 +54,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.bilume.R
@@ -56,6 +69,7 @@ import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeContentWidth
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.navigation.NavigationDestination
 
 /** Navigation chrome selected for the current window width. */
@@ -94,6 +108,44 @@ internal fun shouldShowNavigationChrome(
     backStackSize: Int,
     hasPendingShortLink: Boolean,
 ): Boolean = backStackSize == 1 && !hasPendingShortLink
+
+/** Shell motion: Reduce Motion snaps rail/inset changes immediately instead of animating them. */
+internal enum class ShellMotionPolicy {
+    Snap,
+    Animated,
+}
+
+internal fun shellMotionPolicy(reduceMotion: Boolean): ShellMotionPolicy =
+    if (reduceMotion) ShellMotionPolicy.Snap else ShellMotionPolicy.Animated
+
+internal fun <T> shellSpatialSpec(policy: ShellMotionPolicy): FiniteAnimationSpec<T> = when (policy) {
+    ShellMotionPolicy.Snap -> snap()
+    ShellMotionPolicy.Animated -> MotionScheme.standard().defaultSpatialSpec()
+}
+
+internal fun <T> shellEffectsSpec(policy: ShellMotionPolicy): FiniteAnimationSpec<T> = when (policy) {
+    ShellMotionPolicy.Snap -> snap()
+    ShellMotionPolicy.Animated -> MotionScheme.standard().fastEffectsSpec()
+}
+
+/** Sides that need safe-drawing inset padding around the content region. */
+internal data class ShellInsetFlags(
+    val start: Boolean,
+    val top: Boolean,
+    val end: Boolean,
+    val bottom: Boolean,
+)
+
+internal fun shellInsetFlags(
+    fullBleedContent: Boolean,
+    showRail: Boolean,
+    showBottomBar: Boolean,
+): ShellInsetFlags = ShellInsetFlags(
+    start = !fullBleedContent && !showRail,
+    top = !fullBleedContent,
+    end = !fullBleedContent,
+    bottom = !fullBleedContent && !showBottomBar,
+)
 
 /**
  * Extra bottom offset in pixels for the root snackbar host.
@@ -141,30 +193,59 @@ fun AppScaffold(
     val showRail = showNavigationChrome &&
         (shell == AppNavigationShell.RailCollapsed || shell == AppNavigationShell.RailExpanded)
     val showBottomBar = showNavigationChrome && !showRail
-    val contentInsets = when {
-        fullBleedContent -> Modifier
-        !showNavigationChrome -> Modifier
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(
-                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
-                ),
-            )
-            .consumeWindowInsets(WindowInsets.safeDrawing)
-        showRail -> Modifier
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(
-                    WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom,
-                ),
-            )
-            .consumeWindowInsets(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Start),
-            )
-        else -> Modifier.windowInsetsPadding(
-            WindowInsets.safeDrawing.only(
-                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
-            ),
+    val reduceMotion = rememberReduceMotion()
+    val motionPolicy = shellMotionPolicy(reduceMotion)
+    val spatialSpec = remember(motionPolicy) { shellSpatialSpec<Dp>(motionPolicy) }
+    val chromeSpatialSpec = remember(motionPolicy) { shellSpatialSpec<IntSize>(motionPolicy) }
+    val effectsSpec = remember(motionPolicy) { shellEffectsSpec<Float>(motionPolicy) }
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val safeDrawing = WindowInsets.safeDrawing
+    val safeLeft = with(density) { safeDrawing.getLeft(this, layoutDirection).toDp() }
+    val safeTop = with(density) { safeDrawing.getTop(this).toDp() }
+    val safeRight = with(density) { safeDrawing.getRight(this, layoutDirection).toDp() }
+    val safeBottom = with(density) { safeDrawing.getBottom(this).toDp() }
+    val insetFlags = shellInsetFlags(
+        fullBleedContent = fullBleedContent,
+        showRail = showRail,
+        showBottomBar = showBottomBar,
+    )
+    val animatedStart by animateDpAsState(
+        targetValue = if (insetFlags.start) safeLeft else 0.dp,
+        animationSpec = spatialSpec,
+        label = "shellInsetStart",
+    )
+    val animatedTop by animateDpAsState(
+        targetValue = if (insetFlags.top) safeTop else 0.dp,
+        animationSpec = spatialSpec,
+        label = "shellInsetTop",
+    )
+    val animatedEnd by animateDpAsState(
+        targetValue = if (insetFlags.end) safeRight else 0.dp,
+        animationSpec = spatialSpec,
+        label = "shellInsetEnd",
+    )
+    val animatedBottom by animateDpAsState(
+        targetValue = if (insetFlags.bottom) safeBottom else 0.dp,
+        animationSpec = spatialSpec,
+        label = "shellInsetBottom",
+    )
+    val contentInsets = Modifier
+        .padding(
+            start = animatedStart,
+            top = animatedTop,
+            end = animatedEnd,
+            bottom = animatedBottom,
         )
-    }
+        .then(
+            when {
+                fullBleedContent -> Modifier
+                !showNavigationChrome || showRail -> Modifier.consumeWindowInsets(WindowInsets.safeDrawing)
+                else -> Modifier.consumeWindowInsets(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                )
+            },
+        )
 
     var railWidthPx by remember { mutableIntStateOf(0) }
     var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
@@ -174,7 +255,19 @@ fun AppScaffold(
     BilumePointerSourceRoot(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (showRail) {
+                AnimatedVisibility(
+                    visible = showRail,
+                    enter = expandHorizontally(
+                        animationSpec = chromeSpatialSpec,
+                        expandFrom = Alignment.Start,
+                        clip = false,
+                    ) + fadeIn(animationSpec = effectsSpec),
+                    exit = shrinkHorizontally(
+                        animationSpec = chromeSpatialSpec,
+                        shrinkTowards = Alignment.Start,
+                        clip = false,
+                    ) + fadeOut(animationSpec = effectsSpec),
+                ) {
                     when (shell) {
                         AppNavigationShell.BottomBarShort -> Unit
                         AppNavigationShell.RailCollapsed -> CollapsedRail(
@@ -204,7 +297,19 @@ fun AppScaffold(
                     }
                 }
             }
-            if (showBottomBar) {
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = expandVertically(
+                    animationSpec = chromeSpatialSpec,
+                    expandFrom = Alignment.Bottom,
+                    clip = false,
+                ) + fadeIn(animationSpec = effectsSpec),
+                exit = shrinkVertically(
+                    animationSpec = chromeSpatialSpec,
+                    shrinkTowards = Alignment.Bottom,
+                    clip = false,
+                ) + fadeOut(animationSpec = effectsSpec),
+            ) {
                 when (shell) {
                     AppNavigationShell.RailCollapsed,
                     AppNavigationShell.RailExpanded,
@@ -219,7 +324,6 @@ fun AppScaffold(
             }
         }
 
-        val density = LocalDensity.current
         val railWidth = if (showRail) with(density) { railWidthPx.toDp() } else 0.dp
         val navigationBarInsets = WindowInsets.navigationBars
         val imeInsets = WindowInsets.ime

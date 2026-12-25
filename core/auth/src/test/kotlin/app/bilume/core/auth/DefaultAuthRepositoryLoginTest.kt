@@ -14,6 +14,8 @@ import app.bilume.core.network.RiskTelVerify
 import app.bilume.core.network.SmsCountries
 import app.bilume.core.network.SmsCountry
 import app.bilume.core.network.SmsSendResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -359,6 +361,90 @@ class DefaultAuthRepositoryLoginTest {
         )
         assertEquals(AuthErrorKind.ParameterInvalid, missingError.kind)
         assertTrue(missing.api.smsLoginCalls.isEmpty())
+    }
+
+    @Test
+    fun `logout during password login rejects stale response and clears its cookie`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        harness.api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.appPasswordLoginHandler = {
+            started.complete(Unit)
+            release.await()
+            harness.cookieStore.writeAll(listOf(sessionCookie(value = "stale-password")))
+            AppResult.Success(LoginResult(status = 0, refreshToken = "stale-refresh"))
+        }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+
+        val pending = async { harness.repository.loginByPassword("13800000000", "pw-secret") }
+        started.await()
+        harness.repository.logout()
+        release.complete(Unit)
+
+        val outcome = pending.await()
+        assertIs<AuthResult.Failure>(outcome)
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+        assertEquals(0, harness.api.navCalls)
+    }
+
+    @Test
+    fun `logout during sms login rejects stale response and clears its cookie`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.smsLoginHandler = {
+            started.complete(Unit)
+            release.await()
+            harness.cookieStore.writeAll(listOf(sessionCookie(value = "stale-sms")))
+            AppResult.Success(LoginResult(status = 0, refreshToken = "stale-sms-refresh"))
+        }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+
+        val pending = async {
+            harness.repository.loginBySms(
+                cid = "86",
+                tel = "13800000000",
+                code = "123456",
+                captchaKey = "captcha-key",
+            )
+        }
+        started.await()
+        harness.repository.logout()
+        release.complete(Unit)
+
+        assertIs<AuthResult.Failure>(pending.await())
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+        assertEquals(0, harness.api.navCalls)
+    }
+
+    @Test
+    fun `logout during exchange risk cookie rejects stale response and clears its cookie`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.exchangeCookieHandler = {
+            started.complete(Unit)
+            release.await()
+            harness.cookieStore.writeAll(listOf(sessionCookie(value = "stale-exchange")))
+            AppResult.Success(Unit)
+        }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+
+        val pending = async { harness.repository.exchangeRiskCookie("exchange-code") }
+        started.await()
+        harness.repository.logout()
+        release.complete(Unit)
+
+        assertIs<AuthResult.Failure>(pending.await())
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+        assertEquals(0, harness.api.navCalls)
     }
 
     @Test

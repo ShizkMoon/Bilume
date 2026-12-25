@@ -17,6 +17,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -121,7 +122,8 @@ class OfflineDownloadRepository(
     private fun launchCollectors() {
         if (collectorsStarted) return
         collectorsStarted = true
-        scope.launch {
+        // 立即订阅：确保 recovered 首事件在 enqueue 返回前不会因调度延迟而丢失。
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 backend.events.collect { refresh() }
             } catch (cancellation: CancellationException) {
@@ -258,6 +260,8 @@ class OfflineDownloadRepository(
                         "无法开始下载：${exception.message ?: "请稍后重试"}",
                     )
                 }
+                // 首事件可能早于/丢失于监听；add 成功立即用后端索引同步，避免轮询器永久挂起。
+                applyBackendState()
                 EnqueueOutcome.Enqueued
             }
         }
