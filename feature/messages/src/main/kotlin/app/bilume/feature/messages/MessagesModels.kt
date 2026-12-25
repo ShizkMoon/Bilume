@@ -195,12 +195,13 @@ internal fun formatMessageTime(
 }
 
 /**
- * 合并两段消息：按 seqno / msgId / 相同的服务端时间与内容去重；本地乐观消息与时间相差
- * 5 秒内、内容和类型相同的服务端消息视为同一条并保留服务端版本；最后按 seqno 与时间排序。
+ * 合并两段消息：按 seqno / msgId 去重；只有标识缺失时才用相同的服务端时间、发送者、类型与
+ * 内容匹配；本地乐观消息仅在服务端消息来自当前用户且身份或内容匹配时合并，最后按 seqno 与时间排序。
  */
 internal fun mergeThreadMessages(
     current: List<Message>,
     incoming: List<Message>,
+    myMid: Long = 0L,
 ): List<Message> {
     val server = mutableListOf<Message>()
     for (message in current + incoming) {
@@ -216,27 +217,43 @@ internal fun mergeThreadMessages(
         .filter { it.localId != null }
         .distinctBy { it.localId }
         .filterNot { local ->
-            server.any { candidate ->
-                val sameId = local.msgId.isNotBlank() && candidate.msgId.isNotBlank() &&
-                    local.msgId == candidate.msgId
-                val sameSeqno = local.seqno > 0L && candidate.seqno > 0L &&
-                    local.seqno == candidate.seqno
-                val samePayload = local.kind == candidate.kind &&
-                    local.content == candidate.content &&
-                    abs(local.timestampSec - candidate.timestampSec) <= OPTIMISTIC_MATCH_WINDOW_SEC
-                sameId || sameSeqno || samePayload
-            }
+            server.any { candidate -> matchesOptimistic(local, candidate, myMid) }
         }
     return (server + optimistic).sortedWith(::compareMessages)
 }
 
 private fun sameServerMessage(a: Message, b: Message): Boolean {
-    if (a.seqno > 0L && b.seqno > 0L && a.seqno == b.seqno) return true
-    if (a.msgId.isNotBlank() && b.msgId.isNotBlank() && a.msgId == b.msgId) return true
+    val aSeq = a.seqno > 0L
+    val bSeq = b.seqno > 0L
+    if (aSeq && bSeq && a.seqno != b.seqno) return false
+    val aId = a.msgId.isNotBlank()
+    val bId = b.msgId.isNotBlank()
+    if (aId && bId && a.msgId != b.msgId) return false
+    if (aSeq && bSeq) return true
+    if (aId && bId) return true
     return a.senderUid == b.senderUid &&
         a.timestampSec == b.timestampSec &&
         a.kind == b.kind &&
         a.content == b.content
+}
+
+/**
+ * 乐观消息与服务端消息的匹配：服务端消息必须来自当前用户；本地消息如果是当前用户或尚未
+ * 填充发送者（0）才允许匹配。不能仅凭内容相同就吞掉对方发来的消息。
+ */
+private fun matchesOptimistic(local: Message, candidate: Message, myMid: Long): Boolean {
+    if (candidate.localId != null) return false
+    val currentUserSender = myMid > 0L && candidate.senderUid == myMid &&
+        (local.senderUid == 0L || local.senderUid == myMid)
+    if (!currentUserSender) return false
+    val sameId = local.msgId.isNotBlank() && candidate.msgId.isNotBlank() &&
+        local.msgId == candidate.msgId
+    val sameSeqno = local.seqno > 0L && candidate.seqno > 0L &&
+        local.seqno == candidate.seqno
+    val samePayload = local.kind == candidate.kind &&
+        local.content == candidate.content &&
+        abs(local.timestampSec - candidate.timestampSec) <= OPTIMISTIC_MATCH_WINDOW_SEC
+    return sameId || sameSeqno || samePayload
 }
 
 private fun compareMessages(a: Message, b: Message): Int {
@@ -267,6 +284,7 @@ internal fun buildMessageBubbles(
     val combined = mergeThreadMessages(
         serverMessages,
         pendingMessages.filter { it.sessionId == sessionId },
+        myMid = myMid,
     )
     var previousShownAt: Long? = null
     return combined.map { message ->

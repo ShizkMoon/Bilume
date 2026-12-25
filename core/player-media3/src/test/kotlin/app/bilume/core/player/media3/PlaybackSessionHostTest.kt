@@ -3,6 +3,8 @@ package app.bilume.core.player.media3
 import android.content.Context
 import android.net.Uri
 import android.os.Looper
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
@@ -260,6 +262,52 @@ class PlaybackSessionHostTest {
         assertFalse(host.snapshot.value.playWhenReady)
         host.release()
         assertEquals(1, focus.releases)
+    }
+
+    @Test
+    fun `metadata update writes underlying media item and triggers metadata changed event`() {
+        val engine = FakeSessionEngine()
+        val player = newPlayer()
+        val host = Media3PlaybackSessionHost(engine, player, onStopped = {})
+        var metadataEvents = 0
+        player.addListener(object : Player.Listener {
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                metadataEvents++
+            }
+        })
+        player.setMediaItem(MediaItem.fromUri("https://cdn.example.com/video.m4s"))
+        idleMainLooper()
+
+        host.updateMetadata(
+            1L,
+            PlaybackSessionMetadata(
+                contentKey = "video:BV1test:11",
+                title = "初始标题",
+                subtitle = "UP主 · P1",
+                artworkUri = "https://i0.hdslb.com/cover.jpg",
+            ),
+        )
+        idleMainLooper()
+
+        assertEquals("初始标题", player.mediaMetadata.title)
+        assertEquals(Uri.parse("https://i0.hdslb.com/cover.jpg"), player.mediaMetadata.artworkUri)
+        assertTrue(metadataEvents > 0)
+
+        val eventsAfterFirst = metadataEvents
+        host.updateMetadata(
+            1L,
+            PlaybackSessionMetadata(
+                contentKey = "video:BV1test:11",
+                title = "新标题",
+                subtitle = "UP主 · P1",
+                artworkUri = null,
+            ),
+        )
+        idleMainLooper()
+
+        assertEquals("新标题", player.mediaMetadata.title)
+        assertTrue(metadataEvents > eventsAfterFirst)
+        host.release()
     }
 
     private class FakeFocusController : PlaybackFocusController {

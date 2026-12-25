@@ -138,6 +138,26 @@ fun OfflineDownloadsScreen(
                         )
                     }
                 }
+                val loadError = state.loadError
+                if (!loadError.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = loadError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        BilumeButton(
+                            text = "重试",
+                            style = BilumeButtonStyle.Secondary,
+                            onClick = { scope.launch { offlineDownloads.refresh() } },
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

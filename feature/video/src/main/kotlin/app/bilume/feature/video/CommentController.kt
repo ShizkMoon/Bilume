@@ -49,6 +49,8 @@ class CommentController(
     private var baseRootReplyCount: Int = 0
     private var replyRootId: Long = 0L
     private val sentRepliesByRoot = HashMap<Long, List<Reply>>()
+    private val serverReplyCounts = HashMap<Long, Int>()
+    private val localReplyBaselines = HashMap<Long, Int>()
 
     private val localInteractions = HashMap<Long, CommentInteraction>()
     private val inFlight = HashSet<String>()
@@ -121,9 +123,14 @@ class CommentController(
         replyTotal = 0
         replyRootId = effectiveRoot.rpid
         val localAtOpen = localRepliesFor(effectiveRoot.rpid)
-        val addedAtOpen = localAtOpen.count { local -> effectiveRoot.replies.none { it.rpid == local.rpid } }
-        baseRootReplyCount = (effectiveRoot.replyCount - addedAtOpen).coerceAtLeast(0)
         val initialReplies = localAtOpen.map(::effectiveReply)
+        val serverRootCount = serverReplyCounts[effectiveRoot.rpid] ?: effectiveRoot.replyCount.coerceAtLeast(0)
+        recordServerReplyCount(effectiveRoot.rpid, serverRootCount)
+        baseRootReplyCount = serverRootCount
+        val serverIdsAtOpen = effectiveRoot.replies.mapTo(HashSet()) { it.rpid }
+        val unaccountedAtOpen = initialReplies.count { reply ->
+            isUnaccountedReply(reply, serverRootCount, serverIdsAtOpen)
+        }
         val pager = comments.createRepliesPager(scope, effectiveRoot.rpid, oid, type)
         replyPager = pager
         _state.update { state ->
@@ -131,7 +138,7 @@ class CommentController(
                 replyThread = ReplyThreadUiState(
                     root = effectiveRoot,
                     replies = initialReplies,
-                    total = maxOf(effectiveRoot.replyCount, initialReplies.size),
+                    total = (serverRootCount + unaccountedAtOpen).coerceAtLeast(initialReplies.size),
                     initialized = false,
                     refreshing = true,
                 ),
@@ -141,6 +148,7 @@ class CommentController(
             launch {
                 pager.total.collect { total ->
                     replyTotal = total
+                    if (total > 0) recordServerReplyCount(replyRootId, total)
                     rebuildThread()
                 }
             }
@@ -241,6 +249,7 @@ class CommentController(
                             val reply = sent.toReply(rootId = rootId, parentId = parentId)
                             if (reply.rpid > 0L) {
                                 sentRepliesByRoot[rootId] = listOf(reply) + sentRepliesByRoot[rootId].orEmpty().filterNot { it.rpid == reply.rpid }
+                                recordLocalReplyBaseline(rootId, reply)
                             } else {
                                 replyPager?.refresh()
                             }
@@ -306,6 +315,7 @@ class CommentController(
                         if (sent.rpid > 0L) {
                             val reply = sent.toReply(rootId = rootId, parentId = parentId, replyToName = replyToName)
                             sentRepliesByRoot[rootId] = listOf(reply) + sentRepliesByRoot[rootId].orEmpty().filterNot { it.rpid == reply.rpid }
+                            recordLocalReplyBaseline(rootId, reply)
                         } else {
                             replyPager?.refresh()
                         }
@@ -416,9 +426,7 @@ class CommentController(
                         rebuildThread()
                     }
                     is AppResult.Failure -> {
-                        restoreLocal(rpid, previousLocal)
-                        rebuildMain()
-                        rebuildThread()
+                        reconcileFailedInteraction(rpid, previousLocal)
                         if (result.error.toUiMessage().nextAction == UiNextAction.Login) {
                             onRequireLogin()
                         } else {
@@ -427,19 +435,30 @@ class CommentController(
                     }
                 }
             } catch (cancellation: CancellationException) {
-                restoreLocal(rpid, previousLocal)
-                rebuildMain()
-                rebuildThread()
+                reconcileFailedInteraction(rpid, previousLocal)
                 throw cancellation
             } catch (throwable: Throwable) {
-                restoreLocal(rpid, previousLocal)
-                rebuildMain()
-                rebuildThread()
+                reconcileFailedInteraction(rpid, previousLocal)
                 onMessage("操作失败，请稍后重试")
             } finally {
                 inFlight.remove(key)
             }
         }
+    }
+
+    /**
+     * 失败后的本地状态以仓库缓存为准：两步赞踩切换只完成取消时仓库已落入中间状态，
+     * 直接按仓库快照显示，避免恢复成取消前的旧状态。
+     */
+    private fun reconcileFailedInteraction(rpid: Long, previousLocal: CommentInteraction?) {
+        val resolved = comments.interactions.value[rpid]
+        if (resolved != null) {
+            localInteractions[rpid] = resolved
+        } else {
+            restoreLocal(rpid, previousLocal)
+        }
+        rebuildMain()
+        rebuildThread()
     }
 
     private fun restoreLocal(rpid: Long, previous: CommentInteraction?) {
@@ -478,6 +497,9 @@ class CommentController(
         sheetJob = scope.launch {
             pager.state.collect { paging ->
                 sheetBase = paging.items
+                paging.items.forEach { comment ->
+                    if (comment.rpid > 0L) recordServerReplyCount(comment.rpid, comment.replyCount)
+                }
                 if (sentComments.isNotEmpty()) {
                     val serverIds = paging.items.mapTo(HashSet()) { it.rpid }
                     sentComments = sentComments.filterNot { it.rpid in serverIds }
@@ -511,10 +533,12 @@ class CommentController(
             val serverReplies = effective.replies.map(::effectiveReply)
             val localReplies = localRepliesFor(effective.rpid).map(::effectiveReply)
             val replies = (localReplies + serverReplies).distinctBy { it.rpid }
-            val added = localReplies.count { reply -> serverReplies.none { it.rpid == reply.rpid } }
+            val serverCount = effective.replyCount.coerceAtLeast(0)
+            if (raw.rpid > 0L) recordServerReplyCount(raw.rpid, serverCount)
+            val added = countUnaccountedReplies(localReplies, serverCount, serverReplies)
             effective.copy(
                 replies = replies,
-                replyCount = (effective.replyCount + added).coerceAtLeast(0),
+                replyCount = (serverCount + added).coerceAtLeast(0),
             )
         }
         _state.update { it.copy(items = items) }
@@ -533,8 +557,9 @@ class CommentController(
             emptyList()
         }
         val replies = (localReplies + serverReplies).distinctBy { it.rpid }
-        val added = localReplies.count { reply -> serverReplies.none { it.rpid == reply.rpid } }
-        val total = (maxOf(replyTotal, baseRootReplyCount) + added).coerceAtLeast(replies.size)
+        val serverCount = maxOf(replyTotal, baseRootReplyCount)
+        val added = countUnaccountedReplies(localReplies, serverCount, serverReplies)
+        val total = (serverCount + added).coerceAtLeast(replies.size)
         _state.update { state ->
             val current = state.replyThread ?: return@update state
             state.copy(
@@ -562,6 +587,46 @@ class CommentController(
             }
         val sent = sentRepliesByRoot[rootId].orEmpty()
         return (pending + sent).distinctBy { it.rpid }
+    }
+
+    private fun recordServerReplyCount(rootId: Long, count: Int) {
+        val normalized = count.coerceAtLeast(0)
+        val previous = serverReplyCounts[rootId] ?: 0
+        serverReplyCounts[rootId] = maxOf(previous, normalized)
+    }
+
+    private fun recordLocalReplyBaseline(rootId: Long, reply: Reply) {
+        localReplyBaselines[reply.rpid] = serverReplyCounts[rootId] ?: currentServerReplyCount(rootId)
+    }
+
+    private fun currentServerReplyCount(rootId: Long): Int {
+        if (replyRootId == rootId) {
+            return maxOf(replyTotal, baseRootReplyCount)
+        }
+        return 0
+    }
+
+    private fun countUnaccountedReplies(
+        localReplies: List<Reply>,
+        serverCount: Int,
+        serverReplies: List<Reply>,
+    ): Int {
+        if (localReplies.isEmpty()) return 0
+        val serverIds = serverReplies.mapTo(HashSet()) { it.rpid }
+        return localReplies.count { reply -> isUnaccountedReply(reply, serverCount, serverIds) }
+    }
+
+    /**
+     * 本地回复是否尚未被服务端总数计入。
+     *
+     * 待发送的负 ID 回复总是增量；已发送回复以发送时的服务端总数为基线，当服务端总数超过基线
+     * 即视为已经计入，避免刷新或分页结果到达后重复加一。
+     */
+    private fun isUnaccountedReply(reply: Reply, serverCount: Int, serverIds: Set<Long>): Boolean {
+        if (reply.rpid in serverIds) return false
+        if (reply.rpid <= 0L) return true
+        val baseline = localReplyBaselines[reply.rpid] ?: return true
+        return serverCount <= baseline
     }
 
     private fun effectiveComment(comment: Comment): Comment {

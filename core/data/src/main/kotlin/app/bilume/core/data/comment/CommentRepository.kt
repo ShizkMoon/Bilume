@@ -123,8 +123,9 @@ class CommentRepository(
     private val clockSec: () -> Long = { System.currentTimeMillis() / 1000L },
 ) {
     private val lock = Any()
-    private val inFlightReactions = HashSet<Long>()
-    private val inFlightSends = HashSet<String>()
+    private val inFlightReactions = HashMap<Long, Long>()
+    private val inFlightSends = HashMap<String, Long>()
+    private var localStateGeneration: Long = 0L
     private val pendingIdGenerator = AtomicLong(0L)
 
     /**
@@ -326,12 +327,15 @@ class CommentRepository(
         val previous: CommentInteraction?
         val base: CommentInteraction
         val next: CommentInteraction
+        val requestGeneration: Long
         synchronized(lock) {
-            if (!inFlightReactions.add(rpid)) {
+            if (inFlightReactions.containsKey(rpid)) {
                 return AppResult.Success(
                     currentInteractionLocked(rpid, currentLiked, currentLikeCount, currentDisliked),
                 )
             }
+            requestGeneration = localStateGeneration
+            inFlightReactions[rpid] = requestGeneration
             previous = interactionCache[rpid]
             base = previous ?: CommentInteraction(
                 liked = currentLiked,
@@ -357,27 +361,38 @@ class CommentRepository(
             }
             putInteractionLocked(rpid, next)
         }
+        var committed: CommentInteraction? = null
         return try {
-            val result = submitReaction(oid, rpid, base, next, target, type)
-            when (result) {
-                is AppResult.Success -> AppResult.Success(next)
+            when (val result = submitReaction(oid, rpid, base, next, target, type) { committed = it }) {
+                is AppResult.Success -> {
+                    applyInteractionIfCurrent(rpid, requestGeneration, next)
+                    AppResult.Success(next)
+                }
                 is AppResult.Failure -> {
-                    rollbackInteraction(rpid, previous)
+                    applyInteractionIfCurrent(rpid, requestGeneration, committed ?: previous)
                     AppResult.Failure(result.error)
                 }
             }
         } catch (cancellation: CancellationException) {
-            rollbackInteraction(rpid, previous)
+            applyInteractionIfCurrent(rpid, requestGeneration, committed ?: previous)
             throw cancellation
         } catch (throwable: Throwable) {
-            rollbackInteraction(rpid, previous)
+            applyInteractionIfCurrent(rpid, requestGeneration, committed ?: previous)
             AppResult.Failure(AppError.Unknown(throwable))
         } finally {
-            synchronized(lock) { inFlightReactions.remove(rpid) }
+            synchronized(lock) {
+                if (inFlightReactions[rpid] == requestGeneration) {
+                    inFlightReactions.remove(rpid)
+                }
+            }
         }
     }
 
-    /** 服务端动作顺序：先取消对立的赞/踩状态，再提交本次动作。 */
+    /** 服务端动作顺序：先取消对立的赞/踩状态，再提交本次动作。
+     *
+     * 取消请求成功后立即通过 [onCancelCommitted] 上报已提交的中间状态；后续目标动作失败时调用方
+     * 按该状态回滚，而不是回到取消前的旧状态。
+     */
     private suspend fun submitReaction(
         oid: Long,
         rpid: Long,
@@ -385,17 +400,30 @@ class CommentRepository(
         next: CommentInteraction,
         target: ReactionTarget,
         type: Int,
+        onCancelCommitted: (CommentInteraction) -> Unit,
     ): AppResult<Unit> {
         if (next.liked && base.disliked) {
             when (val cancel = writeApi.dislike(oid, rpid, disliked = false, type = type)) {
                 is AppResult.Failure -> return cancel
-                is AppResult.Success -> Unit
+                is AppResult.Success -> onCancelCommitted(
+                    CommentInteraction(
+                        liked = false,
+                        likeCount = base.likeCount.coerceAtLeast(0),
+                        disliked = false,
+                    ),
+                )
             }
         }
         if (next.disliked && base.liked) {
             when (val cancel = writeApi.like(oid, rpid, liked = false, type = type)) {
                 is AppResult.Failure -> return cancel
-                is AppResult.Success -> Unit
+                is AppResult.Success -> onCancelCommitted(
+                    CommentInteraction(
+                        liked = false,
+                        likeCount = (base.likeCount - 1).coerceAtLeast(0),
+                        disliked = false,
+                    ),
+                )
             }
         }
         return when (target) {
@@ -437,12 +465,15 @@ class CommentRepository(
         val key = "$oid:$type:$rootId:$parentId:$text"
         val pendingId: Long
         val pending: Comment
+        val requestGeneration: Long
         synchronized(lock) {
-            if (!inFlightSends.add(key)) {
+            if (inFlightSends.containsKey(key)) {
                 return AppResult.Failure(
                     AppError.Api(code = -1, message = "评论正在发送中", kind = ApiErrorKind.Unknown),
                 )
             }
+            requestGeneration = localStateGeneration
+            inFlightSends[key] = requestGeneration
             pendingId = pendingIdGenerator.decrementAndGet()
             pending = Comment(
                 rpid = pendingId,
@@ -457,25 +488,32 @@ class CommentRepository(
         }
         return try {
             val result = writeApi.send(oid, rootId, parentId, text, type)
-            removePending(pendingId)
-            if (result is AppResult.Success && rootId == 0L) {
+            val current = removePendingIfCurrent(pendingId, requestGeneration)
+            if (current && result is AppResult.Success && rootId == 0L) {
                 _sentComments.tryEmit(CommentSent(oid = oid, type = type))
             }
             result
         } catch (cancellation: CancellationException) {
-            removePending(pendingId)
+            removePendingIfCurrent(pendingId, requestGeneration)
             throw cancellation
         } catch (throwable: Throwable) {
-            removePending(pendingId)
+            removePendingIfCurrent(pendingId, requestGeneration)
             AppResult.Failure(AppError.Unknown(throwable))
         } finally {
-            synchronized(lock) { inFlightSends.remove(key) }
+            synchronized(lock) {
+                if (inFlightSends[key] == requestGeneration) {
+                    inFlightSends.remove(key)
+                }
+            }
         }
     }
 
-    /** 清空本地乐观互动与 pending 状态（退出登录/切换账号）。 */
+    /** 清空本地乐观互动、pending 与在途请求标记（退出登录/切换账号）。 */
     fun clearLocalState() {
         synchronized(lock) {
+            localStateGeneration += 1
+            inFlightReactions.clear()
+            inFlightSends.clear()
             interactionCache.clear()
             publishInteractionsLocked()
             _pendingComments.value = emptyList()
@@ -541,16 +579,21 @@ class CommentRepository(
         _interactions.value = Collections.unmodifiableMap(LinkedHashMap(interactionCache))
     }
 
-    private fun rollbackInteraction(rpid: Long, previous: CommentInteraction?) {
+    private fun applyInteractionIfCurrent(
+        rpid: Long,
+        generation: Long,
+        interaction: CommentInteraction?,
+    ) {
         synchronized(lock) {
-            putInteractionLocked(rpid, previous)
+            if (localStateGeneration != generation) return
+            putInteractionLocked(rpid, interaction)
         }
     }
 
-    private fun removePending(rpid: Long) {
-        synchronized(lock) {
-            _pendingComments.value = _pendingComments.value.filterNot { it.rpid == rpid }
-        }
+    private fun removePendingIfCurrent(rpid: Long, generation: Long): Boolean = synchronized(lock) {
+        if (localStateGeneration != generation) return@synchronized false
+        _pendingComments.value = _pendingComments.value.filterNot { it.rpid == rpid }
+        true
     }
 
     private enum class ReactionTarget { Like, Dislike }

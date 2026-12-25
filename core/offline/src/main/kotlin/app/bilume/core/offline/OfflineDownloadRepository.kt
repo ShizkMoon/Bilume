@@ -73,30 +73,49 @@ class OfflineDownloadRepository(
         ensureStarted()
     }
 
-    private suspend fun ensureStarted() {
-        if (initialized) return
-        initMutex.withLock {
-            if (initialized) return
-            withContext(dispatcher) {
+    private suspend fun ensureStarted(): Boolean {
+        if (initialized) return true
+        return initMutex.withLock {
+            if (initialized) return@withLock true
+            val ready = withContext(dispatcher) {
                 mutex.withLock {
-                    mutableState.value = mutableState.value.copy(loading = true)
+                    mutableState.value = mutableState.value.copy(loading = true, loadError = null)
                     try {
                         backend.initialize()
                         backend.setWifiOnly(currentPreferences().download.wifiOnly)
                         metadata.clear()
                         metadata.putAll(recordStore.read().associateBy { it.id })
-                        applyBackendState()
+                        if (applyBackendState()) {
+                            true
+                        } else {
+                            mutableState.value = mutableState.value.copy(
+                                loading = false,
+                                loadError = "加载下载列表失败，请重试",
+                            )
+                            false
+                        }
                     } catch (cancellation: CancellationException) {
                         throw cancellation
-                    } catch (_: Exception) {
-                        mutableState.value = mutableState.value.copy(loading = false)
+                    } catch (exception: Exception) {
+                        mutableState.value = mutableState.value.copy(
+                            loading = false,
+                            loadError = exception.message?.takeIf { it.isNotBlank() }
+                                ?: "加载下载列表失败，请重试",
+                        )
+                        false
                     }
                 }
             }
-            initialized = true
-            launchCollectors()
+            if (ready) {
+                initialized = true
+                launchCollectors()
+            }
+            ready
         }
     }
+
+    private fun initializationMessage(): String =
+        mutableState.value.loadError ?: "加载下载列表失败，请重试"
 
     private fun launchCollectors() {
         if (collectorsStarted) return
@@ -144,7 +163,9 @@ class OfflineDownloadRepository(
     }
 
     override suspend fun enqueue(request: OfflineDownloadRequest): EnqueueOutcome {
-        ensureStarted()
+        if (!ensureStarted()) {
+            return EnqueueOutcome.Failed(initializationMessage())
+        }
         if (request.bvid.isBlank() || request.cid <= 0L) {
             return EnqueueOutcome.Failed("视频信息不完整，无法下载")
         }
@@ -155,7 +176,7 @@ class OfflineDownloadRepository(
                 val existingMeta = metadata[id] ?: recordStore.read().firstOrNull { it.id == id }
                 val existingDownload = runCatching { backend.snapshot().downloads }
                     .getOrDefault(emptyList())
-                    .firstOrNull { it.id == id && it.state != Download.STATE_REMOVING }
+                    .firstOrNull { it.id == id }
                 if (existingMeta != null || existingDownload != null) {
                     applyBackendState()
                     return@withLock EnqueueOutcome.AlreadyExists(id)
@@ -254,7 +275,9 @@ class OfflineDownloadRepository(
     }
 
     override suspend fun retry(id: String): AppResult<Unit> {
-        ensureStarted()
+        if (!ensureStarted()) {
+            return AppResult.Failure(AppError.Unknown(IllegalStateException(initializationMessage())))
+        }
         return withContext(dispatcher) {
             mutex.withLock {
                 val meta = metadata[id] ?: recordStore.read().firstOrNull { it.id == id }
@@ -287,7 +310,9 @@ class OfflineDownloadRepository(
     }
 
     override suspend fun remove(id: String): AppResult<Unit> {
-        ensureStarted()
+        if (!ensureStarted()) {
+            return AppResult.Failure(AppError.Unknown(IllegalStateException(initializationMessage())))
+        }
         return withContext(dispatcher) {
             mutex.withLock {
                 try {
@@ -310,7 +335,7 @@ class OfflineDownloadRepository(
     }
 
     override suspend fun refresh() {
-        ensureStarted()
+        if (!ensureStarted()) return
         withContext(dispatcher) {
             mutex.withLock { applyBackendState() }
         }
@@ -334,34 +359,40 @@ class OfflineDownloadRepository(
         cid: Long,
         qn: Int,
     ): OfflinePlaybackEntry? {
-        ensureStarted()
-        withContext(dispatcher) {
-            mutex.withLock { applyBackendState() }
+        if (!ensureStarted()) return null
+        return withContext(dispatcher) {
+            mutex.withLock {
+                applyBackendState()
+                val currentState = mutableState.value
+                val candidates = metadata.values.mapNotNull { meta ->
+                    val record = currentState.records.firstOrNull { it.id == meta.id } ?: return@mapNotNull null
+                    if (record.status != DownloadStatus.Completed) return@mapNotNull null
+                    if (record.bvid != bvid || record.cid != cid) return@mapNotNull null
+                    record to meta
+                }
+                val chosen = candidates.firstOrNull { it.first.qn == qn } ?: candidates.firstOrNull()
+                    ?: return@withLock null
+                val record = chosen.first
+                val meta = chosen.second
+                if (meta.mimeType == PlayableMedia.DASH_MIME_TYPE) {
+                    val manifest = meta.manifestPath
+                    if (manifest == null || !File(manifest).exists()) return@withLock null
+                }
+                OfflinePlaybackEntry(
+                    id = record.id,
+                    uri = meta.requestUri,
+                    mimeType = meta.mimeType,
+                    durationMs = meta.durationMs,
+                    manifestPath = meta.manifestPath,
+                )
+            }
         }
-        val candidates = metadata.values.mapNotNull { meta ->
-            val record = mutableState.value.records.firstOrNull { it.id == meta.id } ?: return@mapNotNull null
-            if (record.status != DownloadStatus.Completed) return@mapNotNull null
-            if (record.bvid != bvid || record.cid != cid) return@mapNotNull null
-            record to meta
-        }
-        val chosen = candidates.firstOrNull { it.first.qn == qn } ?: candidates.firstOrNull() ?: return null
-        val record = chosen.first
-        val meta = chosen.second
-        if (meta.mimeType == PlayableMedia.DASH_MIME_TYPE) {
-            val manifest = meta.manifestPath
-            if (manifest == null || !File(manifest).exists()) return null
-        }
-        return OfflinePlaybackEntry(
-            id = record.id,
-            uri = meta.requestUri,
-            mimeType = meta.mimeType,
-            durationMs = meta.durationMs,
-            manifestPath = meta.manifestPath,
-        )
     }
 
     private suspend fun mutate(id: String, action: suspend () -> Unit): AppResult<Unit> {
-        ensureStarted()
+        if (!ensureStarted()) {
+            return AppResult.Failure(AppError.Unknown(IllegalStateException(initializationMessage())))
+        }
         return withContext(dispatcher) {
             mutex.withLock {
                 try {
@@ -379,25 +410,38 @@ class OfflineDownloadRepository(
         }
     }
 
+    /**
+     * 轮询后端直到目标 id 从索引消失。
+     *
+     * `STATE_REMOVING` 仍视为存在；快照异常按未确认处理并在超时前继续重试；
+     * 超时抛出异常，调用方不得继续删除元数据或重新入队。
+     */
     private suspend fun awaitRemoved(id: String) {
         val deadline = clockMs() + REMOVE_WAIT_MS
-        while (clockMs() < deadline) {
-            val stillThere = runCatching {
-                backend.snapshot().downloads.any { it.id == id && it.state != Download.STATE_REMOVING }
-            }.getOrDefault(false)
-            if (!stillThere) return
+        while (true) {
+            val snapshot = try {
+                backend.snapshot()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                null
+            }
+            if (snapshot != null && snapshot.downloads.none { it.id == id }) return
+            if (clockMs() >= deadline) {
+                throw IllegalStateException("等待下载删除超时，请稍后重试")
+            }
             delay(REMOVE_POLL_MS)
         }
     }
 
-    private suspend fun applyBackendState() {
+    private suspend fun applyBackendState(): Boolean {
         val snapshot = try {
             backend.snapshot()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
             mutableState.value = mutableState.value.copy(loading = false)
-            return
+            return false
         }
         val now = clockMs()
         val downloadsById = snapshot.downloads.associateBy { it.id }
@@ -485,7 +529,9 @@ class OfflineDownloadRepository(
             records = records,
             waitingForRequirements = snapshot.waitingForRequirements,
             loading = false,
+            loadError = null,
         )
+        return true
     }
 
     private fun mapStatus(download: BackendDownload): DownloadStatus = when (download.state) {

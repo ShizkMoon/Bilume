@@ -2,8 +2,10 @@ package app.bilume.core.player.media3
 
 import android.net.Uri
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlaybackFocusCallbacks
 import app.bilume.core.player.PlaybackFocusController
@@ -77,6 +79,17 @@ internal class Media3PlaybackSessionHost(
 
     private var focusController: PlaybackFocusController? = null
 
+    /** 底层播放器的媒体项被装载或替换时，把会话元数据同步进 MediaItem，触发标准元数据事件。 */
+    private val metadataSyncListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            syncMetadataToPlayer()
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            syncMetadataToPlayer()
+        }
+    }
+
     private var loaded = false
     private var ownerId: Long? = null
     private var metadata: PlaybackSessionMetadata? = null
@@ -123,6 +136,7 @@ internal class Media3PlaybackSessionHost(
     }
 
     init {
+        media3Player.addListener(metadataSyncListener)
         scope.launch {
             engine.state.collect { onEngineState(it) }
         }
@@ -161,6 +175,7 @@ internal class Media3PlaybackSessionHost(
             engine.load(media, start, false)
         }
         applyVolume()
+        syncMetadataToPlayer()
         refreshSnapshot()
     }
 
@@ -198,6 +213,7 @@ internal class Media3PlaybackSessionHost(
         if (!loaded || currentContentKey == metadata.contentKey) {
             currentContentKey = metadata.contentKey
         }
+        syncMetadataToPlayer()
         refreshSnapshot()
         onMetadataChanged()
     }
@@ -246,6 +262,7 @@ internal class Media3PlaybackSessionHost(
         if (released) return
         released = true
         focusController?.release()
+        media3Player.removeListener(metadataSyncListener)
         scope.cancel()
         try {
             media3Player.stop()
@@ -411,6 +428,27 @@ internal class Media3PlaybackSessionHost(
         }
         if (!suppressIdle && !next.playWhenReady) {
             onIdle()
+        }
+    }
+
+    /**
+     * 把当前会话元数据写入底层播放器的当前媒体项。
+     *
+     * MediaSession 只监听底层播放器的标准事件，直接覆盖 [ForwardingPlayer.getMediaMetadata] 不会
+     * 通知已连接控制器；替换媒体项会保留既有 MediaSource，并触发 onMediaMetadataChanged。
+     */
+    private fun syncMetadataToPlayer() {
+        if (released) return
+        val count = media3Player.mediaItemCount
+        if (count <= 0) return
+        val index = media3Player.currentMediaItemIndex.coerceIn(0, count - 1)
+        val current = media3Player.getMediaItemAt(index)
+        val desired = createMediaMetadata() ?: MediaMetadata.EMPTY
+        if (current.mediaMetadata == desired) return
+        try {
+            media3Player.replaceMediaItem(index, current.buildUpon().setMediaMetadata(desired).build())
+        } catch (_: Exception) {
+            // 播放器处于异常状态时不阻断会话元数据展示；读取仍由 sessionPlayer 覆盖提供。
         }
     }
 

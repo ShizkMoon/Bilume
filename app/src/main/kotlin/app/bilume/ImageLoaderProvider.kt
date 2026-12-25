@@ -73,7 +73,13 @@ class ImageLoaderProvider(
     fun clearCache() {
         val loader = get()
         loader.memoryCache?.clear()
-        loader.diskCache?.clear()
+        val diskCache = loader.diskCache
+        if (diskCache != null) {
+            diskCache.clear()
+        } else {
+            // 上限为 0 时加载器不持有 DiskCache；直接删除旧缓存目录，避免清理后旧文件仍占空间。
+            runCatching { diskDirectory.deleteRecursively() }
+        }
     }
 
     fun shutdown() {

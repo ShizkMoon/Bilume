@@ -16,6 +16,7 @@ import app.bilume.core.network.PlayUrl
 import app.bilume.core.network.SegmentBaseInfo
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -25,7 +26,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -54,8 +57,12 @@ class OfflineDownloadRepositoryTest {
     private var freeBytes = 2L * 1024 * 1024 * 1024
     private lateinit var scope: CoroutineScope
 
-    private fun repository(playUrl: AppResult<PlayUrl> = AppResult.Success(dashPlayUrl())): OfflineDownloadRepository {
-        scope = CoroutineScope(UnconfinedTestDispatcher() + SupervisorJob())
+    private fun repository(
+        playUrl: AppResult<PlayUrl> = AppResult.Success(dashPlayUrl()),
+        dispatcher: CoroutineDispatcher = UnconfinedTestDispatcher(),
+        clockMs: () -> Long = { now },
+    ): OfflineDownloadRepository {
+        scope = CoroutineScope(dispatcher + SupervisorJob())
         return OfflineDownloadRepository(
             backend = backend,
             recordStore = store,
@@ -64,8 +71,8 @@ class OfflineDownloadRepositoryTest {
             settingsRepository = settings,
             playUrlResolver = { _, _, _ -> playUrl },
             scope = scope,
-            dispatcher = UnconfinedTestDispatcher(),
-            clockMs = { now },
+            dispatcher = dispatcher,
+            clockMs = clockMs,
             availableBytes = { freeBytes },
             capabilitiesProvider = { DecoderCapabilities() },
         )
@@ -353,6 +360,89 @@ class OfflineDownloadRepositoryTest {
             ),
         ),
     )
+
+    @Test
+    fun `retry waits for removing download and keeps metadata when timeout`() = runTest(UnconfinedTestDispatcher()) {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repository = repository(dispatcher = dispatcher, clockMs = { now + testScheduler.currentTime })
+        repository.enqueue(downloadRequest())
+        val id = backend.added.single().id
+        backend.removeKeepsRemoving = true
+
+        var retryResult: AppResult<Unit>? = null
+        val job = launch {
+            retryResult = repository.retry(id)
+        }
+        advanceTimeBy(OfflineDownloadRepository.REMOVE_WAIT_MS + OfflineDownloadRepository.REMOVE_POLL_MS + 1L)
+        job.join()
+
+        assertTrue(retryResult is AppResult.Failure)
+        assertEquals(1, backend.added.size)
+        assertEquals(id, store.read().single().id)
+        assertNotNull(backend.currentDownload(id))
+        scope.cancel()
+    }
+
+    @Test
+    fun `remove retries snapshot failure before confirming deletion`() = runTest(UnconfinedTestDispatcher()) {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repository = repository(dispatcher = dispatcher, clockMs = { now + testScheduler.currentTime })
+        repository.enqueue(downloadRequest())
+        val id = backend.added.single().id
+        backend.snapshotFailuresRemaining = 1
+
+        var removeResult: AppResult<Unit>? = null
+        val job = launch {
+            removeResult = repository.remove(id)
+        }
+        advanceTimeBy(OfflineDownloadRepository.REMOVE_POLL_MS + 1L)
+        job.join()
+
+        assertTrue(removeResult?.isSuccess == true)
+        assertTrue(store.read().isEmpty())
+        assertNull(backend.currentDownload(id))
+        scope.cancel()
+    }
+
+    @Test
+    fun `remove keeps metadata and manifest when snapshot failures exhaust timeout`() = runTest(UnconfinedTestDispatcher()) {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repository = repository(dispatcher = dispatcher, clockMs = { now + testScheduler.currentTime })
+        repository.enqueue(downloadRequest())
+        val stored = store.read().single()
+        val manifest = File(stored.manifestPath!!)
+        backend.removeKeepsRemoving = false
+        backend.snapshotFailuresRemaining = Int.MAX_VALUE
+
+        var removeResult: AppResult<Unit>? = null
+        val job = launch {
+            removeResult = repository.remove(stored.id)
+        }
+        advanceTimeBy(OfflineDownloadRepository.REMOVE_WAIT_MS + OfflineDownloadRepository.REMOVE_POLL_MS + 1L)
+        job.join()
+
+        assertTrue(removeResult is AppResult.Failure)
+        assertEquals(stored.id, store.read().single().id)
+        assertTrue(manifest.exists())
+        scope.cancel()
+    }
+
+    @Test
+    fun `initialization failure exposes error and retries on next operation`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+        backend.initializeFailuresRemaining = 1
+
+        repository.refresh()
+        assertEquals(1, backend.initializeCount)
+        assertNotNull(repository.state.value.loadError)
+        assertTrue(repository.state.value.records.isEmpty())
+
+        repository.refresh()
+        assertEquals(2, backend.initializeCount)
+        assertNull(repository.state.value.loadError)
+        assertTrue(repository.state.value.records.isEmpty())
+        scope.cancel()
+    }
 }
 
 private class FakeDownloadBackend : DownloadBackend {
@@ -364,13 +454,25 @@ private class FakeDownloadBackend : DownloadBackend {
     var waiting: Boolean = false
     var lastWifiOnly: Boolean? = null
     var initializeCount: Int = 0
+    var initializeFailuresRemaining: Int = 0
+    var snapshotFailuresRemaining: Int = 0
+    var removeKeepsRemoving: Boolean = false
 
     override suspend fun initialize() {
         initializeCount++
+        if (initializeFailuresRemaining > 0) {
+            initializeFailuresRemaining--
+            throw IllegalStateException("模拟初始化失败")
+        }
     }
 
-    override suspend fun snapshot(): BackendSnapshot =
-        BackendSnapshot(downloads.values.toList(), waiting)
+    override suspend fun snapshot(): BackendSnapshot {
+        if (snapshotFailuresRemaining > 0) {
+            snapshotFailuresRemaining--
+            throw IllegalStateException("模拟快照失败")
+        }
+        return BackendSnapshot(downloads.values.toList(), waiting)
+    }
 
     override suspend fun add(request: DownloadTransferRequest) {
         added += request
@@ -389,7 +491,14 @@ private class FakeDownloadBackend : DownloadBackend {
 
     override suspend fun remove(id: String) {
         removedIds += id
-        downloads.remove(id)
+        if (removeKeepsRemoving) {
+            val current = downloads[id]
+            if (current != null) {
+                downloads[id] = current.copy(state = Download.STATE_REMOVING)
+            }
+        } else {
+            downloads.remove(id)
+        }
         mutableEvents.tryEmit(Unit)
     }
 

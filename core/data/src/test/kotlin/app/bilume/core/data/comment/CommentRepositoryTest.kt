@@ -6,6 +6,9 @@ import app.bilume.core.data.support.fakeBiliApi
 import app.bilume.core.data.support.testDispatchers
 import app.bilume.core.model.Comment
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -18,8 +21,11 @@ class CommentRepositoryTest {
     private class RecordingCommentWriteApi(
         private val likeHandler: suspend (Long, Long, Boolean) -> AppResult<Unit> =
             { _, _, _ -> AppResult.Success(Unit) },
+        private val dislikeHandler: suspend (Long, Long, Boolean) -> AppResult<Unit> =
+            { _, _, _ -> AppResult.Failure(AppError.Unknown(UnsupportedOperationException("dislike not used"))) },
     ) : CommentWriteApi {
         val likeCalls = ArrayList<Triple<Long, Long, Boolean>>()
+        val dislikeCalls = ArrayList<Triple<Long, Long, Boolean>>()
 
         override suspend fun send(
             oid: Long,
@@ -35,8 +41,10 @@ class CommentRepositoryTest {
             return likeHandler(oid, rpid, liked)
         }
 
-        override suspend fun dislike(oid: Long, rpid: Long, disliked: Boolean): AppResult<Unit> =
-            AppResult.Failure(AppError.Unknown(UnsupportedOperationException("dislike not used")))
+        override suspend fun dislike(oid: Long, rpid: Long, disliked: Boolean): AppResult<Unit> {
+            dislikeCalls += Triple(oid, rpid, disliked)
+            return dislikeHandler(oid, rpid, disliked)
+        }
     }
 
     private fun TestScope.repository(writeApi: CommentWriteApi): CommentRepository = CommentRepository(
@@ -148,5 +156,68 @@ class CommentRepositoryTest {
         )
         assertTrue(effective.liked)
         assertEquals(1, effective.likeCount)
+    }
+
+    @Test
+    fun toggleLike_fromDislike_secondStepFailureKeepsCancelledState() = runTest {
+        val writeApi = RecordingCommentWriteApi(
+            likeHandler = { _, _, _ -> AppResult.Failure(AppError.NetworkUnavailable) },
+            dislikeHandler = { _, _, _ -> AppResult.Success(Unit) },
+        )
+        val repository = repository(writeApi)
+        val comment = Comment(rpid = 10L, oid = 1L, likeCount = 5, liked = false, disliked = false)
+
+        assertTrue(
+            repository.toggleDislike(
+                oid = 1L,
+                rpid = 10L,
+                currentLiked = false,
+                currentLikeCount = 5,
+                currentDisliked = false,
+            ) is AppResult.Success,
+        )
+        assertEquals(CommentInteraction(liked = false, likeCount = 5, disliked = true), repository.interactions.value[10L])
+
+        val result = repository.toggleLike(
+            oid = 1L,
+            rpid = 10L,
+            currentLiked = false,
+            currentLikeCount = 5,
+        )
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(
+            listOf(Triple(1L, 10L, true), Triple(1L, 10L, false)),
+            writeApi.dislikeCalls,
+        )
+        assertEquals(listOf(Triple(1L, 10L, true)), writeApi.likeCalls)
+        val expected = CommentInteraction(liked = false, likeCount = 5, disliked = false)
+        assertEquals(expected, repository.interactions.value[10L])
+        assertEquals(
+            comment.copy(liked = false, likeCount = 5, disliked = false),
+            repository.effectiveComment(comment),
+        )
+    }
+
+    @Test
+    fun lateToggleAfterLogoutDoesNotWriteStaleInteraction() = runTest {
+        val gate = CompletableDeferred<AppResult<Unit>>()
+        val writeApi = RecordingCommentWriteApi(
+            likeHandler = { _, _, _ -> gate.await() },
+        )
+        val repository = repository(writeApi)
+        var result: AppResult<CommentInteraction>? = null
+        val job = launch {
+            result = repository.toggleLike(1L, 10L, currentLiked = false, currentLikeCount = 5)
+        }
+        runCurrent()
+        assertTrue(writeApi.likeCalls.isNotEmpty())
+
+        repository.clearLocalState()
+        gate.complete(AppResult.Failure(AppError.NetworkUnavailable))
+        job.join()
+
+        assertTrue(result is AppResult.Failure)
+        assertTrue(repository.interactions.value.isEmpty())
     }
 }

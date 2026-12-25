@@ -387,7 +387,7 @@ class MessageThreadViewModel(
 
     private fun applyOlderPage(session: String, page: MessagePage) {
         val previousOldest = oldestSeqno
-        val merged = mergeThreadMessages(serverMessages, page.messages)
+        val merged = mergeThreadMessages(serverMessages, page.messages, myMid = myMid)
         val incomingOldest = page.oldestSeqno ?: page.messages.mapNotNull { message ->
             message.seqno.takeIf { it > 0L }
         }.minOrNull()
@@ -438,7 +438,7 @@ class MessageThreadViewModel(
             is AppResult.Success -> {
                 val sent = result.value
                 if (sent.sessionId == session) {
-                    serverMessages = mergeThreadMessages(serverMessages, listOf(sent))
+                    serverMessages = mergeThreadMessages(serverMessages, listOf(sent), myMid = myMid)
                 }
                 val draft = repository.draftFor(session)?.text.orEmpty()
                 _uiState.update { latest ->
@@ -490,7 +490,7 @@ class MessageThreadViewModel(
         if (result !is AppResult.Success) return
         val page = result.value
         if (page.messages.isEmpty()) return
-        serverMessages = mergeThreadMessages(serverMessages, page.messages)
+        serverMessages = mergeThreadMessages(serverMessages, page.messages, myMid = myMid)
         val incomingOldest = page.oldestSeqno ?: page.messages.mapNotNull { message ->
             message.seqno.takeIf { it > 0L }
         }.minOrNull()

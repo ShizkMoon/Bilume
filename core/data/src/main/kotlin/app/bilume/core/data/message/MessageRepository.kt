@@ -340,11 +340,12 @@ class MessageRepository(
         }
         val local: Message
         synchronized(lock) {
-            if (!inFlightSessions.add(sessionId)) {
+            if (inFlightSessions.contains(sessionId)) {
                 return AppResult.Failure(
                     AppError.Api(code = -1, message = "消息正在发送中", kind = ApiErrorKind.Unknown),
                 )
             }
+            inFlightSessions.add(sessionId)
             val localId = "local-${localIdGenerator.incrementAndGet()}"
             local = Message(
                 msgId = "",
@@ -359,6 +360,37 @@ class MessageRepository(
             )
             _pendingMessages.value = _pendingMessages.value + local
         }
+        return deliver(sessionId, local, text)
+    }
+
+    /**
+     * 重试一条 Failed pending 消息：先在锁内预留会话并原位转为 Sending，再发送。
+     *
+     * 会话正在发送或入队被拒绝时保留原失败记录，不先删除再走发送状态机。
+     */
+    suspend fun retry(localId: String): AppResult<Message> {
+        val local: Message
+        synchronized(lock) {
+            val index = _pendingMessages.value.indexOfFirst {
+                it.localId == localId && it.state == MessageState.Failed
+            }
+            if (index < 0) {
+                return AppResult.Failure(AppError.Unknown(IllegalStateException("没有可重试的失败消息")))
+            }
+            val failed = _pendingMessages.value[index]
+            if (inFlightSessions.contains(failed.sessionId)) {
+                return AppResult.Failure(
+                    AppError.Api(code = -1, message = "消息正在发送中", kind = ApiErrorKind.Unknown),
+                )
+            }
+            inFlightSessions.add(failed.sessionId)
+            local = failed.copy(state = MessageState.Sending)
+            _pendingMessages.value = _pendingMessages.value.toMutableList().also { it[index] = local }
+        }
+        return deliver(local.sessionId, local, local.content)
+    }
+
+    private suspend fun deliver(sessionId: String, local: Message, text: String): AppResult<Message> {
         return try {
             when (val result = endpoint.send(sessionId, text)) {
                 is AppResult.Success -> {
@@ -390,17 +422,6 @@ class MessageRepository(
         } finally {
             synchronized(lock) { inFlightSessions.remove(sessionId) }
         }
-    }
-
-    /** 重试一条 Failed pending 消息；保留发送者 uid，再走正常发送状态机。 */
-    suspend fun retry(localId: String): AppResult<Message> {
-        val failed = synchronized(lock) {
-            _pendingMessages.value.firstOrNull {
-                it.localId == localId && it.state == MessageState.Failed
-            }
-        } ?: return AppResult.Failure(AppError.Unknown(IllegalStateException("没有可重试的失败消息")))
-        discardFailed(localId)
-        return send(failed.sessionId, failed.content, failed.senderUid)
     }
 
     private fun removePending(localId: String?) {

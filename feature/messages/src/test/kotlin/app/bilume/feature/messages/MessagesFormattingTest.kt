@@ -242,4 +242,76 @@ class MessagesFormattingTest {
         assertEquals(4, text.spans.size)
         assertEquals(MessageSpan.Emoji("[笑]", "https://i0.hdslb.com/e.webp", 2f), text.spans[1])
     }
+
+    @Test
+    fun `server messages with different identities are not merged by payload`() {
+        val first = Message(
+            msgId = "m1",
+            sessionId = "s1",
+            senderUid = 7L,
+            timestampSec = 100L,
+            kind = MessageKind.Text,
+            content = "同一秒",
+            seqno = 1L,
+        )
+        val second = first.copy(msgId = "m2", seqno = 2L)
+
+        val merged = mergeThreadMessages(listOf(first), listOf(second), myMid = 7L)
+
+        assertEquals(listOf("m1", "m2"), merged.map { it.msgId })
+    }
+
+    @Test
+    fun `optimistic message is not consumed by peer message with same payload`() {
+        val local = Message(
+            sessionId = "s1",
+            senderUid = 7L,
+            timestampSec = 100L,
+            kind = MessageKind.Text,
+            content = "在吗",
+            state = MessageState.Sending,
+            localId = "local-1",
+        )
+        val peer = Message(
+            msgId = "m1",
+            sessionId = "s1",
+            senderUid = 8L,
+            timestampSec = 100L,
+            kind = MessageKind.Text,
+            content = "在吗",
+            seqno = 1L,
+        )
+
+        val merged = mergeThreadMessages(emptyList(), listOf(local, peer), myMid = 7L)
+
+        assertEquals(2, merged.size)
+        assertEquals(1, merged.count { it.localId == "local-1" })
+        assertEquals(1, merged.count { it.msgId == "m1" })
+    }
+
+    @Test
+    fun `optimistic message merges with own server echo`() {
+        val local = Message(
+            sessionId = "s1",
+            senderUid = 7L,
+            timestampSec = 100L,
+            kind = MessageKind.Text,
+            content = "在吗",
+            state = MessageState.Sending,
+            localId = "local-1",
+        )
+        val echo = Message(
+            msgId = "m2",
+            sessionId = "s1",
+            senderUid = 7L,
+            timestampSec = 101L,
+            kind = MessageKind.Text,
+            content = "在吗",
+            seqno = 2L,
+        )
+
+        val merged = mergeThreadMessages(emptyList(), listOf(local, echo), myMid = 7L)
+
+        assertEquals(listOf("m2"), merged.map { it.msgId })
+    }
 }

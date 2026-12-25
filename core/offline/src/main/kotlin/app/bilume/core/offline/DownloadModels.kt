@@ -64,6 +64,8 @@ data class DownloadUiState(
     val records: List<DownloadRecord> = emptyList(),
     val waitingForRequirements: Boolean = false,
     val loading: Boolean = false,
+    /** 初始化/加载下载列表失败时的可显示错误；下次操作重试成功后清空。 */
+    val loadError: String? = null,
 ) {
     val activeCount: Int
         get() = records.count {

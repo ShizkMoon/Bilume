@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -107,6 +108,26 @@ class ImageLoaderProviderTest {
             advanceTimeBy(1_400L)
             assertEquals(256L * 1024L * 1024L, provider.get().diskCache?.maxSize)
             advanceTimeBy(200L)
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    @Test
+    fun `clear removes stale files when zero limit disables disk cache`() = runTest(UnconfinedTestDispatcher()) {
+        val directory = tempFolder.newFolder("coil-zero-clear")
+        val stale = File(directory, "stale-thumbnail").apply { writeText("cached") }
+        val scope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val provider = ImageLoaderProvider(context, client, scope, diskDirectory = directory)
+        try {
+            provider.setLimitMb(0)
+            assertNull(provider.get().diskCache)
+            assertTrue(provider.usageBytes() > 0L)
+
+            provider.clearCache()
+
+            assertFalse(stale.exists())
+            assertEquals(0L, provider.usageBytes())
         } finally {
             provider.shutdown()
         }
