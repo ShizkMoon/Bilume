@@ -11,7 +11,6 @@ import androidx.media3.common.Player
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import app.bilume.core.network.CdnClient
 import app.bilume.core.playermedia3.R
 
 /**
@@ -38,7 +37,8 @@ object PlaybackNotifications {
 /**
  * 最小后台播放服务（docs/player-engine.md §2、§8.6）。
  *
- * - 持有独立的 ExoPlayer、MediaSession 与磁盘缓存；
+ * - 持有独立的 ExoPlayer、MediaSession 与磁盘缓存，并复用应用级共享 CdnClient；
+ * - 共享客户端归 app 容器所有，本服务释放运行时不关闭它；
  * - 使用 Media3 默认媒体通知，渠道为 [PlaybackNotifications.CHANNEL_ID]；
  * - 任务被移除且未在播放时停止自身与前台通知；
  * - UI 进程后续通过 MediaController 连接，不直接持有本服务的 Player。
@@ -46,7 +46,6 @@ object PlaybackNotifications {
 class PlaybackService : MediaSessionService() {
     private var runtime: Media3PlaybackRuntime? = null
     private var mediaSession: MediaSession? = null
-    private var cdnClient: CdnClient? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -58,12 +57,16 @@ class PlaybackService : MediaSessionService() {
         notificationProvider.setSmallIcon(R.drawable.ic_playback_notification)
         setMediaNotificationProvider(notificationProvider)
 
-        val client = CdnClient()
-        cdnClient = client
+        val sharedClient = Media3CdnClientProvider.currentOrNull()
+        if (sharedClient == null) {
+            Log.w(MEDIA3_LOG_TAG, "PlaybackService requires the app shared CdnClient")
+            stopSelf()
+            return
+        }
         val createdRuntime = Media3PlayerFactory.create(
             context = applicationContext,
             config = Media3PlayerConfig(),
-            cdnClient = client,
+            cdnClient = sharedClient,
         )
         runtime = createdRuntime
         mediaSession = MediaSession.Builder(this, createdRuntime.player)
@@ -101,16 +104,6 @@ class PlaybackService : MediaSessionService() {
                 )
             } finally {
                 runtime = null
-                try {
-                    cdnClient?.close()
-                } catch (exception: Exception) {
-                    Log.w(
-                        MEDIA3_LOG_TAG,
-                        "Media3 service CdnClient close failed: ${exception.javaClass.simpleName}",
-                    )
-                } finally {
-                    cdnClient = null
-                }
             }
         }
         super.onDestroy()

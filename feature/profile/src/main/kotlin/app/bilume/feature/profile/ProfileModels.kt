@@ -75,6 +75,39 @@ data class ProfileUiState(
     val isClearingHistory: Boolean = false,
 )
 
+/** 列表条目打开视频页所需的目标信息。 */
+@Immutable
+data class ProfileVideoTarget(
+    val bvid: String,
+    val cid: Long?,
+    val page: Int,
+)
+
+/** 历史条目保留播放分集 cid，多 P 视频可从对应分集续播。 */
+internal fun HistoryItem.toVideoTarget(): ProfileVideoTarget = ProfileVideoTarget(
+    bvid = bvid,
+    cid = cid.takeIf { it > 0L },
+    page = 1,
+)
+
+/** 收藏条目只携带 bvid，由视频详情按第一个分集加载。 */
+internal fun FavoriteItem.toVideoTarget(): ProfileVideoTarget = ProfileVideoTarget(
+    bvid = bvid,
+    cid = null,
+    page = 1,
+)
+
+/** 稍后再看条目只携带 bvid，由视频详情按第一个分集加载。 */
+internal fun WatchLaterItem.toVideoTarget(): ProfileVideoTarget = ProfileVideoTarget(
+    bvid = bvid,
+    cid = null,
+    page = 1,
+)
+
+/** 收藏夹内有选中夹时系统返回先回到收藏夹列表。 */
+internal fun shouldHandleFavoriteFolderBack(selectedFolder: FavoriteFolder?): Boolean =
+    selectedFolder != null
+
 /** 可撤销操作；撤销时由 ViewModel 重新执行对应的服务端与本地写入。 */
 sealed interface ProfileUndo {
     data class WatchLater(val item: WatchLaterItem) : ProfileUndo

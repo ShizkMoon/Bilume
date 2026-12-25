@@ -2,6 +2,7 @@
 
 package app.bilume.feature.profile
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -138,7 +139,10 @@ private fun HistoryTabContent(
             HistoryRow(
                 item = item,
                 nowSec = nowSec,
-                onClick = { actions.onVideoClick(item.bvid) },
+                onClick = {
+                    val target = item.toVideoTarget()
+                    actions.onVideoClick(target.bvid, target.cid, target.page)
+                },
                 onDelete = { actions.onHistoryDelete(item) },
             )
         }
@@ -162,6 +166,9 @@ private fun FavoritesTabContent(
 ) {
     val nowSec = remember { System.currentTimeMillis() / 1_000L }
     val selectedFolder = favorites.selectedFolder
+    BackHandler(enabled = shouldHandleFavoriteFolderBack(selectedFolder)) {
+        actions.onFolderBack()
+    }
     if (selectedFolder == null) {
         ProfileListPane(
             state = favorites.folders,
@@ -217,7 +224,10 @@ private fun FavoritesTabContent(
                 FavoriteItemRow(
                     item = item,
                     nowSec = nowSec,
-                    onClick = { actions.onVideoClick(item.bvid) },
+                    onClick = {
+                        val target = item.toVideoTarget()
+                        actions.onVideoClick(target.bvid, target.cid, target.page)
+                    },
                     onUnfavorite = { actions.onFavoriteUnfavorite(item) },
                 )
             }
@@ -263,7 +273,10 @@ private fun WatchLaterTabContent(
             WatchLaterRow(
                 item = item,
                 nowSec = nowSec,
-                onClick = { actions.onVideoClick(item.bvid) },
+                onClick = {
+                    val target = item.toVideoTarget()
+                    actions.onVideoClick(target.bvid, target.cid, target.page)
+                },
                 onRemove = { actions.onWatchLaterRemove(item) },
             )
         }

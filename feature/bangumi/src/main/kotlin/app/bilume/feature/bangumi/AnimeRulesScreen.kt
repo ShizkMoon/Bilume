@@ -34,7 +34,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -43,7 +42,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,13 +66,14 @@ import app.bilume.core.data.anime.DandanplaySourceConfigSummary
 import app.bilume.core.data.anime.EmbySourceConfigSummary
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeInlineStateMessage
+import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidthClass
 
 private val RulesContentMaxWidth = 840.dp
-private val RulesSheetMaxWidth = 640.dp
 
 private enum class SourceClearTarget {
     EMBY,
@@ -138,7 +137,7 @@ fun AnimeRulesScreen(
         },
         snackbarHost = { BilumeSnackbarHost(snackbarHostState) },
     ) { innerPadding ->
-        val widthClass = currentBilumeWidthClass
+        val widthClass = currentBilumeContentWidthClass
         val horizontalPadding = widthClass.horizontalPadding
         Box(
             modifier = Modifier
@@ -208,21 +207,14 @@ fun AnimeRulesScreen(
     }
 
     if (state.importSheetOpen) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = viewModel::closeImport,
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            ImportRuleSheet(
-                input = state.input,
-                importing = state.importing,
-                inputError = state.inputError,
-                onInputChange = viewModel::onInputChange,
-                onCancel = viewModel::closeImport,
-                onConfirm = viewModel::confirmImport,
-            )
-        }
+        ImportRuleSheet(
+            input = state.input,
+            importing = state.importing,
+            inputError = state.inputError,
+            onInputChange = viewModel::onInputChange,
+            onCancel = viewModel::closeImport,
+            onConfirm = viewModel::confirmImport,
+        )
     }
 
     pendingClear?.let { target ->
@@ -711,31 +703,66 @@ private fun ImportRuleSheet(
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = RulesSheetMaxWidth)
-                .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(top = 4.dp, bottom = 32.dp),
-        ) {
+    val widthClass = currentBilumeContentWidthClass
+    val isWide = widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
+    BilumePaneSheet(
+        isWide = isWide,
+        onDismissRequest = onCancel,
+        requiresFullExpansion = true,
+        title = {
             Text(
                 text = "导入规则",
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLargeEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(Modifier.height(8.dp))
+        },
+        subheader = {
             Text(
                 text = "粘贴 Kazumi 规则链接或 JSON，导入后即可在详情页选源。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(16.dp))
+        },
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onCancel,
+                    enabled = !importing,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("取消")
+                }
+                Button(
+                    onClick = onConfirm,
+                    enabled = !importing,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    if (importing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = LocalContentColor.current,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("导入中")
+                    } else {
+                        Text("导入")
+                    }
+                }
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = if (isWide) 0.dp else 16.dp, vertical = 8.dp),
+        ) {
             OutlinedTextField(
                 value = input,
                 onValueChange = onInputChange,
@@ -754,38 +781,7 @@ private fun ImportRuleSheet(
                 },
                 minLines = 4,
                 maxLines = 8,
-                shape = MaterialTheme.shapes.medium,
             )
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = onCancel,
-                    enabled = !importing,
-                ) {
-                    Text("取消")
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = onConfirm,
-                    enabled = !importing,
-                ) {
-                    if (importing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = LocalContentColor.current,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("导入中")
-                    } else {
-                        Text("导入")
-                    }
-                }
-            }
         }
     }
 }

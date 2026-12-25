@@ -30,14 +30,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -132,7 +130,7 @@ fun AnimeUnifiedDetailScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             AnimeDetailTopAppBar(
-                title = "番剧详情",
+                title = state.primarySubject?.displayTitle() ?: title.ifBlank { "番剧详情" },
                 onBack = onBack,
                 scrollBehavior = scrollBehavior,
                 actions = {
@@ -186,24 +184,18 @@ fun AnimeUnifiedDetailScreen(
 
     val sheet = state.sourceSheet
     if (sheet != null) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = viewModel::dismissSheet,
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            AnimeSourceSheet(
-                sheet = sheet,
-                onSelectRule = viewModel::selectRule,
-                onSelectOption = { option -> viewModel.selectOption(option)?.let(onPlayKazumi) },
-                onBackToRules = viewModel::backToRules,
-                onRetry = viewModel::retryRule,
-                onOpenRules = {
-                    viewModel.dismissSheet()
-                    onOpenRules()
-                },
-            )
-        }
+        AnimeSourceSheet(
+            sheet = sheet,
+            onDismiss = viewModel::dismissSheet,
+            onSelectRule = viewModel::selectRule,
+            onSelectOption = { option -> viewModel.selectOption(option)?.let(onPlayKazumi) },
+            onBackToRules = viewModel::backToRules,
+            onRetry = viewModel::retryRule,
+            onOpenRules = {
+                viewModel.dismissSheet()
+                onOpenRules()
+            },
+        )
     }
 }
 

@@ -161,13 +161,50 @@ internal class LaneScheduler {
     val activeCount: Int
         get() = active.size
 
-    /** 应用新几何；轨道数变化时清空活跃区并按新轨道数重建轨道数组。 */
+    /**
+     * 应用新几何。轨道数变化时保留仍在范围内的活跃条目并调整轨道数组：
+     * - 轨道减少：只裁剪所在轨道超出新轨道数的条目，其余条目及其轨道占用保留；
+     * - 轨道增加：保留现有轨道占用状态并追加新轨道；
+     * - 轨道数不变：只更新几何参数，条目在 [updateFrame] 中按新几何重排。
+     */
     fun updateLayout(newLayout: LaneLayout) {
         layout = newLayout
-        if (lanes.size != newLayout.laneCount) {
-            clearActive()
-            lanes = if (newLayout.laneCount == 0) EMPTY_LANES else Array(newLayout.laneCount) { Lane() }
+        resizeLanes(newLayout.laneCount)
+    }
+
+    /** 把轨道数组调整到 [laneCount]，裁剪越界条目并保留有效轨道的占用状态。 */
+    fun resizeLanes(laneCount: Int) {
+        val count = laneCount.coerceIn(0, LaneLayout.MAX_LANES)
+        if (count == lanes.size) return
+        if (count < lanes.size) trimToLaneCount(count)
+        lanes = if (count == 0) {
+            EMPTY_LANES
+        } else {
+            Array(count) { index -> if (index < lanes.size) lanes[index] else Lane() }
         }
+    }
+
+    /** 移除所在轨道下标不小于 [laneCount] 的活跃条目；返回移除数量。 */
+    fun trimToLaneCount(laneCount: Int): Int {
+        val limit = laneCount.coerceAtLeast(0)
+        var write = 0
+        var removed = 0
+        val count = active.size
+        for (read in 0 until count) {
+            val entry = active[read]
+            if (entry.lane < limit) {
+                if (write != read) active[write] = entry
+                write++
+            } else {
+                if (entry.lane in lanes.indices) lanes[entry.lane].clear()
+                recycle(entry)
+                removed++
+            }
+        }
+        while (active.size > write) {
+            active.removeAt(active.size - 1)
+        }
+        return removed
     }
 
     /** 清空活跃区并复位全部轨道（seek、视口变化、开关关闭时调用）。 */

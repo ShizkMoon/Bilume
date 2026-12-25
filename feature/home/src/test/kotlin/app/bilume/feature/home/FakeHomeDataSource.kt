@@ -119,9 +119,10 @@ internal fun sampleHistory(
     title: String = "视频 $bvid",
     coverUrl: String = "",
     upName: String = "UP $bvid",
+    cid: Long = 1L,
 ): HistoryItem = HistoryItem(
     bvid = bvid,
-    cid = 1L,
+    cid = cid,
     title = title,
     coverUrl = coverUrl,
     upName = upName,

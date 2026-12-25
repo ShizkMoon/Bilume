@@ -15,6 +15,7 @@ data class ContinueWatchingItem(
     val coverUrl: String = "",
     val durationMs: Long = 0L,
     val progressMs: Long = 0L,
+    val cid: Long = 0L,
 )
 
 /**

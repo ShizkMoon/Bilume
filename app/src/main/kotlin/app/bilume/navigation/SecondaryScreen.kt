@@ -51,6 +51,7 @@ import app.bilume.feature.bangumi.BangumiDetailScreen
 import app.bilume.feature.bangumi.BiliAnimeDetailScreen
 import app.bilume.feature.bangumi.EmbyAnimeDetailScreen
 import app.bilume.feature.bangumi.EmbyAnimePlayerScreen
+import app.bilume.feature.bangumi.LocalAnimePlayerEngineFactory
 import app.bilume.feature.login.LoginScreen
 import app.bilume.feature.messages.MessageThreadScreen
 import app.bilume.feature.search.SearchScreen
@@ -86,7 +87,13 @@ fun SecondaryScreen(
         if (videoRoute != null) onOpenRoute(videoRoute) else onShowMessage("视频链接无效")
     }
     val sharedBoundsVisibilityScope = LocalNavAnimatedContentScope.current
-    CompositionLocalProvider(LocalSharedElementVisibilityScope provides sharedBoundsVisibilityScope) {
+    val animePlayerEngineFactory = remember(container) {
+        { container.media3PlayerFactory.create() }
+    }
+    CompositionLocalProvider(
+        LocalSharedElementVisibilityScope provides sharedBoundsVisibilityScope,
+        LocalAnimePlayerEngineFactory provides animePlayerEngineFactory,
+    ) {
         when (route) {
             is SearchRoute -> {
                 val viewModel: SearchViewModel = viewModel(

@@ -38,7 +38,7 @@ import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.model.AnimeEpisode
 import app.bilume.core.model.AnimeSubject
 import app.bilume.core.model.AnimeSubjectDetail
@@ -85,7 +85,7 @@ internal fun BiliAnimeDetailContent(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = currentBilumeContentWidthClass
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = modifier
@@ -94,7 +94,7 @@ internal fun BiliAnimeDetailContent(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             AnimeDetailTopAppBar(
-                title = "番剧详情",
+                title = (state.detailPhase as? BiliAnimeDetailPhase.Success)?.detail?.subject?.displayTitle() ?: "番剧详情",
                 onBack = onBack,
                 scrollBehavior = scrollBehavior,
             )

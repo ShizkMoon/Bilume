@@ -29,6 +29,7 @@ import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.TimelineMarkKind
 import app.bilume.core.player.TimelineMarkSource
 import app.bilume.core.model.VideoSummary
+import app.bilume.core.model.WatchLaterItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,6 +38,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -77,7 +79,19 @@ class VideoViewModelTest {
         h: VideoTestHarness,
         route: VideoRoute = this.route,
         positionDispatcher: TestDispatcher = mainRule.dispatcher,
-    ): VideoViewModel = VideoViewModel(route, h.dependencies, positionDispatcher)
+        watchLaterWriter: WatchLaterWriter? = null,
+    ): VideoViewModel = VideoViewModel(route, h.dependencies, positionDispatcher, watchLaterWriter = watchLaterWriter)
+
+    private class RecordingWatchLaterWriter(
+        var result: AppResult<Unit> = AppResult.Success(Unit),
+    ) : WatchLaterWriter {
+        val items = mutableListOf<WatchLaterItem>()
+
+        override suspend fun add(item: WatchLaterItem): AppResult<Unit> {
+            items += item
+            return result
+        }
+    }
 
     private fun releaseViewModel(vm: VideoViewModel) {
         val method = ViewModel::class.java.getDeclaredMethod("onCleared")
@@ -1171,6 +1185,82 @@ class VideoViewModelTest {
         h.engine.emitPosition(276_000L)
         settlePosition(mainRule.dispatcher, positionDispatcher)
         assertTrue(h.engine.seekCalls.contains(290_000L))
+    }
+
+    @Test
+    fun `route initial tab opens comments tab on load`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(
+            h,
+            route = VideoRoute("BV1test00001", page = 1, initialTab = VideoRoute.TAB_COMMENTS),
+        )
+        advanceUntilIdle()
+
+        assertEquals(VideoRoute.TAB_COMMENTS, vm.selectedVideoTab.value)
+        assertEquals("BV1test00001", vm.uiState.value.bvid)
+    }
+
+    @Test
+    fun `add to watch later writes selected page metadata and marks added`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        h.nowMs = 1_700_000_000_000L
+        val writer = RecordingWatchLaterWriter()
+        val vm = createViewModel(
+            h,
+            route = VideoRoute("BV1test00001", cid = 1002L, page = 2),
+            watchLaterWriter = writer,
+        )
+        advanceUntilIdle()
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+
+        vm.addToWatchLater()
+        advanceUntilIdle()
+
+        assertEquals(1, writer.items.size)
+        assertEquals("BV1test00001", writer.items.single().bvid)
+        assertEquals("测试视频", writer.items.single().title)
+        assertEquals(TEST_UP.name, writer.items.single().upName)
+        assertEquals(300_000L, writer.items.single().durationMs)
+        assertEquals(1_700_000_000L, writer.items.single().addedAtSec)
+        assertTrue(vm.uiState.value.watchLaterAdded)
+        assertTrue(events.contains(VideoEvent.Message("已加入稍后再看")))
+        collector.cancel()
+    }
+
+    @Test
+    fun `guest add to watch later requests login without writing`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness(isLoggedIn = MutableStateFlow(false))
+        val writer = RecordingWatchLaterWriter()
+        val vm = createViewModel(h, watchLaterWriter = writer)
+        advanceUntilIdle()
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+
+        vm.addToWatchLater()
+        advanceUntilIdle()
+
+        assertTrue(writer.items.isEmpty())
+        assertFalse(vm.uiState.value.watchLaterAdded)
+        assertTrue(events.contains(VideoEvent.RequestLogin))
+        collector.cancel()
+    }
+
+    @Test
+    fun `watch later write failure reports message without marking added`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val writer = RecordingWatchLaterWriter(AppResult.Failure(AppError.NetworkUnavailable))
+        val vm = createViewModel(h, watchLaterWriter = writer)
+        advanceUntilIdle()
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+
+        vm.addToWatchLater()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.watchLaterAdded)
+        assertTrue(events.contains(VideoEvent.Message("操作失败，请稍后重试")))
+        collector.cancel()
     }
 
     @Test

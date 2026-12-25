@@ -1,6 +1,5 @@
 package app.bilume.feature.bangumi
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,14 +22,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -39,7 +35,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +44,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -66,17 +60,18 @@ import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeLoading
+import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.model.AnimeEpisode
 import app.bilume.core.model.AnimeSubject
 import app.bilume.core.ui.SectionHeader
 
 private val DetailContentMaxWidth = 840.dp
-private val SheetContentMaxWidth = 640.dp
 
 /**
  * 番剧详情：条目信息、追番、简介、剧集列表与播放源选择。
@@ -165,26 +160,20 @@ fun AnimeDetailScreen(
 
     val sheet = state.sourceSheet
     if (sheet != null) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = viewModel::dismissSheet,
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            AnimeSourceSheet(
-                sheet = sheet,
-                onSelectRule = viewModel::selectRule,
-                onSelectOption = { option ->
-                    viewModel.selectOption(option)?.let(onPlay)
-                },
-                onBackToRules = viewModel::backToRules,
-                onRetry = viewModel::retryRule,
-                onOpenRules = {
-                    viewModel.dismissSheet()
-                    onOpenRules()
-                },
-            )
-        }
+        AnimeSourceSheet(
+            sheet = sheet,
+            onDismiss = viewModel::dismissSheet,
+            onSelectRule = viewModel::selectRule,
+            onSelectOption = { option ->
+                viewModel.selectOption(option)?.let(onPlay)
+            },
+            onBackToRules = viewModel::backToRules,
+            onRetry = viewModel::retryRule,
+            onOpenRules = {
+                viewModel.dismissSheet()
+                onOpenRules()
+            },
+        )
     }
 }
 
@@ -214,7 +203,7 @@ private fun DetailLoadedContent(
     onToggleFollow: () -> Unit,
     onEpisodeClick: (AnimeEpisode) -> Unit,
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = currentBilumeContentWidthClass
     val horizontalPadding = widthClass.horizontalPadding
     val subject = detail.subject
     val episodes = detail.episodes
@@ -512,13 +501,11 @@ private fun EpisodeRow(
             )
         },
         colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clip(MaterialTheme.shapes.medium)
             .clickable(role = Role.Button, onClick = onClick),
     )
 }
@@ -562,9 +549,58 @@ internal fun animeSourceSheetSubtitle(episodeLabel: String, episodeTitle: String
     return "$episodeLabel · $episodeTitle"
 }
 
+/** 选源弹层底部动作类型。 */
+internal enum class AnimeSourceSheetAction {
+    OpenRules,
+    BackToRules,
+    Retry,
+}
+
+/** 选源弹层的底部操作；非空时 BilumePaneSheet 会自动全展开。 */
+internal data class AnimeSourceSheetFooterSpec(
+    val primaryLabel: String,
+    val primaryAction: AnimeSourceSheetAction,
+    val secondaryLabel: String? = null,
+    val secondaryAction: AnimeSourceSheetAction? = null,
+)
+
+/** 根据当前步骤决定选源弹层的底部操作；没有底部主操作时返回 null。 */
+internal fun animeSourceSheetFooter(step: SourceSheetStep): AnimeSourceSheetFooterSpec? = when (step) {
+    is SourceSheetStep.PickRule -> if (step.rules.isEmpty()) {
+        AnimeSourceSheetFooterSpec(
+            primaryLabel = "管理播放源",
+            primaryAction = AnimeSourceSheetAction.OpenRules,
+        )
+    } else {
+        null
+    }
+
+    is SourceSheetStep.Loading -> null
+
+    is SourceSheetStep.Options -> AnimeSourceSheetFooterSpec(
+        primaryLabel = "换一个规则",
+        primaryAction = AnimeSourceSheetAction.BackToRules,
+    )
+
+    is SourceSheetStep.Empty -> AnimeSourceSheetFooterSpec(
+        primaryLabel = "换一个规则",
+        primaryAction = AnimeSourceSheetAction.BackToRules,
+        secondaryLabel = "管理播放源",
+        secondaryAction = AnimeSourceSheetAction.OpenRules,
+    )
+
+    is SourceSheetStep.Error -> AnimeSourceSheetFooterSpec(
+        primaryLabel = "重试",
+        primaryAction = AnimeSourceSheetAction.Retry,
+        secondaryLabel = "换一个规则",
+        secondaryAction = AnimeSourceSheetAction.BackToRules,
+    )
+}
+
 @Composable
 internal fun AnimeSourceSheet(
     sheet: SourceSheetState,
+    onDismiss: () -> Unit,
     onSelectRule: (AnimeRule) -> Unit,
     onSelectOption: (RulePlayOption) -> Unit,
     onBackToRules: () -> Unit,
@@ -572,39 +608,55 @@ internal fun AnimeSourceSheet(
     onOpenRules: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.TopCenter,
+    val widthClass = currentBilumeContentWidthClass
+    val isWide = widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
+    val footer = animeSourceSheetFooter(sheet.step)
+    BilumePaneSheet(
+        isWide = isWide,
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+        title = {
+            Text(
+                text = "选择播放源",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        subheader = {
+            Text(
+                text = animeSourceSheetSubtitle(sheet.episodeLabel, animeEpisodeDisplayTitle(sheet.episode)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        footer = if (footer != null) {
+            {
+                AnimeSourceSheetFooter(
+                    spec = footer,
+                    onOpenRules = onOpenRules,
+                    onBackToRules = onBackToRules,
+                    onRetry = onRetry,
+                )
+            }
+        } else {
+            null
+        },
     ) {
         LazyColumn(
-            modifier = Modifier
-                .widthIn(max = SheetContentMaxWidth)
-                .fillMaxWidth()
-                .imePadding()
-                .heightIn(max = 600.dp),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(
+                start = if (isWide) 0.dp else 16.dp,
+                end = if (isWide) 0.dp else 16.dp,
+                top = 8.dp,
+                bottom = 16.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            item(key = "sheet_header") {
-                Column {
-                    Text(
-                        text = "选择播放源",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = animeSourceSheetSubtitle(sheet.episodeLabel, animeEpisodeDisplayTitle(sheet.episode)),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            item(key = "sheet_header_gap") { Spacer(Modifier.height(16.dp)) }
             when (val step = sheet.step) {
                 is SourceSheetStep.PickRule -> {
                     if (step.rules.isEmpty()) {
                         item(key = "pick_empty") {
-                            NoRulesContent(onOpenRules = onOpenRules)
+                            NoRulesContent()
                         }
                     } else {
                         item(key = "pick_hint") {
@@ -617,7 +669,6 @@ internal fun AnimeSourceSheet(
                         }
                         items(step.rules, key = { "rule_${it.id}" }) { rule ->
                             RuleRow(rule = rule, onClick = { onSelectRule(rule) })
-                            Spacer(Modifier.height(4.dp))
                         }
                     }
                 }
@@ -642,23 +693,12 @@ internal fun AnimeSourceSheet(
                         key = { index, option -> animeSourceOptionKey(index, option) },
                     ) { _, option ->
                         OptionRow(option = option, onClick = { onSelectOption(option) })
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    item(key = "options_back") {
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = onBackToRules) {
-                            Text("换一个规则")
-                        }
                     }
                 }
 
                 is SourceSheetStep.Empty -> {
                     item(key = "empty") {
-                        SheetEmptyContent(
-                            rule = step.rule,
-                            onBackToRules = onBackToRules,
-                            onOpenRules = onOpenRules,
-                        )
+                        SheetEmptyContent(rule = step.rule)
                     }
                 }
 
@@ -667,8 +707,6 @@ internal fun AnimeSourceSheet(
                         SheetErrorContent(
                             rule = step.rule,
                             message = step.message,
-                            onRetry = onRetry,
-                            onBackToRules = onBackToRules,
                         )
                     }
                 }
@@ -678,30 +716,67 @@ internal fun AnimeSourceSheet(
 }
 
 @Composable
-private fun NoRulesContent(onOpenRules: () -> Unit) {
+private fun AnimeSourceSheetFooter(
+    spec: AnimeSourceSheetFooterSpec,
+    onOpenRules: () -> Unit,
+    onBackToRules: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val secondaryLabel = spec.secondaryLabel
+        val secondaryAction = spec.secondaryAction
+        if (secondaryLabel != null && secondaryAction != null) {
+            TextButton(
+                onClick = {
+                    runAnimeSourceSheetAction(secondaryAction, onOpenRules, onBackToRules, onRetry)
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(secondaryLabel)
+            }
+        }
+        BilumeButton(
+            text = spec.primaryLabel,
+            onClick = {
+                runAnimeSourceSheetAction(spec.primaryAction, onOpenRules, onBackToRules, onRetry)
+            },
+            modifier = Modifier.heightIn(min = 48.dp),
+        )
+    }
+}
+
+private fun runAnimeSourceSheetAction(
+    action: AnimeSourceSheetAction,
+    onOpenRules: () -> Unit,
+    onBackToRules: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    when (action) {
+        AnimeSourceSheetAction.OpenRules -> onOpenRules()
+        AnimeSourceSheetAction.BackToRules -> onBackToRules()
+        AnimeSourceSheetAction.Retry -> onRetry()
+    }
+}
+
+@Composable
+private fun NoRulesContent() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            BilumeIcon(
-                icon = BilumeIcons.Tune,
-                contentDescription = null,
-                size = 28.dp,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.height(20.dp))
+        BilumeIcon(
+            icon = BilumeIcons.Tune,
+            contentDescription = null,
+            size = 40.dp,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(16.dp))
         Text(
             text = "还没有可用的播放源",
             style = MaterialTheme.typography.titleLarge,
@@ -714,12 +789,6 @@ private fun NoRulesContent(onOpenRules: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(24.dp))
-        BilumeButton(
-            text = "管理播放源",
-            onClick = onOpenRules,
-            modifier = Modifier.widthIn(min = 160.dp),
         )
     }
 }
@@ -762,13 +831,11 @@ private fun RuleRow(
             )
         },
         colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clip(MaterialTheme.shapes.medium)
             .clickable(role = Role.Button, onClick = onClick),
     )
 }
@@ -828,45 +895,29 @@ private fun OptionRow(
             )
         },
         colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clip(MaterialTheme.shapes.medium)
             .clickable(role = Role.RadioButton, onClick = onClick),
     )
 }
 
 @Composable
-private fun SheetEmptyContent(
-    rule: AnimeRule,
-    onBackToRules: () -> Unit,
-    onOpenRules: () -> Unit,
-) {
+private fun SheetEmptyContent(rule: AnimeRule) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            BilumeIcon(
-                icon = BilumeIcons.Info,
-                contentDescription = null,
-                size = 28.dp,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        BilumeIcon(
+            icon = BilumeIcons.Info,
+            contentDescription = null,
+            size = 40.dp,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(16.dp))
         Text(
             text = "没有找到匹配的剧集",
@@ -888,16 +939,6 @@ private fun SheetEmptyContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(20.dp))
-        BilumeButton(
-            text = "换一个规则",
-            onClick = onBackToRules,
-            modifier = Modifier.widthIn(min = 160.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        TextButton(onClick = onOpenRules) {
-            Text("管理播放源")
-        }
     }
 }
 
@@ -905,8 +946,6 @@ private fun SheetEmptyContent(
 private fun SheetErrorContent(
     rule: AnimeRule,
     message: String,
-    onRetry: () -> Unit,
-    onBackToRules: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -914,22 +953,12 @@ private fun SheetErrorContent(
             .padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            BilumeIcon(
-                icon = BilumeIcons.Warning,
-                contentDescription = null,
-                size = 28.dp,
-                tint = MaterialTheme.colorScheme.error,
-            )
-        }
+        BilumeIcon(
+            icon = BilumeIcons.Warning,
+            contentDescription = null,
+            size = 40.dp,
+            tint = MaterialTheme.colorScheme.error,
+        )
         Spacer(Modifier.height(16.dp))
         Text(
             text = "查找失败",
@@ -951,15 +980,5 @@ private fun SheetErrorContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(20.dp))
-        BilumeButton(
-            text = "重试",
-            onClick = onRetry,
-            modifier = Modifier.widthIn(min = 160.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        TextButton(onClick = onBackToRules) {
-            Text("换一个规则")
-        }
     }
 }

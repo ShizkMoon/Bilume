@@ -45,6 +45,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
 private val AnimeContentMaxWidth = 1280.dp
+internal const val AnimeGridCoverAspectRatio = 16f / 10f
+
+internal fun distinctUnifiedCardsByKey(cards: List<UnifiedAnimeCard>): List<UnifiedAnimeCard> =
+    cards.distinctBy { it.key }
 private val AnimeGridMinSize = 140.dp
 private val AnimeListCoverWidth = 56.dp
 private val AnimeListCoverHeight = 78.dp
@@ -459,8 +464,9 @@ private fun UnifiedCatalogGrid(
     onLoadMore: () -> Unit,
 ) {
     val gridState = rememberLazyGridState()
+    val uniqueItems = remember(items) { distinctUnifiedCardsByKey(items) }
     if (hasMore && !loadingMore && loadMoreError == null) {
-        LaunchedEffect(gridState, items.size, hasMore, loadingMore, loadMoreError) {
+        LaunchedEffect(gridState, uniqueItems.size, hasMore, loadingMore, loadMoreError) {
             snapshotFlow {
                 val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                 val total = gridState.layoutInfo.totalItemsCount
@@ -492,7 +498,7 @@ private fun UnifiedCatalogGrid(
                 )
             }
         }
-        gridItems(items, key = { card -> card.key }) { card ->
+        gridItems(uniqueItems, key = { card -> card.key }) { card ->
             AnimeGridCard(
                 card = card,
                 onClick = { onOpenDetail(card) },
@@ -572,7 +578,7 @@ private fun AnimeGridCard(
                 contentDescription = "${subject.displayTitle()}封面",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.72f),
+                    .aspectRatio(AnimeGridCoverAspectRatio),
                 shape = MaterialTheme.shapes.extraLarge,
             )
             Spacer(Modifier.height(8.dp))
@@ -627,7 +633,7 @@ private fun CatalogSkeletonGrid(
                 BilumeSkeleton(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(0.72f),
+                        .aspectRatio(AnimeGridCoverAspectRatio),
                     shape = MaterialTheme.shapes.extraLarge,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -717,7 +723,7 @@ private fun FollowGridItem(
                 contentDescription = "${subject.displayTitle()}封面",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.72f),
+                    .aspectRatio(AnimeGridCoverAspectRatio),
                 shape = MaterialTheme.shapes.medium,
             )
             Spacer(Modifier.height(8.dp))

@@ -79,6 +79,34 @@ fun VideoCommentSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         requiresFullExpansion = true,
+        title = {
+            Text(
+                text = "评论",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        headerTrailing = {
+            BilumeIconButton(
+                icon = BilumeIcons.Close,
+                contentDescription = "关闭评论",
+                onClick = onDismiss,
+            )
+        },
+        subheader = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CommentSortToggle(
+                    label = "热门",
+                    selected = state.sort == VideoCommentSort.Hot,
+                    onClick = { onSortChange(VideoCommentSort.Hot) },
+                )
+                CommentSortToggle(
+                    label = "最新",
+                    selected = state.sort == VideoCommentSort.Latest,
+                    onClick = { onSortChange(VideoCommentSort.Latest) },
+                )
+            }
+        },
         footer = {
             CommentComposer(
                 state = state,
@@ -100,6 +128,7 @@ fun VideoCommentSheet(
             onReplyTarget = onReplyTarget,
             onDismiss = onDismiss,
             listState = rememberLazyListState(),
+            includeHeader = false,
         )
     }
 }
@@ -162,13 +191,16 @@ private fun CommentListPane(
     onDismiss: (() -> Unit)?,
     listState: LazyListState,
     modifier: Modifier = Modifier,
+    includeHeader: Boolean = true,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        CommentSheetHeader(
-            sort = state.sort,
-            onSortChange = onSortChange,
-            onDismiss = onDismiss,
-        )
+        if (includeHeader) {
+            CommentSheetHeader(
+                sort = state.sort,
+                onSortChange = onSortChange,
+                onDismiss = onDismiss,
+            )
+        }
         when {
             state.refreshing && state.items.isEmpty() -> {
                 BilumeStateMessage(

@@ -119,14 +119,27 @@ data class VideoRoute(
     val bvid: String,
     val cid: Long? = null,
     val page: Int = 1,
+    val initialTab: Int = TAB_INFO,
 ) : BilumeRoute {
     init {
         require(RouteValidation.BVID_REGEX.matches(bvid)) { "Invalid bvid" }
         require(cid == null || cid > 0L) { "cid must be positive" }
         require(page >= 1) { "page must be at least 1" }
+        require(initialTab in TAB_INFO..TAB_RELATED) { "initialTab must be $TAB_INFO..$TAB_RELATED" }
     }
 
     override val routeKey: String get() = RouteKeys.VIDEO
+
+    companion object {
+        /** 详情信息页签。 */
+        const val TAB_INFO: Int = 0
+
+        /** 评论页签。 */
+        const val TAB_COMMENTS: Int = 1
+
+        /** 相关推荐页签。 */
+        const val TAB_RELATED: Int = 2
+    }
 }
 
 @Serializable

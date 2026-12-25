@@ -87,6 +87,7 @@ class ProfileViewModel internal constructor(
     private var favoriteItemsInitialSyncDone = false
 
     private var watchLaterInitialSyncDone = false
+    private var pendingTabAfterLogin: ProfileTab? = null
 
     private val hiddenWatchLater = mutableMapOf<String, Int>()
     private val hiddenFavoriteIndexes = mutableMapOf<String, Int>()
@@ -159,7 +160,12 @@ class ProfileViewModel internal constructor(
         val previous = _uiState.value.account
         val sameAccount = activeMid == mid && previous is ProfileAccount.LoggedIn
         if (!sameAccount) {
+            val targetTab = pendingTabAfterLogin ?: ProfileTab.History
+            pendingTabAfterLogin = null
             resetContent(resetTab = true)
+            if (targetTab != ProfileTab.History) {
+                _uiState.update { it.copy(selectedTab = targetTab) }
+            }
             activeMid = mid
         }
         _uiState.update { current ->
@@ -229,6 +235,12 @@ class ProfileViewModel internal constructor(
     }
 
     // ---- 标签切换与刷新 ----
+
+    /** 记录访客点击的快捷服务标签；登录成功后直接回到该标签。 */
+    fun onGuestTabRequest(tab: ProfileTab) {
+        if (_uiState.value.account is ProfileAccount.LoggedIn) return
+        pendingTabAfterLogin = tab
+    }
 
     /** 切换内容标签；进入标签时同步网络，离开收藏夹详情时回到收藏夹列表。 */
     fun onTabSelected(tab: ProfileTab) {
@@ -1104,6 +1116,7 @@ class ProfileViewModel internal constructor(
                 return@launch
             }
             activeMid = null
+            pendingTabAfterLogin = null
             resetContent(resetTab = true)
             _uiState.update { state ->
                 state.copy(account = ProfileAccount.Guest, isLoggingOut = false)

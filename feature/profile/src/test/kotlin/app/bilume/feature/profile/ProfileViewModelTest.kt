@@ -594,6 +594,69 @@ class ProfileViewModelTest {
         assertEquals(listOf(local), recovered.items)
     }
 
+    // ---- 列表打开视频目标 ----
+
+    @Test
+    fun `history favorite and watch later targets keep available cid and page`() {
+        val history = historyItem("BV1").copy(cid = 202L)
+        assertEquals(ProfileVideoTarget("BV1", 202L, 1), history.toVideoTarget())
+        assertEquals(ProfileVideoTarget("BV2", null, 1), favoriteItem(bvid = "BV2").toVideoTarget())
+        assertEquals(ProfileVideoTarget("BV3", null, 1), watchLaterItem("BV3").toVideoTarget())
+        assertEquals(
+            ProfileVideoTarget("BV4", null, 1),
+            historyItem("BV4").copy(cid = 0L).toVideoTarget(),
+        )
+    }
+
+    @Test
+    fun `system back returns to favorite folders only when a folder is open`() {
+        assertFalse(shouldHandleFavoriteFolderBack(null))
+        assertTrue(shouldHandleFavoriteFolderBack(folder()))
+    }
+
+    // ---- 访客登录后回到目标标签 ----
+
+    @Test
+    fun `guest requested watch later tab is restored after login`() = runTest(dispatcher) {
+        val summary = sampleUser()
+        val local = watchLaterItem("BV1")
+        auth = FakeProfileAuthRepository(AuthState.Guest, events)
+        user = FakeProfileUserRepository().apply { profileResult = AppResult.Success(summary) }
+        library = FakeProfileLibraryRepository(events).apply {
+            watchLaterFlow.value = listOf(local)
+        }
+        val vm = createViewModel()
+        advanceUntilIdle()
+
+        vm.onGuestTabRequest(ProfileTab.WatchLater)
+        auth.emit(AuthState.LoggedIn(summary.mid, summary.name))
+        advanceUntilIdle()
+
+        assertEquals(ProfileTab.WatchLater, vm.uiState.value.selectedTab)
+        assertEquals(listOf(local), vm.uiState.value.watchLater.items)
+        assertTrue(events.contains("syncWatchLater"))
+    }
+
+    @Test
+    fun `watch later unsupported remote failure keeps local entries visible`() = runTest(dispatcher) {
+        val local = watchLaterItem("BV1")
+        val vm = createLoggedIn {
+            watchLaterFlow.value = listOf(local)
+            syncWatchLaterResult = AppResult.Failure(
+                AppError.Api(code = -1, message = "稍后再看同步端点未启用", kind = ApiErrorKind.Unknown),
+            )
+        }
+        advanceUntilIdle()
+        vm.onTabSelected(ProfileTab.WatchLater)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value.watchLater
+        assertEquals(listOf(local), state.items)
+        assertFalse(state.isLoading)
+        assertNotNull(state.error)
+        assertFalse(state.isOffline)
+    }
+
     // ---- 退出登录 ----
 
     @Test

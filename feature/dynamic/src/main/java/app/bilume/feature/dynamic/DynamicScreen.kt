@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -55,6 +56,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -85,6 +87,7 @@ import app.bilume.core.ui.UiNextAction
 import app.bilume.core.ui.toBilumeState
 import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /** Reading width cap for the single-column dynamics feed (DESIGN.md §3). */
 /** Converts a lazy-list position to a dynamic-item index after discounting full-width headers. */
@@ -128,6 +131,13 @@ fun DynamicScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val currentOnLoginClick by rememberUpdatedState(onLoginClick)
+    val uriHandler = LocalUriHandler.current
+    val coroutineScope = rememberCoroutineScope()
+    val openArticle: (String) -> Unit = { url ->
+        runCatching { uriHandler.openUri(url) }.onFailure {
+            coroutineScope.launch { snackbarHostState.showSnackbar("无法打开文章链接") }
+        }
+    }
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -152,6 +162,7 @@ fun DynamicScreen(
         onLoginClick = onLoginClick,
         modifier = modifier,
         onSearchClick = onSearchClick,
+        onArticleClick = openArticle,
     )
 }
 
@@ -173,6 +184,7 @@ internal fun DynamicScreenContent(
     onLoginClick: () -> Unit,
     modifier: Modifier = Modifier,
     onSearchClick: (() -> Unit)? = null,
+    onArticleClick: (String) -> Unit = {},
 ) {
     val widthClass = bilumeContentWidthClass(currentBilumeContentWidth)
     val horizontalPadding = widthClass.horizontalPadding
@@ -258,6 +270,7 @@ internal fun DynamicScreenContent(
                                 onForwardClick = onForwardClick,
                                 onFollowClick = onFollowClick,
                                 onImageClick = { url -> viewerImage = url },
+                                onArticleClick = onArticleClick,
                                 initialFocusRequester = initialFocusRequester,
                             )
                         }
@@ -297,6 +310,7 @@ private fun DynamicFeedList(
     onFollowClick: (DynamicItem) -> Unit,
     onImageClick: (String) -> Unit,
     initialFocusRequester: FocusRequester,
+    onArticleClick: (String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val refreshError = state.refreshError
@@ -354,6 +368,7 @@ private fun DynamicFeedList(
                     onForwardClick = onForwardClick,
                     onFollowClick = onFollowClick,
                     onImageClick = onImageClick,
+                    onArticleClick = onArticleClick,
                     modifier = bilumeAnimateItem(),
                     initialFocusRequester = initialFocusRequester.takeIf { index == 0 },
                 )

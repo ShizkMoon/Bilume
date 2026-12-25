@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Semaphore
@@ -72,7 +73,8 @@ class DanmakuRepository(
 
     private val cacheLock = Any()
     private val cache = LinkedHashMap<CacheKey, CachedSegment>(64, 0.75f, true)
-    private val cachedPerCid = HashMap<Long, Int>()
+    /** 按 cid 索引的缓存视图；桶内保持访问顺序，供按 cid 的 O(k) 快照与淘汰使用。 */
+    private val cacheByCid = HashMap<Long, LinkedHashMap<Int, CachedSegment>>()
     private var totalItems: Int = 0
     private var totalBytes: Long = 0L
     private val inFlightLock = Any()
@@ -85,6 +87,7 @@ class DanmakuRepository(
     fun cached(cid: Long, segmentIndex: Int): DanmakuSegment? = synchronized(cacheLock) {
         val key = CacheKey(cid, segmentIndex)
         val entry = cache[key] ?: return@synchronized null
+        touchCidLocked(cid, segmentIndex)
         val segment = entry.segment
         if (isExpired(segment, clockMs())) {
             removeLocked(key)
@@ -94,38 +97,40 @@ class DanmakuRepository(
     }
 
     fun cachedSegments(cid: Long): Map<Int, List<Danmaku>> = synchronized(cacheLock) {
-        val result = LinkedHashMap<Int, List<Danmaku>>()
+        val entries = cacheByCid[cid] ?: return@synchronized emptyMap<Int, List<Danmaku>>()
+        val result = LinkedHashMap<Int, List<Danmaku>>(entries.size)
         val now = clockMs()
-        val iterator = cache.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.key.cid != cid) continue
-            if (isExpired(entry.value.segment, now)) {
-                iterator.remove()
-                removeEntryLocked(entry.key, entry.value)
+        var expired: ArrayList<Int>? = null
+        for ((segmentIndex, entry) in entries) {
+            if (isExpired(entry.segment, now)) {
+                if (expired == null) expired = ArrayList<Int>()
+                expired.add(segmentIndex)
             } else {
-                result[entry.key.segmentIndex] = entry.value.segment.items
+                result[segmentIndex] = entry.segment.items
             }
         }
-        if ((cachedPerCid[cid] ?: 0) <= 0) cachedPerCid.remove(cid)
+        if (expired != null) {
+            for (segmentIndex in expired) removeLocked(CacheKey(cid, segmentIndex))
+        }
         result
     }
 
     fun cachedItemCount(cid: Long): Int = synchronized(cacheLock) {
+        val entries = cacheByCid[cid] ?: return@synchronized 0
         var count = 0
         val now = clockMs()
-        val iterator = cache.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.key.cid != cid) continue
-            if (isExpired(entry.value.segment, now)) {
-                iterator.remove()
-                removeEntryLocked(entry.key, entry.value)
+        var expired: ArrayList<Int>? = null
+        for ((segmentIndex, entry) in entries) {
+            if (isExpired(entry.segment, now)) {
+                if (expired == null) expired = ArrayList<Int>()
+                expired.add(segmentIndex)
             } else {
-                count += entry.value.segment.items.size
+                count += entry.segment.items.size
             }
         }
-        if ((cachedPerCid[cid] ?: 0) <= 0) cachedPerCid.remove(cid)
+        if (expired != null) {
+            for (segmentIndex in expired) removeLocked(CacheKey(cid, segmentIndex))
+        }
         count
     }
 
@@ -135,6 +140,7 @@ class DanmakuRepository(
         .map { cachedSegments(cid) }
         .onStart { emit(cachedSegments(cid)) }
         .distinctUntilChanged()
+        .flowOn(dispatcherProvider.io)
 
     suspend fun loadSegment(
         cid: Long,
@@ -212,18 +218,17 @@ class DanmakuRepository(
 
     /** 已缓存分段中模式 1–6 的弹幕时间点，供时间轴本地密度兜底使用。 */
     fun loadedProgressMs(cid: Long): List<Long> = synchronized(cacheLock) {
+        val entries = cacheByCid[cid] ?: return@synchronized emptyList<Long>()
         val progress = ArrayList<Long>()
         val now = clockMs()
-        val iterator = cache.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.key.cid != cid) continue
-            if (isExpired(entry.value.segment, now)) {
-                iterator.remove()
-                removeEntryLocked(entry.key, entry.value)
+        var expired: ArrayList<Int>? = null
+        for ((segmentIndex, entry) in entries) {
+            if (isExpired(entry.segment, now)) {
+                if (expired == null) expired = ArrayList<Int>()
+                expired.add(segmentIndex)
                 continue
             }
-            for (item in entry.value.segment.items) {
+            for (item in entry.segment.items) {
                 if (item.mode == DanmakuMode.Scroll ||
                     item.mode == DanmakuMode.Bottom ||
                     item.mode == DanmakuMode.Top ||
@@ -233,21 +238,19 @@ class DanmakuRepository(
                 }
             }
         }
-        if ((cachedPerCid[cid] ?: 0) <= 0) cachedPerCid.remove(cid)
+        if (expired != null) {
+            for (segmentIndex in expired) removeLocked(CacheKey(cid, segmentIndex))
+        }
         progress
     }
 
     fun clear(cid: Long) {
         synchronized(cacheLock) {
-            val iterator = cache.entries.iterator()
-            while (iterator.hasNext()) {
-                val entry = iterator.next()
-                if (entry.key.cid == cid) {
-                    iterator.remove()
-                    removeEntryLocked(entry.key, entry.value)
-                }
+            val entries = cacheByCid[cid] ?: return@synchronized
+            val segmentIndexes = ArrayList(entries.keys)
+            for (segmentIndex in segmentIndexes) {
+                removeLocked(CacheKey(cid, segmentIndex))
             }
-            cachedPerCid.remove(cid)
         }
         cancelInFlight { it.first == cid }
     }
@@ -255,7 +258,7 @@ class DanmakuRepository(
     fun clearAll() {
         synchronized(cacheLock) {
             cache.clear()
-            cachedPerCid.clear()
+            cacheByCid.clear()
             totalItems = 0
             totalBytes = 0L
         }
@@ -311,7 +314,7 @@ class DanmakuRepository(
             removeLocked(key)
             val entry = CachedSegment(segment, estimateBytes(segment.items))
             cache[key] = entry
-            cachedPerCid[segment.cid] = (cachedPerCid[segment.cid] ?: 0) + 1
+            cacheByCid.getOrPut(segment.cid) { LinkedHashMap(8, 0.75f, true) }[segment.segmentIndex] = entry
             totalItems += segment.items.size
             totalBytes += entry.estimatedBytes
             evictLocked()
@@ -321,33 +324,42 @@ class DanmakuRepository(
     private fun isExpired(segment: DanmakuSegment, nowMs: Long): Boolean =
         segmentTtlMs > 0L && nowMs - segment.fetchedAtMs >= segmentTtlMs
 
+    private fun touchCidLocked(cid: Long, segmentIndex: Int) {
+        cacheByCid[cid]?.get(segmentIndex)
+    }
+
     private fun removeLocked(key: CacheKey): CachedSegment? {
         val removed = cache.remove(key) ?: return null
-        removeEntryLocked(key, removed)
+        unlinkLocked(key, removed)
         return removed
     }
 
-    private fun removeEntryLocked(key: CacheKey, entry: CachedSegment) {
-        decrementCidLocked(key.cid)
+    /** 同步移除按 cid 索引与全局计数；调用方负责先从 [cache] 删除。 */
+    private fun unlinkLocked(key: CacheKey, entry: CachedSegment) {
+        val entries = cacheByCid[key.cid]
+        if (entries != null) {
+            entries.remove(key.segmentIndex)
+            if (entries.isEmpty()) cacheByCid.remove(key.cid)
+        }
         totalItems -= entry.segment.items.size
         totalBytes -= entry.estimatedBytes
         if (totalItems < 0) totalItems = 0
         if (totalBytes < 0L) totalBytes = 0L
     }
 
-    private fun decrementCidLocked(cid: Long) {
-        val remaining = (cachedPerCid[cid] ?: 0) - 1
-        if (remaining <= 0) cachedPerCid.remove(cid) else cachedPerCid[cid] = remaining
-    }
-
     private fun evictLocked() {
         val perCidLimit = maxSegmentsPerCid.coerceAtLeast(1)
-        val perCidIterator = cache.entries.iterator()
-        while (perCidIterator.hasNext()) {
-            val entry = perCidIterator.next()
-            if ((cachedPerCid[entry.key.cid] ?: 0) > perCidLimit) {
-                perCidIterator.remove()
-                removeEntryLocked(entry.key, entry.value)
+        if (cacheByCid.isNotEmpty()) {
+            val overLimit = ArrayList<Long>()
+            for ((cid, entries) in cacheByCid) {
+                if (entries.size > perCidLimit) overLimit.add(cid)
+            }
+            for (cid in overLimit) {
+                val entries = cacheByCid[cid] ?: continue
+                while (entries.size > perCidLimit) {
+                    val oldestIndex = entries.keys.firstOrNull() ?: break
+                    removeLocked(CacheKey(cid, oldestIndex))
+                }
             }
         }
         val totalLimit = maxTotalSegments.coerceAtLeast(1)
@@ -359,7 +371,7 @@ class DanmakuRepository(
         ) {
             val entry = totalIterator.next()
             totalIterator.remove()
-            removeEntryLocked(entry.key, entry.value)
+            unlinkLocked(entry.key, entry.value)
         }
     }
 

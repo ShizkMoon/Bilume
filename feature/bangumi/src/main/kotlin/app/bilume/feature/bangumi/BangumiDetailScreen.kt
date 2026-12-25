@@ -46,7 +46,7 @@ import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.ui.SemanticBadge
 import app.bilume.core.ui.StatusPage
 import app.bilume.core.ui.StatusPageState
@@ -120,7 +120,7 @@ internal fun BangumiDetailScreenContent(
     modifier: Modifier = Modifier,
     onOpenSearch: () -> Unit = {},
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = currentBilumeContentWidthClass
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = modifier

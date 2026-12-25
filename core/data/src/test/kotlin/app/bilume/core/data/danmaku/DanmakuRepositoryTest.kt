@@ -2,13 +2,20 @@ package app.bilume.core.data.danmaku
 
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.common.DispatcherProvider
 import app.bilume.core.data.support.TestDispatcherProvider
 import app.bilume.core.data.support.fakeBiliApi
 import app.bilume.core.data.support.testDispatchers
 import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuMode
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -18,6 +25,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import kotlin.coroutines.CoroutineContext
 
 private fun writeVarint(out: ByteArrayOutputStream, value: Long) {
     var current = value
@@ -360,5 +368,180 @@ class DanmakuRepositoryTest {
 
         assertNull(repository.cached(1L, 0))
         assertNotNull(repository.cached(2L, 0))
+    }
+
+    @Test
+    fun cachedFlow_emitsCacheOnIoDispatcherAndPushesUpdatesForSameCid() = runTest {
+        val recordingIo = RecordingDispatcher(StandardTestDispatcher(testScheduler))
+        val dispatchers = object : DispatcherProvider {
+            override val io: CoroutineDispatcher = recordingIo
+            override val default: CoroutineDispatcher = StandardTestDispatcher(testScheduler)
+        }
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val cid = args[0] as Long
+                    val apiIndex = args[1] as Int
+                    AppResult.Success(
+                        encodeSegment(listOf(Triple(cid * 100 + apiIndex, 100, "c$cid-s$apiIndex"))),
+                    )
+                },
+            ),
+        )
+        val repository = DanmakuRepository(api = api, scope = backgroundScope, dispatcherProvider = dispatchers)
+        assertTrue(repository.loadSegment(1L, 0) is AppResult.Success)
+        assertTrue(repository.loadSegment(2L, 0) is AppResult.Success)
+        advanceUntilIdle()
+        recordingIo.reset()
+
+        val emissionsDeferred = async {
+            repository.cachedFlow(1L).take(2).toList()
+        }
+        advanceUntilIdle()
+
+        assertTrue(recordingIo.dispatchCount > 0)
+
+        assertTrue(repository.loadSegment(1L, 1) is AppResult.Success)
+        advanceUntilIdle()
+        val emissions = emissionsDeferred.await()
+
+        assertEquals(2, emissions.size)
+        assertEquals(listOf("c1-s1"), emissions[0][0]?.map { it.content })
+        val latest = emissions.last()
+        assertEquals(setOf(0, 1), latest.keys)
+        assertEquals(listOf("c1-s1"), latest[0]?.map { it.content })
+        assertEquals(listOf("c1-s2"), latest[1]?.map { it.content })
+    }
+
+    @Test
+    fun cachedSegments_ttlExpiryOnlyRemovesExpiredCidAndKeepsOtherCid() = runTest {
+        val dispatchers = testDispatchers()
+        var nowMs = 1_000L
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val cid = args[0] as Long
+                    val apiIndex = args[1] as Int
+                    AppResult.Success(
+                        encodeSegment(listOf(Triple(cid * 100 + apiIndex, 100, "c$cid-s$apiIndex"))),
+                    )
+                },
+            ),
+        )
+        val repository = DanmakuRepository(
+            api = api,
+            scope = backgroundScope,
+            dispatcherProvider = dispatchers,
+            clockMs = { nowMs },
+            segmentTtlMs = 500L,
+        )
+        assertTrue(repository.loadSegment(1L, 0) is AppResult.Success)
+        nowMs = 1_400L
+        assertTrue(repository.loadSegment(2L, 0) is AppResult.Success)
+        nowMs = 1_500L
+
+        assertTrue(repository.cachedSegments(1L).isEmpty())
+        assertNull(repository.cached(1L, 0))
+        assertEquals(listOf("c2-s1"), repository.cachedSegments(2L)[0]?.map { it.content })
+        assertEquals(1, repository.cachedItemCount(2L))
+
+        nowMs = 1_900L
+        assertTrue(repository.cachedSegments(2L).isEmpty())
+    }
+
+    @Test
+    fun cache_perCidLruEvictsOldestOfThatCidWithoutTouchingOtherCid() = runTest {
+        val dispatchers = testDispatchers()
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val cid = args[0] as Long
+                    val apiIndex = args[1] as Int
+                    AppResult.Success(
+                        encodeSegment(listOf(Triple(cid * 100 + apiIndex, 100, "c$cid-s$apiIndex"))),
+                    )
+                },
+            ),
+        )
+        val repository = DanmakuRepository(
+            api = api,
+            scope = backgroundScope,
+            dispatcherProvider = dispatchers,
+            maxSegmentsPerCid = 2,
+            maxTotalSegments = 10,
+        )
+        assertTrue(repository.loadSegment(1L, 0) is AppResult.Success)
+        assertTrue(repository.loadSegment(1L, 1) is AppResult.Success)
+        assertTrue(repository.loadSegment(2L, 0) is AppResult.Success)
+        assertNotNull(repository.cached(1L, 0))
+        assertTrue(repository.loadSegment(1L, 2) is AppResult.Success)
+
+        assertNull(repository.cached(1L, 1))
+        assertNotNull(repository.cached(1L, 0))
+        assertNotNull(repository.cached(1L, 2))
+        assertNotNull(repository.cached(2L, 0))
+        assertEquals(setOf(0, 2), repository.cachedSegments(1L).keys)
+    }
+
+    @Test
+    fun cache_indexRemainsConsistentUnderConcurrentLoadsAndSnapshots() = runBlocking {
+        val api = fakeBiliApi(
+            mapOf(
+                "danmakuSegment" to { args ->
+                    val cid = args[0] as Long
+                    val apiIndex = args[1] as Int
+                    AppResult.Success(
+                        encodeSegment(listOf(Triple(cid * 100 + apiIndex, 100, "c$cid-s$apiIndex"))),
+                    )
+                },
+            ),
+        )
+        val dispatchers = object : DispatcherProvider {
+            override val io: CoroutineDispatcher = Dispatchers.Default
+            override val default: CoroutineDispatcher = Dispatchers.Default
+        }
+        val repository = DanmakuRepository(
+            api = api,
+            scope = this,
+            dispatcherProvider = dispatchers,
+            maxSegmentsPerCid = 4,
+            maxTotalSegments = 12,
+        )
+        val jobs = (1..16).map { cidValue ->
+            launch(Dispatchers.Default) {
+                val cid = cidValue.toLong()
+                for (segmentIndex in 0..5) {
+                    require(repository.loadSegment(cid, segmentIndex) is AppResult.Success)
+                    repository.cachedSegments(cid)
+                    repository.loadedProgressMs(cid)
+                    repository.cachedItemCount(cid)
+                    repository.cached(cid, segmentIndex)
+                }
+            }
+        }
+        jobs.forEach { it.join() }
+
+        var total = 0
+        for (cid in 1L..16L) {
+            val segments = repository.cachedSegments(cid)
+            assertTrue(segments.size <= 4)
+            total += segments.size
+            assertEquals(segments.values.sumOf { it.size }, repository.cachedItemCount(cid))
+        }
+        assertTrue(total <= 12)
+    }
+}
+
+private class RecordingDispatcher(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {
+    var dispatchCount: Int = 0
+        private set
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        dispatchCount++
+        delegate.dispatch(context, block)
+    }
+
+    fun reset() {
+        dispatchCount = 0
     }
 }

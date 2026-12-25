@@ -462,6 +462,7 @@ class HomeViewModelTest {
                 title = "映射测试",
                 coverUrl = "https://i0.hdslb.com/bfs/archive/map.jpg",
                 upName = "映射 UP",
+                cid = 42L,
             ),
         )
         feedSource.loadHandler = { _, _ -> PageResult(end = true) }
@@ -476,6 +477,7 @@ class HomeViewModelTest {
         assertEquals(100_000L, item.durationMs)
         assertEquals(30_000L, item.progressMs)
         assertEquals(0.3f, item.progressFraction)
+        assertEquals(42L, item.cid)
     }
 
     @Test

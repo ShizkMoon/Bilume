@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import app.bilume.core.common.AppResult
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.action.ActionState
+import app.bilume.core.data.library.LibraryRepository
 import app.bilume.core.data.timeline.TimelineSkipPolicy
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CodecPreference
@@ -23,6 +24,7 @@ import app.bilume.core.model.Comment
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoPage
 import app.bilume.core.model.VideoSummary
+import app.bilume.core.model.WatchLaterItem
 import app.bilume.core.navigation.VideoRoute
 import app.bilume.core.player.DefaultCdnCandidateSelector
 import app.bilume.core.player.PlaybackController
@@ -74,7 +76,15 @@ class VideoViewModel(
     private val positionDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     initialActive: Boolean = true,
+    private val watchLaterWriter: WatchLaterWriter? = null,
 ) : ViewModel() {
+
+    /** 稍后再看写入端口；未显式注入时使用由 historyStore 接入的 LibraryRepository。 */
+    private val effectiveWatchLaterWriter: WatchLaterWriter? by lazy {
+        watchLaterWriter ?: (deps.historyStore as? LibraryRepository)?.let { repository ->
+            WatchLaterWriter { item -> repository.addWatchLater(item) }
+        }
+    }
 
     private var engine: PlayerEngine = deps.playerFactory.create()
     val playerEngine: PlayerEngine get() = engine
@@ -122,7 +132,8 @@ class VideoViewModel(
     val commentSheet: StateFlow<CommentSheetUiState> = _commentSheet.asStateFlow()
 
     private val _selectedVideoTab = MutableStateFlow(
-        savedStateHandle.get<Int>(KEY_SELECTED_VIDEO_TAB)?.coerceIn(0, VIDEO_CONTENT_TAB_COUNT - 1) ?: 0,
+        savedStateHandle.get<Int>(KEY_SELECTED_VIDEO_TAB)?.coerceIn(0, VIDEO_CONTENT_TAB_COUNT - 1)
+            ?: initialRoute.initialTab.coerceIn(0, VIDEO_CONTENT_TAB_COUNT - 1),
     )
     val selectedVideoTab: StateFlow<Int> = _selectedVideoTab.asStateFlow()
 
@@ -507,6 +518,7 @@ class VideoViewModel(
                     related = emptyList(),
                     selectedCid = 0L,
                     selectedPage = page,
+                    watchLaterAdded = false,
                     timelineMarks = emptyList(),
                 )
             } else {
@@ -1367,24 +1379,39 @@ class VideoViewModel(
         }
     }
 
-    fun forwardVideo() {
+    fun addToWatchLater() {
         val state = _uiState.value
         val detail = state.detail ?: return
         if (!deps.isLoggedIn.value) {
             emitLoginRequest()
             return
         }
-        if (inFlightActions.contains(ACTION_FORWARD)) return
-        runAction(ACTION_FORWARD) {
-            val before = _uiState.value.actionState
-            _uiState.update {
-                it.copy(actionState = before.copy(forwardCount = before.forwardCount + 1))
-            }
-            when (val result = deps.actions.forward(detail.bvid, detail.aid, null, before.forwardCount)) {
-                is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }
+        val writer = effectiveWatchLaterWriter ?: return
+        if (inFlightActions.contains(ACTION_WATCH_LATER)) return
+        runAction(ACTION_WATCH_LATER) {
+            val page = currentPage(detail, state)
+            val durationSec = page?.durationSec?.takeIf { it > 0L } ?: detail.durationSec
+            val item = WatchLaterItem(
+                bvid = detail.bvid.ifBlank { state.bvid },
+                title = detail.title,
+                coverUrl = detail.coverUrl,
+                upName = detail.up.name,
+                progressMs = controller.positionMs.value.coerceAtLeast(0L),
+                durationMs = durationSec * 1000L,
+                addedAtSec = deps.clockSec(),
+            )
+            when (val result = writer.add(item)) {
+                is AppResult.Success -> {
+                    _uiState.update { it.copy(watchLaterAdded = true) }
+                    emitMessage("已加入稍后再看")
+                }
+
                 is AppResult.Failure -> {
-                    _uiState.update { it.copy(actionState = before) }
-                    emitMessage("操作失败，请稍后重试")
+                    if (result.error.isLoginRelated()) {
+                        emitLoginRequest()
+                    } else {
+                        emitMessage("操作失败，请稍后重试")
+                    }
                 }
             }
         }
@@ -1549,7 +1576,7 @@ class VideoViewModel(
         private const val ACTION_COIN = "coin"
         private const val ACTION_FAVORITE = "favorite"
         private const val ACTION_FOLLOW = "follow"
-        private const val ACTION_FORWARD = "forward"
+        private const val ACTION_WATCH_LATER = "watch_later"
 
         fun factory(
             route: VideoRoute,

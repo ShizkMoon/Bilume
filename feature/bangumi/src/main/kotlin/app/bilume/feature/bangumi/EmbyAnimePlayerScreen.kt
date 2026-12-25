@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +35,7 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.EmbyPlayRequest
+import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 
@@ -103,7 +104,7 @@ fun EmbyAnimePlayerScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(BilumeFixedColors.PlayerBackground),
     ) {
         Row(
             modifier = Modifier
@@ -120,14 +121,14 @@ fun EmbyAnimePlayerScreen(
                 BilumeIcon(
                     icon = BilumeIcons.ArrowBack,
                     contentDescription = "返回",
-                    tint = Color.White,
+                    tint = BilumeFixedColors.PlayerChrome,
                     size = 24.dp,
                 )
             }
             Text(
                 text = episodeLabel.ifBlank { subjectTitle },
                 style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
+                color = BilumeFixedColors.PlayerChrome,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -142,41 +143,45 @@ fun EmbyAnimePlayerScreen(
             if (loading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(36.dp),
-                    color = Color.White,
+                    color = BilumeFixedColors.PlayerChrome,
                     strokeWidth = 2.dp,
                 )
                 Spacer(Modifier.height(20.dp))
                 Text(
                     text = "正在准备播放地址",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = BilumeFixedColors.PlayerChrome,
                 )
             } else {
                 Text(
                     text = "无法获取播放地址",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = BilumeFixedColors.PlayerChrome,
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = errorMessage ?: "检查 Emby 源配置后重试",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = BilumeFixedColors.PlayerChrome.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(24.dp))
                 Button(
                     onClick = { retryKey++ },
+                    modifier = Modifier.heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black,
+                        containerColor = BilumeFixedColors.PlayerChrome,
+                        contentColor = BilumeFixedColors.PlayerBackground,
                     ),
                 ) {
                     Text("重试")
                 }
                 Spacer(Modifier.height(4.dp))
-                TextButton(onClick = onBack) {
-                    Text("返回", color = Color.White.copy(alpha = 0.85f))
+                TextButton(
+                    onClick = onBack,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("返回", color = BilumeFixedColors.PlayerChrome)
                 }
             }
         }

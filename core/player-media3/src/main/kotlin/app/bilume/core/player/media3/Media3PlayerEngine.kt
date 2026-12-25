@@ -45,7 +45,7 @@ internal interface Media3PlayerAccess {
  * - 渐进流与 HLS 的自定义请求头逐媒体生效，并共用 OkHttp + 缓存传输层；准备/播放失败沿用
  *   [Media3ErrorMapper] 的现有错误类型映射；
  * - 不自动播放，只有调用方传入 `playWhenReady = true` 或调用 [play] 才播放；
- * - [release] 幂等，关闭播放器、缓存与内部创建的 [CdnClient]。
+ * - [release] 幂等，关闭播放器、缓存与引擎自建的 [CdnClient]；注入的共享客户端归调用方所有，不关闭。
  */
 class Media3PlayerEngine internal constructor(
     context: Context,
@@ -96,6 +96,10 @@ class Media3PlayerEngine internal constructor(
 
     private val cdnClientToUse: CdnClient
     private val ownsCdnClient: Boolean
+
+    /** 仅供同模块测试确认客户端所有权与释放行为。 */
+    internal val cdnClientForTest: CdnClient
+        get() = cdnClientToUse
     private val runtime: Media3PlaybackRuntime
     private val player: ExoPlayer
     private val playerListener: Player.Listener

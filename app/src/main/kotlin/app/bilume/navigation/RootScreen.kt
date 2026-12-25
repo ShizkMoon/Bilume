@@ -16,6 +16,7 @@ import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.SearchRoute
 import app.bilume.core.navigation.SettingsRoute
 import app.bilume.core.navigation.UserSpaceRoute
+import app.bilume.core.navigation.VideoRoute
 import app.bilume.feature.bangumi.AnimeHomeScreen
 import app.bilume.feature.dynamic.DynamicScreen
 import app.bilume.feature.dynamic.DynamicViewModel
@@ -39,12 +40,21 @@ fun RootScreen(
         val route = safeVideoRoute(bvid)
         if (route != null) onOpenRoute(route) else onShowMessage("视频链接无效")
     }
+    val openVideoAt: (String, Long?, Int) -> Unit = { bvid, cid, page ->
+        val route = safeVideoRoute(bvid, cid = cid, page = page)
+        if (route != null) onOpenRoute(route) else onShowMessage("视频链接无效")
+    }
+    val openVideoComments: (String) -> Unit = { bvid ->
+        val route = safeVideoRoute(bvid)?.copy(initialTab = VideoRoute.TAB_COMMENTS)
+        if (route != null) onOpenRoute(route) else onShowMessage("视频链接无效")
+    }
     val sharedBoundsVisibilityScope = LocalNavAnimatedContentScope.current
     CompositionLocalProvider(LocalSharedElementVisibilityScope provides sharedBoundsVisibilityScope) {
         when (destination) {
             NavigationDestination.HOME -> HomeScreen(
                 feedRepository = container.repositories.feed,
                 onVideoClick = openVideo,
+                onContinueWatchingClick = openVideoAt,
                 onSearch = { onOpenRoute(SearchRoute) },
                 onProfile = { onSelectDestination(NavigationDestination.PROFILE) },
                 modifier = modifier,
@@ -84,8 +94,9 @@ fun RootScreen(
                     viewModel = viewModel,
                     onUserClick = { mid -> if (mid > 0L) onOpenRoute(UserSpaceRoute(mid)) },
                     onVideoClick = openVideo,
-                    onCommentClick = openVideo,
+                    onCommentClick = openVideoComments,
                     onLoginClick = onOpenLogin,
+                    onSearchClick = { onOpenRoute(SearchRoute) },
                     modifier = modifier,
                 )
             }
@@ -114,7 +125,7 @@ fun RootScreen(
                 )
                 ProfileScreen(
                     viewModel = viewModel,
-                    onVideoClick = openVideo,
+                    onVideoClick = openVideoAt,
                     onOpenSettings = { onOpenRoute(SettingsRoute) },
                     onLogin = onOpenLogin,
                     modifier = modifier,

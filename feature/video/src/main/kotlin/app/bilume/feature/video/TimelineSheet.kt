@@ -43,30 +43,26 @@ fun VideoTimelineSheet(
         isWide = isWide,
         onDismissRequest = onDismiss,
         modifier = modifier,
+        title = {
+            Text(
+                text = "章节与空降",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        headerTrailing = {
+            BilumeIconButton(
+                icon = BilumeIcons.Close,
+                contentDescription = "关闭章节列表",
+                onClick = onDismiss,
+            )
+        },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "章节与空降",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                BilumeIconButton(
-                    icon = BilumeIcons.Close,
-                    contentDescription = "关闭章节列表",
-                    onClick = onDismiss,
-                )
-            }
             if (marks.isEmpty()) {
                 BilumeStateMessage(
                     state = BilumeState.Empty(

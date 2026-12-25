@@ -98,14 +98,14 @@ import app.bilume.core.ui.UiMessage
  * 通过回调完成，本模块不依赖 app 导航图。
  *
  * @param viewModel 个人中心状态持有者，通常由 [ProfileViewModel.factory] 创建。
- * @param onVideoClick 点击历史、收藏条目或稍后再看条目时回调 bvid。
+ * @param onVideoClick 点击历史、收藏条目或稍后再看条目时回调 bvid、分集 cid 与页码。
  * @param onOpenSettings 点击设置入口时回调。
  * @param onLogin 访客页点击登录时回调。
  */
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel,
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (bvid: String, cid: Long?, page: Int) -> Unit,
     onOpenSettings: () -> Unit,
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
@@ -117,6 +117,10 @@ fun ProfileScreen(
             onVideoClick = onVideoClick,
             onOpenSettings = onOpenSettings,
             onLogin = onLogin,
+            onGuestTabClick = { tab ->
+                viewModel.onGuestTabRequest(tab)
+                onLogin()
+            },
             onRefresh = viewModel::onRefresh,
             onRetry = viewModel::onRetry,
             onTabSelected = viewModel::onTabSelected,
@@ -169,9 +173,10 @@ fun ProfileScreen(
  */
 @Stable
 internal class ProfileActions(
-    val onVideoClick: (String) -> Unit = {},
+    val onVideoClick: (bvid: String, cid: Long?, page: Int) -> Unit = { _, _, _ -> },
     val onOpenSettings: () -> Unit = {},
     val onLogin: () -> Unit = {},
+    val onGuestTabClick: (ProfileTab) -> Unit = {},
     val onRefresh: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onTabSelected: (ProfileTab) -> Unit = {},
@@ -329,7 +334,7 @@ private fun GuestContent(
                         .fillMaxWidth(),
                 )
             }
-            GuestServices(onLogin = actions.onLogin)
+            GuestServices(onGuestTabClick = actions.onGuestTabClick)
             Text(
                 text = "登录会话加密保存在本机；Bilume 不集成分析或广告 SDK。",
                 style = MaterialTheme.typography.bodySmall,
@@ -405,7 +410,7 @@ private fun GuestAccountCard(
 
 @Composable
 private fun GuestServices(
-    onLogin: () -> Unit,
+    onGuestTabClick: (ProfileTab) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
         Text(
@@ -424,17 +429,17 @@ private fun GuestServices(
             GuestServiceRow(
                 label = "观看历史",
                 icon = BilumeIcons.History,
-                onClick = onLogin,
+                onClick = { onGuestTabClick(ProfileTab.History) },
             )
             GuestServiceRow(
                 label = "我的收藏",
                 icon = BilumeIcons.Favorite,
-                onClick = onLogin,
+                onClick = { onGuestTabClick(ProfileTab.Favorites) },
             )
             GuestServiceRow(
                 label = "稍后再看",
                 icon = BilumeIcons.Bookmark,
-                onClick = onLogin,
+                onClick = { onGuestTabClick(ProfileTab.WatchLater) },
             )
         }
     }

@@ -40,6 +40,18 @@ internal fun nextSpeed(current: Float): Float {
 }
 
 /**
+ * 番剧播放器控制条是否应启动自动隐藏计时。
+ *
+ * 仅在真正播放且未缓冲、未拖动进度时隐藏；暂停、缓冲和拖动期间控制条保持常驻。
+ */
+internal fun shouldAutoHideAnimePlayerControls(
+    controlsVisible: Boolean,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    isHolding: Boolean,
+): Boolean = controlsVisible && isPlaying && !isBuffering && !isHolding
+
+/**
  * 番剧播放页的弹幕分段窗口。
  *
  * [currentSegment] 始终是当前播放位置所在段；[prefetchSegment] 仅在总时长已知、下一段未越界，

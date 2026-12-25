@@ -505,7 +505,7 @@ private fun ContentPrivacySection(
                     label = "CDN 优选",
                     checked = privacy.cdnOptimizationEnabled,
                     onCheckedChange = { onToggle(SettingsEvent.SetCdnOptimizationEnabled(it)) },
-                    supporting = "蜂窝网络下永不主动探测 CDN，此规则固定生效，不提供开关",
+                    supporting = CDN_OPTIMIZATION_SUPPORTING,
                 )
             }
         }
@@ -627,6 +627,7 @@ private fun StorageSection(
                 steps = CACHE_LIMIT_STEPS,
                 formatValue = { "${it.roundToInt()} MB" },
                 onValueChangeFinished = { onEvent(SettingsEvent.SetImageCacheLimitMb(it.roundToInt())) },
+                supporting = IMAGE_CACHE_LIMIT_SUPPORTING,
             )
             SettingsSliderItem(
                 label = "视频缓存上限",
@@ -636,6 +637,7 @@ private fun StorageSection(
                 steps = CACHE_LIMIT_STEPS,
                 formatValue = { "${it.roundToInt()} MB" },
                 onValueChangeFinished = { onEvent(SettingsEvent.SetVideoCacheLimitMb(it.roundToInt())) },
+                supporting = VIDEO_CACHE_LIMIT_SUPPORTING,
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
@@ -880,6 +882,13 @@ private fun SkipCategory.label(): String = when (this) {
     SkipCategory.Preview -> "预告"
 }
 
+internal const val CDN_OPTIMIZATION_SUPPORTING =
+    "保存 CDN 优选偏好；蜂窝网络下不会主动探测 CDN"
+internal const val IMAGE_CACHE_LIMIT_SUPPORTING =
+    "仅保存图片缓存上限偏好，尚未接入实际缓存控制"
+internal const val VIDEO_CACHE_LIMIT_SUPPORTING =
+    "仅保存视频缓存上限偏好；应用不提供离线视频下载"
+
 internal fun CacheClearTarget.label(): String = when (this) {
     CacheClearTarget.ImageCache -> "清除图片缓存"
     CacheClearTarget.VideoCache -> "清除视频缓存"
@@ -889,16 +898,17 @@ internal fun CacheClearTarget.label(): String = when (this) {
     CacheClearTarget.LocalData -> "清除本地数据"
 }
 
-private fun CacheClearTarget.supporting(): String? = when (this) {
+internal fun CacheClearTarget.supporting(): String? = when (this) {
     CacheClearTarget.ImageCache -> "封面与头像等图片缓存，再次浏览时重新下载"
-    CacheClearTarget.VideoCache -> "已下载的视频分片缓存"
+    CacheClearTarget.VideoCache -> "清除播放过程中产生的临时缓存；应用不提供离线视频下载"
     CacheClearTarget.TimelineMarks -> "缓存的空降标记与分段信息"
     CacheClearTarget.SearchHistory -> "本机保存的全部搜索记录"
     CacheClearTarget.PlaybackHistory -> "本机保存的全部播放进度与记录"
     CacheClearTarget.LocalData -> "本机保存的本地数据"
 }
 
-private fun CacheClearTarget.confirmText(): String = when (this) {
+internal fun CacheClearTarget.confirmText(): String = when (this) {
+    CacheClearTarget.VideoCache -> "将清除视频播放产生的临时缓存，应用不提供离线视频下载。"
     CacheClearTarget.SearchHistory -> "将清空本机保存的全部搜索记录，且无法恢复。"
     CacheClearTarget.PlaybackHistory -> "将清空本机保存的全部播放记录与进度，且无法恢复。"
     CacheClearTarget.LocalData -> "将清除本机保存的本地数据，且无法恢复。"

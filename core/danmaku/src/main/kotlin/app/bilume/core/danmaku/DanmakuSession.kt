@@ -45,6 +45,7 @@ class DanmakuSession(
     private var scheduleEpochMs: Long = 0L
     private var paused: Boolean = false
     private var pausedAtMs: Long = 0L
+    private var resumingAfterDisable: Boolean = false
 
     /** 已成功放入轨道的累计条数（含已离场）。 */
     var spawnedCount: Long = 0L
@@ -163,8 +164,8 @@ class DanmakuSession(
     /**
      * 更新显示配置，下一帧立即生效。
      *
-     * - 关闭显示：清空活跃区并冻结调度；重新开启时从当前位置重新调度。
-     * - 字号或显示区域比例变化：重建轨道并重置（轨道高度/数量已改变）。
+     * - 关闭显示：只停止调度新弹幕，保留当前活跃条目；重新开启后继续。
+     * - 字号、显示区域比例或轨道数变化：重建轨道并保留仍在范围内的活跃条目，越界轨道被裁剪。
      * - 透明度、速度、阴影：只影响帧数据；已出场条目的速度不变，新调度条目使用新值。
      * - 过滤相关字段变化：立即移除不再放行的活跃条目。
      * - [DanmakuConfig.maxActive] 降低：裁剪超出部分。
@@ -180,25 +181,12 @@ class DanmakuSession(
         val filterFieldsChanged = hasFilterFieldsChanged(previous, sanitized)
         if (filterFieldsChanged) filterAllowed = filter.prepare(items)
 
-        val disabledNow = previous.enabled && !sanitized.enabled
-        val enabledNow = !previous.enabled && sanitized.enabled
-
-        if (disabledNow) {
-            scheduler.reset()
+        if (previous.enabled && !sanitized.enabled) {
             snapshot.update(snapshot.nowMs)
-            return
-        }
-        if (enabledNow) {
-            if (viewport != null) rebuildLayout(reset = true) else resetScheduling(currentPosition())
-            return
+        } else if (!previous.enabled && sanitized.enabled) {
+            resumingAfterDisable = true
         }
 
-        val geometryChanged = previous.fontScale != sanitized.fontScale ||
-            previous.areaFraction != sanitized.areaFraction
-        if (geometryChanged && viewport != null) {
-            rebuildLayout(reset = true)
-            return
-        }
         val currentViewport = viewport
         if (currentViewport != null) {
             layout = LaneLayout.create(currentViewport, sanitized, textMetrics)
@@ -260,6 +248,7 @@ class DanmakuSession(
         lastFrameMs = UNSET
         paused = false
         pausedAtMs = 0L
+        resumingAfterDisable = false
         snapshot.update(0L)
     }
 
@@ -282,13 +271,18 @@ class DanmakuSession(
             return snapshot
         }
 
+        val suppressJumpReset = resumingAfterDisable
+        resumingAfterDisable = false
         if (lastFrameMs == UNSET) {
-            if (frameMs < anchorMs - SEEK_BACKWARD_THRESHOLD_MS || frameMs > anchorMs + JUMP_FORWARD_THRESHOLD_MS) {
+            if (!suppressJumpReset &&
+                (frameMs < anchorMs - SEEK_BACKWARD_THRESHOLD_MS || frameMs > anchorMs + JUMP_FORWARD_THRESHOLD_MS)
+            ) {
                 resetScheduling(frameMs)
             }
             scheduleEpochMs = frameMs
-        } else if (frameMs < lastFrameMs - SEEK_BACKWARD_THRESHOLD_MS ||
-            frameMs > lastFrameMs + JUMP_FORWARD_THRESHOLD_MS
+        } else if (!suppressJumpReset &&
+            (frameMs < lastFrameMs - SEEK_BACKWARD_THRESHOLD_MS ||
+                frameMs > lastFrameMs + JUMP_FORWARD_THRESHOLD_MS)
         ) {
             resetScheduling(frameMs)
         }
@@ -360,6 +354,7 @@ class DanmakuSession(
         anchorMs = position
         lastFrameMs = UNSET
         scheduleEpochMs = position
+        resumingAfterDisable = false
     }
 
     private fun lowerBound(progressMs: Long): Int {

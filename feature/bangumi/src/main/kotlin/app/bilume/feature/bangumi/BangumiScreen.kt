@@ -59,7 +59,7 @@ import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.ui.SemanticBadge
 import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.StatusPage
@@ -126,7 +126,7 @@ internal fun BangumiScreenContent(
     modifier: Modifier = Modifier,
     onOpenSearch: () -> Unit = {},
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = currentBilumeContentWidthClass
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,

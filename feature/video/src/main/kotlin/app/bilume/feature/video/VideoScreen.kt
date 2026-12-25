@@ -26,6 +26,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryTabRow
@@ -86,6 +89,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.BilumePointerSource
+import app.bilume.core.designsystem.LocalPointerSource
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
@@ -482,6 +487,7 @@ fun VideoScreen(
                             uiState = uiState,
                             commentSheet = commentSheet,
                             scrollController = pagerScrollController,
+                            twoPane = twoPane,
                             isLoggedIn = uiState.isLoggedIn,
                             onOpenVideo = openVideoAction,
                             onLogin = onLogin,
@@ -773,6 +779,7 @@ private fun VideoTabbedPanel(
     uiState: VideoUiState,
     commentSheet: CommentSheetUiState,
     scrollController: VideoPagerScrollController,
+    twoPane: Boolean,
     isLoggedIn: Boolean,
     onOpenVideo: (String) -> Unit,
     onLogin: () -> Unit,
@@ -801,6 +808,7 @@ private fun VideoTabbedPanel(
     }
 
     val reduceMotion = rememberReduceMotion()
+    val pointerSource = LocalPointerSource.current
 
     Column(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
         SecondaryTabRow(
@@ -898,7 +906,8 @@ private fun VideoTabbedPanel(
             state = pagerState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .blockMousePagerDrag(shouldBlockPagerMouseDrag(pointerSource, twoPane)),
             key = { it },
         ) { page ->
             val active = page == pagerState.currentPage
@@ -1045,7 +1054,7 @@ private fun VideoInfoPage(
                     onToggleLike = { viewModel.toggleLike() },
                     onAddCoin = { viewModel.addCoin() },
                     onToggleFavorite = { viewModel.toggleFavorite() },
-                    onForward = { viewModel.forwardVideo() },
+                    onForward = { viewModel.addToWatchLater() },
                     onShare = { shareVideo(context, detail) },
                     onToggleFollow = { viewModel.toggleFollow() },
                 )
@@ -1131,3 +1140,54 @@ private fun PanelStateContainer(content: @Composable () -> Unit) {
         content()
     }
 }
+
+/** 双栏布局下仅鼠标拖动不翻页；触控、笔、键盘和无障碍动作保持原样。 */
+internal fun shouldBlockPagerMouseDrag(
+    pointerSource: BilumePointerSource,
+    twoPane: Boolean,
+): Boolean = twoPane && pointerSource == BilumePointerSource.Mouse
+
+/**
+ * 在 Initial 阶段吃掉鼠标按下后的水平拖动，避免 pager 的 scrollable 进入拖动状态。
+ * 只拦截鼠标且只拦截水平拖动，不改 `userScrollEnabled`，所以键盘与无障碍滚动动作不受影响。
+ */
+private fun Modifier.blockMousePagerDrag(enabled: Boolean): Modifier =
+    if (enabled) {
+        pointerInput(Unit) {
+            awaitPointerEventScope {
+                var pressed = false
+                var horizontalDrag = false
+                var startX = 0f
+                var startY = 0f
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.type == PointerType.Mouse }
+                    if (change == null || !change.pressed) {
+                        pressed = false
+                        horizontalDrag = false
+                        continue
+                    }
+                    if (!pressed) {
+                        pressed = true
+                        startX = change.position.x
+                        startY = change.position.y
+                    }
+                    val dx = change.position.x - startX
+                    val dy = change.position.y - startY
+                    if (!horizontalDrag &&
+                        abs(dx) > viewConfiguration.touchSlop &&
+                        abs(dx) >= abs(dy)
+                    ) {
+                        horizontalDrag = true
+                    }
+                    if (horizontalDrag) {
+                        event.changes
+                            .filter { it.type == PointerType.Mouse }
+                            .forEach { it.consume() }
+                    }
+                }
+            }
+        }
+    } else {
+        this
+    }

@@ -28,6 +28,7 @@ import app.bilume.core.player.PlayerEngine
 import app.bilume.core.player.SubtitleCue
 import app.bilume.core.player.SubtitleParser
 import app.bilume.core.player.TimelineMark
+import app.bilume.core.network.CdnClient
 import app.bilume.core.player.media3.Media3PlayerConfig
 import app.bilume.core.player.media3.Media3PlayerEngineFactory
 import app.bilume.core.common.CursorPager
@@ -45,9 +46,13 @@ fun interface VideoPlayerFactory {
     fun create(): PlayerEngine
 }
 
-/** 默认 Media3 引擎工厂；缓存目录与清单目录由 app 注入。 */
+/**
+ * 默认 Media3 引擎工厂；缓存目录、清单目录与共享 [CdnClient] 由 app 注入。
+ * 引擎只借用共享客户端，释放时不会关闭它。
+ */
 class Media3VideoPlayerFactory(
     context: Context,
+    private val cdnClient: CdnClient,
     private val config: Media3PlayerConfig = Media3PlayerConfig(),
     private val cacheDirectory: File? = null,
 ) : VideoPlayerFactory {
@@ -56,6 +61,7 @@ class Media3VideoPlayerFactory(
     override fun create(): PlayerEngine = Media3PlayerEngineFactory.create(
         context = appContext,
         config = config,
+        cdnClient = cdnClient,
         cacheDirectory = cacheDirectory,
     )
 }

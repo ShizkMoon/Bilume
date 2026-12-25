@@ -239,6 +239,7 @@ class HomeViewModel internal constructor(
         coverUrl = coverUrl,
         durationMs = durationMs,
         progressMs = progressMs,
+        cid = cid,
     )
 
     private fun HomeTab.toFeedTab(): FeedTab = when (this) {

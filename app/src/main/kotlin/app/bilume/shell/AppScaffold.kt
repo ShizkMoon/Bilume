@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.bilume.R
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumePointerSourceRoot
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeContentWidth
@@ -170,7 +171,7 @@ fun AppScaffold(
     val currentContent by rememberUpdatedState(content)
     val movableContent = remember { movableContentOf { currentContent() } }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BilumePointerSourceRoot(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (showRail) {

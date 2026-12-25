@@ -77,6 +77,7 @@ internal fun DynamicCard(
     onImageClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     initialFocusRequester: FocusRequester? = null,
+    onArticleClick: (String) -> Unit = {},
 ) {
     val item = card.item
     BilumeCard(
@@ -102,6 +103,7 @@ internal fun DynamicCard(
             depth = 0,
             onVideoClick = onVideoClick,
             onImageClick = onImageClick,
+            onArticleClick = onArticleClick,
         )
         val hasVideoActions = (item as? DynamicItem.Video)?.video?.bvid?.isNotBlank() == true
         if (hasVideoActions) {
@@ -233,6 +235,7 @@ private fun DynamicItemBody(
     depth: Int,
     onVideoClick: (String) -> Unit,
     onImageClick: (String) -> Unit,
+    onArticleClick: (String) -> Unit,
 ) {
     when (item) {
         is DynamicItem.Video -> Column {
@@ -285,10 +288,15 @@ private fun DynamicItemBody(
                 depth = depth,
                 onVideoClick = onVideoClick,
                 onImageClick = onImageClick,
+                onArticleClick = onArticleClick,
             )
         }
 
-        is DynamicItem.Article -> ArticleBlock(item = item, depth = depth)
+        is DynamicItem.Article -> ArticleBlock(
+            item = item,
+            depth = depth,
+            onArticleClick = onArticleClick,
+        )
 
         is DynamicItem.Unknown -> UnknownBlock()
     }
@@ -401,6 +409,7 @@ private fun ForwardQuote(
     depth: Int,
     onVideoClick: (String) -> Unit,
     onImageClick: (String) -> Unit,
+    onArticleClick: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -450,6 +459,7 @@ private fun ForwardQuote(
                     depth = depth + 1,
                     onVideoClick = onVideoClick,
                     onImageClick = onImageClick,
+                    onArticleClick = onArticleClick,
                 )
             }
         }
@@ -457,9 +467,24 @@ private fun ForwardQuote(
 }
 
 @Composable
-private fun ArticleBlock(item: DynamicItem.Article, depth: Int) {
+private fun ArticleBlock(
+    item: DynamicItem.Article,
+    depth: Int,
+    onArticleClick: (String) -> Unit,
+) {
     val targetInset = if (depth > 0) DynamicContentNestedInset else 0.dp
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val articleUrl = item.url?.takeIf { it.isNotBlank() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (articleUrl != null) {
+                    Modifier.clickable(role = Role.Button) { onArticleClick(articleUrl) }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         val coverUrl = item.coverUrl
         if (!coverUrl.isNullOrBlank()) {
             Box(

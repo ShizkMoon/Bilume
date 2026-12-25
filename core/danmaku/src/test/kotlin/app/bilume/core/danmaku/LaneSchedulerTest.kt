@@ -287,6 +287,42 @@ class LaneSchedulerTest {
     }
 
     @Test
+    fun `shrinking lane count trims only out of range entries and keeps others`() {
+        val target = layout(heightPx = 120, config = DanmakuConfig(areaFraction = 1f))
+        assertEquals(3, target.laneCount)
+        val scheduler = scheduler(target)
+        assertTrue(scheduler.schedule(scroll(1), 0, 100f, 30f, 16f))
+        assertTrue(scheduler.schedule(scroll(2), 0, 100f, 30f, 16f))
+        assertTrue(scheduler.schedule(scroll(3), 0, 100f, 30f, 16f))
+        assertEquals(listOf(0, 1, 2), scheduler.activeItems.map { it.lane })
+
+        scheduler.updateLayout(target.copy(laneCount = 2))
+        assertEquals(2, scheduler.activeCount)
+        assertEquals(listOf(1L, 2L), scheduler.activeItems.map { it.danmaku.id })
+        assertEquals(listOf(0, 1), scheduler.activeItems.map { it.lane })
+
+        scheduler.updateLayout(target.copy(laneCount = 4))
+        assertEquals(2, scheduler.activeCount)
+        assertEquals(listOf(1L, 2L), scheduler.activeItems.map { it.danmaku.id })
+        assertTrue(scheduler.trimToLaneCount(1) == 1)
+        assertEquals(listOf(1L), scheduler.activeItems.map { it.danmaku.id })
+    }
+
+    @Test
+    fun `updating geometry with same lane count keeps active entries`() {
+        val target = layout()
+        val scheduler = scheduler(target)
+        assertTrue(scheduler.schedule(scroll(1), 0, 100f, 30f, 16f))
+        val entry = scheduler.activeItems.single()
+
+        scheduler.updateLayout(target.copy(laneHeightPx = 40f, opacity = 0.5f))
+        assertEquals(1, scheduler.activeCount)
+        assertSame(entry, scheduler.activeItems.single())
+        scheduler.updateFrame(0)
+        assertClose(0.5f, entry.alpha)
+    }
+
+    @Test
     fun `empty layout rejects every entry`() {
         val scheduler = scheduler(LaneLayout.EMPTY)
         assertFalse(scheduler.schedule(scroll(1), 0, 100f, 30f, 16f))

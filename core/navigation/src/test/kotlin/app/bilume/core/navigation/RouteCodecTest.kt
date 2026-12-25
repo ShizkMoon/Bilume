@@ -20,6 +20,7 @@ class RouteCodecTest {
         SearchRoute,
         VideoRoute(bv),
         VideoRoute(bvid = bv, cid = 123_456L, page = 2),
+        VideoRoute(bvid = bv, cid = 123_456L, page = 2, initialTab = VideoRoute.TAB_COMMENTS),
         BangumiDetailRoute(),
         BangumiDetailRoute(seasonId = 100L),
         BangumiDetailRoute(seasonId = 100L, epId = 200L),
@@ -96,6 +97,10 @@ class RouteCodecTest {
         assertEquals(
             """{"type":"video","bvid":"$bv","cid":42,"page":3}""",
             RouteCodec.encode(VideoRoute(bv, cid = 42L, page = 3)),
+        )
+        assertEquals(
+            """{"type":"video","bvid":"$bv","initialTab":1}""",
+            RouteCodec.encode(VideoRoute(bv, initialTab = VideoRoute.TAB_COMMENTS)),
         )
         assertEquals(
             """{"type":"message_thread","sessionId":"42"}""",
@@ -281,6 +286,8 @@ class RouteCodecTest {
         assertFailsWith<IllegalArgumentException> { VideoRoute("BV123") }
         assertFailsWith<IllegalArgumentException> { VideoRoute(bv, cid = 0L) }
         assertFailsWith<IllegalArgumentException> { VideoRoute(bv, page = 0) }
+        assertFailsWith<IllegalArgumentException> { VideoRoute(bv, initialTab = -1) }
+        assertFailsWith<IllegalArgumentException> { VideoRoute(bv, initialTab = 3) }
         assertFailsWith<IllegalArgumentException> { UserSpaceRoute(0L) }
         assertFailsWith<IllegalArgumentException> { BangumiDetailRoute(seasonId = 0L) }
         assertFailsWith<IllegalArgumentException> { MessageThreadRoute(sessionId = "") }

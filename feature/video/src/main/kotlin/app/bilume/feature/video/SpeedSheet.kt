@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ButtonDefaults
@@ -53,32 +52,51 @@ fun VideoSpeedSheet(
         isWide = isWide,
         onDismissRequest = onDismiss,
         modifier = modifier,
+        title = {
+            Text(
+                text = "播放速度",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        headerTrailing = {
+            BilumeIconButton(
+                icon = BilumeIcons.Close,
+                contentDescription = "关闭倍速设置",
+                onClick = onDismiss,
+            )
+        },
+        footer = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = {
+                        draft = 1f
+                        onSpeedChange(1f)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.medium),
+                ) {
+                    Text(
+                        text = "重置为 1x",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+        },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "播放速度",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                BilumeIconButton(
-                    icon = BilumeIcons.Close,
-                    contentDescription = "关闭倍速设置",
-                    onClick = onDismiss,
-                )
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
@@ -177,26 +195,6 @@ fun VideoSpeedSheet(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    onClick = {
-                        draft = 1f
-                        onSpeedChange(1f)
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .bilumeFocusBorder(MaterialTheme.shapes.medium),
-                ) {
-                    Text(
-                        text = "重置为 1x",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                    )
-                }
-            }
         }
     }
 }

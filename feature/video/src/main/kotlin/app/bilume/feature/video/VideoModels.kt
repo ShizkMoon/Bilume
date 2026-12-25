@@ -3,6 +3,7 @@ package app.bilume.feature.video
 import androidx.compose.runtime.Immutable
 import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
 import app.bilume.core.common.MediaErrorKind
 import app.bilume.core.data.action.ActionState
 import app.bilume.core.datastore.CodecPreference
@@ -17,6 +18,7 @@ import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.model.Comment
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoSummary
+import app.bilume.core.model.WatchLaterItem
 import app.bilume.core.player.PlayerState
 import app.bilume.core.player.SubtitleTrack
 import app.bilume.core.player.TimelineMark
@@ -26,6 +28,11 @@ import kotlin.math.roundToInt
 
 /** 评论排序（feature 内部枚举，由 app 映射到 API 的 CommentSort）。 */
 enum class VideoCommentSort { Hot, Latest }
+
+/** 稍后再看写入端口；生产由注入的 LibraryRepository 承担，测试可替换。 */
+fun interface WatchLaterWriter {
+    suspend fun add(item: WatchLaterItem): AppResult<Unit>
+}
 
 /** Maps shared error copy onto the lane-1 state primitive, preserving the offline variant. */
 fun UiMessage.toBilumeState(canRetry: Boolean = this.canRetry): BilumeState =
@@ -210,6 +217,7 @@ data class VideoUiState(
     val autoSkipCategories: Set<SkipCategory> = emptySet(),
     val actionState: ActionState = ActionState(),
     val upActionState: ActionState = ActionState(),
+    val watchLaterAdded: Boolean = false,
     val timelineMarks: List<TimelineMark> = emptyList(),
 )
 

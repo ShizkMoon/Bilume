@@ -434,34 +434,32 @@ class DanmakuSessionTest {
     }
 
     @Test
-    fun `disabling clears active entries and re-enabling reschedules from current position`() {
+    fun `disabling stops spawning and keeps active entries for re-enable`() {
         val session = newSession()
         session.loadSegment(
             0,
             listOf(
                 testDanmaku(1, progressMs = 0),
-                testDanmaku(2, progressMs = 8100),
+                testDanmaku(2, progressMs = 1000),
             ),
         )
-        advance(session, 0L, 1000L)
+        advance(session, 0L, 60L)
         assertEquals(1, session.activeCount)
 
         val disabledConfig = fullConfig.copy(enabled = false)
         val disabledFrame = session.frameAt(1016L, viewport(), disabledConfig)
-        assertTrue(disabledFrame.isEmpty())
-        assertEquals(0, session.activeCount)
+        assertEquals(1, session.activeCount)
+        assertEquals(listOf(1L), disabledFrame.map { it.danmaku.id })
 
-        val whileDisabled = advance(session, 1016L, 8000L, config = disabledConfig)
-        assertTrue(whileDisabled.isEmpty())
+        val whileDisabled = advance(session, 1016L, 3000L, config = disabledConfig)
+        assertEquals(listOf(1L), whileDisabled.map { it.danmaku.id })
         assertEquals(1L, session.spawnedCount)
-        assertEquals(8000L, session.positionMs)
+        assertEquals(1, session.activeCount)
 
-        val enabledAgain = session.frameAt(8016L, viewport(), fullConfig)
-        assertEquals(0, enabledAgain.activeCount)
-        assertEquals(0, session.activeCount)
-        val spawned = session.frameAt(8100L, viewport(), fullConfig)
-        assertEquals(listOf(2L), spawned.map { it.danmaku.id })
-        assertEquals(2L, session.spawnedCount)
+        val enabledAgain = session.frameAt(3016L, viewport(), fullConfig)
+        assertEquals(listOf(1L), enabledAgain.map { it.danmaku.id })
+        assertEquals(1, session.activeCount)
+        assertEquals(0L, enabledAgain.single().spawnMs)
     }
 
     @Test
@@ -505,39 +503,45 @@ class DanmakuSessionTest {
     }
 
     @Test
-    fun `font scale change rebuilds layout and resets`() {
+    fun `font scale change preserves active entries and uses new size for later spawns`() {
         val session = newSession()
         session.loadSegment(
             0,
             listOf(
                 testDanmaku(1, progressMs = 0, content = "aaaa"),
                 testDanmaku(2, progressMs = 1000, content = "bbbb"),
+                testDanmaku(3, progressMs = 1100, content = "cccc"),
             ),
         )
         assertEquals(2, advance(session, 0L, 1000L).activeCount)
 
-        val scaled = session.frameAt(1016L, viewport(), fullConfig.copy(fontScale = 1.5f))
-        // 重置从当前位置 1000 重新调度：条目 1 过期，条目 2 在 1016 重新出场
-        assertEquals(listOf(2L), scaled.map { it.danmaku.id })
-        assertEquals(1016L, scaled.single().spawnMs)
-        assertClose(16f * 1.5f, scaled.single().fontSizePx, 1e-4f)
-        assertClose(1.5f, scaled.single().scale, 1e-4f)
+        val scaledConfig = fullConfig.copy(fontScale = 1.5f)
+        val scaled = session.frameAt(1016L, viewport(), scaledConfig)
+        assertEquals(listOf(1L, 2L), scaled.map { it.danmaku.id })
+        assertEquals(listOf(0L, 1000L), scaled.map { it.spawnMs })
+        assertClose(16f, scaled[0].fontSizePx, 1e-4f)
+
+        val spawned = session.frameAt(1100L, viewport(), scaledConfig)
+        val latest = spawned.single { it.danmaku.id == 3L }
+        assertClose(16f * 1.5f, latest.fontSizePx, 1e-4f)
+        assertClose(1.5f, latest.scale, 1e-4f)
     }
 
     @Test
-    fun `area fraction change rebuilds layout and resets`() {
+    fun `area fraction change trims only lanes outside the new range`() {
         val session = newSession()
         session.loadSegment(
             0,
-            listOf(
-                testDanmaku(1, progressMs = 0, content = "aaaa"),
-                testDanmaku(2, progressMs = 1000, content = "bbbb"),
-            ),
+            (1..10).map { index -> testDanmaku(index.toLong(), progressMs = 0, content = "a$index") },
         )
-        assertEquals(2, advance(session, 0L, 1000L, config = DanmakuConfig()).activeCount)
-        val changed = session.frameAt(1016L, viewport(), DanmakuConfig(areaFraction = 1f))
-        assertEquals(listOf(2L), changed.map { it.danmaku.id })
-        assertEquals(1016L, changed.single().spawnMs)
+        val first = session.frameAt(0L, viewport(), fullConfig)
+        assertEquals(10, first.activeCount)
+        assertEquals((0..9).toList(), first.map { it.lane })
+
+        val shrunk = session.frameAt(16L, viewport(), fullConfig.copy(areaFraction = 0.25f))
+        assertEquals(8, shrunk.activeCount)
+        assertEquals((1L..8L).toList(), shrunk.map { it.danmaku.id })
+        assertTrue(shrunk.all { it.spawnMs == 0L })
     }
 
     @Test

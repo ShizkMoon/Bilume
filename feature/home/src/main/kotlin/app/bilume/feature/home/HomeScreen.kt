@@ -168,11 +168,13 @@ fun HomeScreen(
     onSearch: () -> Unit,
     onProfile: () -> Unit,
     modifier: Modifier = Modifier,
+    onContinueWatchingClick: (String, Long?, Int) -> Unit = { bvid, _, _ -> onVideoClick(bvid) },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     HomeScreenContent(
         state = state,
         onVideoClick = onVideoClick,
+        onContinueWatchingClick = onContinueWatchingClick,
         onSearch = onSearch,
         onProfile = onProfile,
         onTabSelected = viewModel::onTabSelected,
@@ -198,6 +200,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     settingsRepository: SettingsRepository? = null,
     libraryRepository: LibraryRepository? = null,
+    onContinueWatchingClick: (String, Long?, Int) -> Unit = { bvid, _, _ -> onVideoClick(bvid) },
 ) {
     val viewModel: HomeViewModel = viewModel(
         factory = HomeViewModel.factory(
@@ -212,6 +215,7 @@ fun HomeScreen(
         onSearch = onSearch,
         onProfile = onProfile,
         modifier = modifier,
+        onContinueWatchingClick = onContinueWatchingClick,
     )
 }
 
@@ -228,6 +232,7 @@ internal fun HomeScreenContent(
     onRetryLoadMore: (FeedTab) -> Unit,
     onVisibleItemChanged: (FeedTab, Int) -> Unit,
     modifier: Modifier = Modifier,
+    onContinueWatchingClick: (String, Long?, Int) -> Unit = { bvid, _, _ -> onVideoClick(bvid) },
 ) {
     val selectedTab = state.selectedTab
     val saveableStateHolder = rememberSaveableStateHolder()
@@ -287,6 +292,7 @@ internal fun HomeScreenContent(
                             onVisibleItemChanged(tab, lastVisibleIndex)
                         },
                         onVideoClick = onVideoClick,
+                        onContinueWatchingClick = onContinueWatchingClick,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -439,6 +445,7 @@ private fun TabFeed(
     onRetryLoadMore: () -> Unit,
     onVisibleItemChanged: (Int) -> Unit,
     onVideoClick: (String) -> Unit,
+    onContinueWatchingClick: (String, Long?, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val widthClass = currentBilumeWidthClass
@@ -506,6 +513,7 @@ private fun TabFeed(
                     onRetryLoadMore = onRetryLoadMore,
                     onVisibleItemChanged = onVisibleItemChanged,
                     onVideoClick = onVideoClick,
+                    onContinueWatchingClick = onContinueWatchingClick,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -572,6 +580,7 @@ private fun FeedGrid(
     onRetryLoadMore: () -> Unit,
     onVisibleItemChanged: (Int) -> Unit,
     onVideoClick: (String) -> Unit,
+    onContinueWatchingClick: (String, Long?, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
@@ -617,7 +626,7 @@ private fun FeedGrid(
                 ) {
                     ContinueWatchingSection(
                         items = continueWatching,
-                        onVideoClick = onVideoClick,
+                        onContinueWatchingClick = onContinueWatchingClick,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -668,7 +677,7 @@ private fun FeedGrid(
 @Composable
 private fun ContinueWatchingSection(
     items: List<ContinueWatchingItem>,
-    onVideoClick: (String) -> Unit,
+    onContinueWatchingClick: (String, Long?, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val widthClass = currentBilumeWidthClass
@@ -685,7 +694,7 @@ private fun ContinueWatchingSection(
             ) { item ->
                 ContinueWatchingCard(
                     item = item,
-                    onClick = onVideoClick,
+                    onClick = onContinueWatchingClick,
                     modifier = Modifier.width(cardWidth),
                 )
             }
@@ -709,11 +718,11 @@ private fun HomeSectionTitle(
 @Composable
 private fun ContinueWatchingCard(
     item: ContinueWatchingItem,
-    onClick: (String) -> Unit,
+    onClick: (String, Long?, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BilumeCard(
-        onClick = { onClick(item.bvid) },
+        onClick = { onClick(item.bvid, item.cid.takeIf { it > 0L }, 1) },
         modifier = modifier,
         shape = MaterialTheme.shapes.large,
         contentPadding = PaddingValues(BilumeSpacing.CardPadding),

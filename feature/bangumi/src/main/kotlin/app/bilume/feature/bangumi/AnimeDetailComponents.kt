@@ -93,13 +93,6 @@ internal fun AnimeDetailHeader(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
         ) {
-            Text(
-                text = subject.displayTitle(),
-                style = MaterialTheme.typography.headlineSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
             val subtitle = subject.subtitle.trim()
             if (subtitle.isNotEmpty() && subtitle != subject.displayTitle()) {
                 Text(

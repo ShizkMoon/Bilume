@@ -18,12 +18,14 @@ import app.bilume.core.datastore.SessionManager
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.network.BiliNetwork
 import app.bilume.core.network.CommentSort
+import app.bilume.core.player.media3.Media3CdnClientProvider
 import app.bilume.core.player.media3.Media3PlayerConfig
 import app.bilume.feature.video.CursorVideoCommentPager
 import app.bilume.feature.video.Media3VideoPlayerFactory
 import app.bilume.feature.video.VideoCommentPagerFactory
 import app.bilume.feature.video.VideoCommentSort
 import app.bilume.feature.video.VideoDependencies
+import app.bilume.feature.video.VideoPlayerFactory
 import app.bilume.feature.video.createVideoDependencies
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -114,6 +116,17 @@ class AppContainer(context: Context) {
     }
     val network: BiliNetwork by networkDelegate
 
+    // Media3 engines on both the video and bangumi pages reuse this shared, unowned CDN client.
+    private val media3PlayerFactoryDelegate = lazy {
+        Media3VideoPlayerFactory(
+            context = appContext,
+            cdnClient = network.cdnClient,
+            config = Media3PlayerConfig(),
+            cacheDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_DIRECTORY_NAME),
+        )
+    }
+    val media3PlayerFactory: VideoPlayerFactory by media3PlayerFactoryDelegate
+
     // Coil reuses the no-cookie CDN OkHttp client instead of allocating a fourth client.
     private val imageLoaderDelegate = lazy {
         createImageLoader(appContext, network.cdnClient.okHttpClient)
@@ -197,11 +210,7 @@ class AppContainer(context: Context) {
             },
             actionRepository = repositories.action,
             settingsRepository = settingsRepository,
-            playerFactory = Media3VideoPlayerFactory(
-                context = appContext,
-                config = Media3PlayerConfig(),
-                cacheDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_DIRECTORY_NAME),
-            ),
+            playerFactory = media3PlayerFactory,
             isLoggedIn = isLoggedIn,
             timelineMarkRepository = repositories.timeline,
         )
@@ -274,6 +283,7 @@ class AppContainer(context: Context) {
 
     init {
         SingletonImageLoader.setSafe { imageLoader }
+        Media3CdnClientProvider.install { network.cdnClient }
     }
 
     /** Starts heavy subsystem warm-up once; safe to call from the main thread. */
@@ -344,6 +354,7 @@ class AppContainer(context: Context) {
             closed = true
         }
         applicationScope.cancel()
+        Media3CdnClientProvider.install(null)
         if (repositoriesDelegate.isInitialized()) repositoriesDelegate.value.close()
         if (networkDelegate.isInitialized()) networkDelegate.value.close()
         if (databaseDelegate.isInitialized()) databaseDelegate.value.close()

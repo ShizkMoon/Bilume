@@ -318,11 +318,11 @@ private fun VideoActionBar(
                 modifier = Modifier.weight(1f),
             )
             VideoActionItem(
-                icon = BilumeIcons.Send,
-                label = "转发",
-                count = action.forwardCount.toLong(),
-                active = action.forwarded,
-                stateLabel = if (action.forwarded) "已转发" else "未转发",
+                icon = BilumeIcons.History,
+                label = "稍后再看",
+                count = null,
+                active = uiState.watchLaterAdded,
+                stateLabel = if (uiState.watchLaterAdded) "已加入稍后再看" else "稍后再看",
                 onClick = onForward,
                 modifier = Modifier.weight(1f),
             )

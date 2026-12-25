@@ -30,7 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
@@ -97,6 +96,20 @@ fun VideoDanmakuSettingsSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         requiresFullExpansion = true,
+        title = {
+            Text(
+                text = "弹幕设置",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        headerTrailing = {
+            BilumeIconButton(
+                icon = BilumeIcons.Close,
+                contentDescription = "关闭弹幕设置",
+                onClick = onDismiss,
+            )
+        },
     ) {
         Column(
             modifier = Modifier
@@ -104,25 +117,9 @@ fun VideoDanmakuSettingsSheet(
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "弹幕设置",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                BilumeIconButton(
-                    icon = BilumeIcons.Close,
-                    contentDescription = "关闭弹幕设置",
-                    onClick = onDismiss,
-                )
-            }
             DanmakuSettingsGroup(title = "显示") {
                 DanmakuSwitchRow(
                     label = "显示弹幕",
@@ -300,16 +297,12 @@ private fun DanmakuSettingsGroup(
             style = MaterialTheme.typography.titleMediumEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                content = content,
-            )
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            content = content,
+        )
     }
 }
 
