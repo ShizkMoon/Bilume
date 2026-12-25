@@ -174,6 +174,38 @@ internal fun parseVideoDetail(data: JsonObject): VideoDetail {
     )
 }
 
+internal fun parseVideoRelated(data: JsonElement?, currentBvid: String? = null): List<VideoSummary> {
+    val items = data.asArrayOrNull() ?: return emptyList()
+    val current = currentBvid?.trim().orEmpty()
+    val seen = HashSet<String>()
+    val related = ArrayList<VideoSummary>(items.size)
+    for (element in items) {
+        val obj = element as? JsonObject ?: continue
+        val summary = parseVideoSummary(obj)
+        val bvid = summary.bvid.trim()
+        if (bvid.isEmpty() || bvid == current || !seen.add(bvid)) continue
+        related += if (bvid == summary.bvid) summary else summary.copy(bvid = bvid)
+    }
+    return related
+}
+
+internal fun parseSearchSuggest(data: JsonObject?): List<String> {
+    val tags = data?.arrayOrNull("tag")
+        ?: data?.obj("result")?.arrayOrNull("tag")
+        ?: return emptyList()
+    val seen = HashSet<String>()
+    val suggestions = ArrayList<String>(tags.size)
+    for (element in tags) {
+        val obj = element as? JsonObject ?: continue
+        val raw = obj.stringOrNull("value")?.takeIf { it.isNotBlank() }
+            ?: obj.stringOrNull("term")
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty() || !seen.add(value)) continue
+        suggestions += value
+    }
+    return suggestions
+}
+
 internal fun parseComment(obj: JsonObject, oidFallback: Long, pinned: Boolean = false): Comment {
     val rpid = obj.long("rpid")
     val contentObj = obj.obj("content")

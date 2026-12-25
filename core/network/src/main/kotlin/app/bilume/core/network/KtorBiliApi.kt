@@ -16,6 +16,7 @@ import app.bilume.core.model.SearchType
 import app.bilume.core.model.UserSpace
 import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoDetail
+import app.bilume.core.model.VideoSummary
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -567,6 +568,11 @@ class KtorBiliApi(
         params = listOf("bvid" to bvid),
     ) { data -> parseVideoDetail(data ?: error("view 缺少 data")) }
 
+    override suspend fun videoRelated(bvid: String): AppResult<List<VideoSummary>> = getElementPayload(
+        path = ProtocolConfig.Paths.VIDEO_RELATED,
+        params = listOf("bvid" to bvid),
+    ) { payload -> parseVideoRelated(payload, currentBvid = bvid) }
+
     override suspend fun playUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> = wbiPayload(
         path = ProtocolConfig.Paths.PLAY_URL,
         params = linkedMapOf(
@@ -642,6 +648,12 @@ class KtorBiliApi(
         }
         return wbiPayload(path, params) { data -> parseSearch(data, keyword, type, page) }
     }
+
+    override suspend fun searchSuggest(keyword: String): AppResult<List<String>> = getPayload(
+        path = ProtocolConfig.Paths.SEARCH_SUGGEST,
+        params = listOf("term" to keyword),
+        baseUrl = ProtocolConfig.SEARCH_SUGGEST_BASE,
+    ) { data -> parseSearchSuggest(data) }
 
     override suspend fun dynamicFeed(offset: String?): AppResult<DynamicPage> {
         val params = mutableListOf(
@@ -1076,6 +1088,21 @@ class KtorBiliApi(
         return parsePayload(path, envelope.payloadObject, transform)
     }
 
+    private suspend fun <T> getElementPayload(
+        path: String,
+        params: List<Pair<String, String>> = emptyList(),
+        baseUrl: String = ProtocolConfig.API_BASE,
+        scope: BiliCallScope = BiliCallScope.General,
+        transform: (JsonElement?) -> T,
+    ): AppResult<T> {
+        val envelope = when (val raw = fetchEnvelopeRaw(baseUrl + path, params)) {
+            is AppResult.Failure -> return raw
+            is AppResult.Success -> raw.value
+        }
+        if (envelope.code != 0) return failure(envelope, scope)
+        return parseElementPayload(path, envelope.payload, transform)
+    }
+
     private suspend fun <T> postFormPayload(
         path: String,
         form: List<Pair<String, String>>,
@@ -1124,6 +1151,12 @@ class KtorBiliApi(
         path: String,
         payload: JsonObject?,
         transform: (JsonObject?) -> T,
+    ): AppResult<T> = parseElementPayload(path, payload) { element -> transform(element as? JsonObject) }
+
+    private suspend fun <T> parseElementPayload(
+        path: String,
+        payload: JsonElement?,
+        transform: (JsonElement?) -> T,
     ): AppResult<T> = withContext(dispatcherProvider.default) {
         try {
             AppResult.Success(transform(payload))

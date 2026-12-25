@@ -7,6 +7,7 @@ package app.bilume.core.network
  */
 object ProtocolConfig {
     const val API_BASE = "https://api.bilibili.com"
+    const val SEARCH_SUGGEST_BASE = "https://s.search.bilibili.com"
     const val PASSPORT_BASE = "https://passport.bilibili.com"
     const val WWW_BASE = "https://www.bilibili.com"
     const val VC_BASE = "https://api.vc.bilibili.com"
@@ -115,12 +116,14 @@ object ProtocolConfig {
         const val FEED_RECOMMEND = "/x/web-interface/wbi/index/top/feed/rcmd"
         const val POPULAR = "/x/web-interface/popular"
         const val VIDEO_VIEW = "/x/web-interface/view"
+        const val VIDEO_RELATED = "/x/web-interface/archive/related"
         const val PLAY_URL = "/x/player/wbi/playurl"
         const val PLAYER_V2 = "/x/player/wbi/v2"
         const val DANMAKU_SEGMENT = "/x/v2/dm/web/seg.so"
         const val DANMAKU_SEGMENT_WBI = "/x/v2/dm/wbi/web/seg.so"
         const val SEARCH_TYPE = "/x/web-interface/wbi/search/type"
         const val SEARCH_ALL = "/x/web-interface/wbi/search/all/v2"
+        const val SEARCH_SUGGEST = "/main/suggest"
         const val DYNAMIC_FEED = "/x/polymer/web-dynamic/v1/feed/all"
         const val DYNAMIC_LIKE = "/x/dynamic/feed/dyn/thumb"
         const val COMMENTS_MAIN = "/x/v2/reply/wbi/main"

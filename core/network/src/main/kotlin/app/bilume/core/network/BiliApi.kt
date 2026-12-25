@@ -13,6 +13,7 @@ import app.bilume.core.model.SearchType
 import app.bilume.core.model.UserSpace
 import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoDetail
+import app.bilume.core.model.VideoSummary
 
 /**
  * B 站网页 API 对外契约（docs/technical-design.md §5.1）。
@@ -147,6 +148,9 @@ interface BiliApi {
 
     suspend fun videoView(bvid: String): AppResult<VideoDetail>
 
+    /** 相关推荐（匿名 GET，无 WBI）；已过滤空 bvid、重复项与当前视频自身。 */
+    suspend fun videoRelated(bvid: String): AppResult<List<VideoSummary>>
+
     /**
      * 取流（WBI）：`fnval=4048`、`fnver=0`、`fourk=1`。
      * -101/-111 返回 `AppError.Media(LoginRequired)`，由播放器按游客或降档清晰度处理。
@@ -168,6 +172,9 @@ interface BiliApi {
         type: SearchType = SearchType.All,
         page: Int = 1,
     ): AppResult<SearchResult>
+
+    /** 搜索联想（匿名 GET，无 WBI）；返回去重后的建议文本。 */
+    suspend fun searchSuggest(keyword: String): AppResult<List<String>>
 
     suspend fun dynamicFeed(offset: String? = null): AppResult<DynamicPage>
 

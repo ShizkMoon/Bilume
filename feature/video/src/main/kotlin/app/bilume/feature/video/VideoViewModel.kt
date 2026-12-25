@@ -537,14 +537,17 @@ class VideoViewModel(
             when (val result = deps.detailSource.detail(bvid, force)) {
                 is AppResult.Success -> {
                     val detail = result.value
+                    val targetBvid = detail.bvid.ifBlank { bvid }
                     val selectedPage = resolvePage(detail, cid, page)
                     _uiState.update { state ->
+                        val sameVideo = state.bvid == targetBvid && state.detail != null
+                        val detailRelated = uniqueRelated(detail.related, targetBvid)
                         state.copy(
-                            bvid = detail.bvid.ifBlank { bvid },
+                            bvid = targetBvid,
                             detail = detail,
                             detailLoading = false,
                             detailError = null,
-                            related = uniqueRelated(detail.related),
+                            related = detailRelated.ifEmpty { if (sameVideo) state.related else emptyList() },
                             selectedCid = selectedPage.cid,
                             selectedPage = selectedPage.page,
                             actionState = videoDefaults(detail),
@@ -554,14 +557,15 @@ class VideoViewModel(
                     refreshActionStates()
                     preloadComments(detail.aid)
                     deps.registerVideo?.invoke(
-                        detail.bvid.ifBlank { bvid },
+                        targetBvid,
                         detail.aid,
                         detail.title,
                         detail.coverUrl,
                         detail.up.name,
                     )
-                    observeMarksFor(detail.bvid.ifBlank { bvid })
+                    observeMarksFor(targetBvid)
                     startPlayback(detail, selectedPage)
+                    loadRelatedAsync(targetBvid)
                 }
                 is AppResult.Failure -> {
                     val offline = resolveOfflineDetail(bvid, cid, page)
@@ -588,6 +592,27 @@ class VideoViewModel(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * 详情渲染与播放启动后再独立拉取相关推荐；失败静默，保留已有列表。
+     * 切换视频或刷新时取消旧任务，返回后再次校验 bvid 与详情状态。
+     */
+    private fun loadRelatedAsync(bvid: String) {
+        if (bvid.isBlank()) return
+        relatedJob?.cancel()
+        relatedJob = viewModelScope.launch {
+            when (val result = deps.detailSource.related(bvid, forceRefresh = false)) {
+                is AppResult.Success -> _uiState.update { state ->
+                    if (state.bvid == bvid && state.detail != null) {
+                        state.copy(related = uniqueRelated(result.value, bvid))
+                    } else {
+                        state
+                    }
+                }
+                is AppResult.Failure -> Unit
             }
         }
     }
@@ -984,12 +1009,11 @@ class VideoViewModel(
         if (bvid.isBlank()) return
         relatedJob?.cancel()
         relatedJob = viewModelScope.launch {
-            when (val result = deps.detailSource.detail(bvid, forceRefresh = true)) {
+            when (val result = deps.detailSource.related(bvid, forceRefresh = true)) {
                 is AppResult.Success -> {
-                    val detail = result.value
                     _uiState.update { state ->
-                        if (state.bvid == bvid) {
-                            state.copy(related = uniqueRelated(detail.related))
+                        if (state.bvid == bvid && state.detail != null) {
+                            state.copy(related = uniqueRelated(result.value, bvid))
                         } else {
                             state
                         }
@@ -1338,7 +1362,18 @@ class VideoViewModel(
         return (page?.durationSec?.takeIf { it > 0L } ?: detail?.durationSec ?: 0L) * 1000L
     }
 
-    private fun uniqueRelated(items: List<VideoSummary>): List<VideoSummary> = items.distinctBy { it.bvid }
+    private fun uniqueRelated(items: List<VideoSummary>, currentBvid: String): List<VideoSummary> {
+        val current = currentBvid.trim()
+        val seen = HashSet<String>()
+        return items.mapNotNull { item ->
+            val bvid = item.bvid.trim()
+            if (bvid.isEmpty() || bvid == current || !seen.add(bvid)) {
+                null
+            } else {
+                if (bvid == item.bvid) item else item.copy(bvid = bvid)
+            }
+        }
+    }
 
     // ---- 字幕 ----
 

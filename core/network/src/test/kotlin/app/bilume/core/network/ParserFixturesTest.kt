@@ -125,6 +125,53 @@ class ParserFixturesTest {
     }
 
     @Test
+    fun `video related parses array and filters empty duplicate and current`() {
+        val envelope = when (val parsed = BiliEnvelopeParser.parse(fixture("video_related.json"), "video_related.json")) {
+            is AppResult.Success -> parsed.value
+            is AppResult.Failure -> error("fixture 解析失败: ${parsed.error}")
+        }
+        assertEquals(0, envelope.code)
+        assertNull(envelope.payloadObject)
+
+        val related = parseVideoRelated(envelope.data, currentBvid = "BV1p2j26LE66")
+        assertEquals(listOf("BV1AB411c7XX", "BV1CD411c7YY"), related.map { it.bvid })
+        val first = related[0]
+        assertEquals(116799186146823L, first.aid)
+        assertEquals(39343230250L, first.cid)
+        assertEquals("相关推荐 & 演示", first.title)
+        assertEquals("https://i0.hdslb.com/bfs/archive/related1.jpg", first.coverUrl)
+        assertEquals(32L, first.durationSec)
+        assertEquals(1_766_670_100L, first.publishedAtSec)
+        assertEquals(304580068L, first.up.mid)
+        assertEquals("UP主乙", first.up.name)
+        assertEquals(98765432101L, first.stat.viewCount)
+        assertEquals(1200L, first.stat.danmakuCount)
+        assertEquals(56789L, first.stat.likeCount)
+        val minimal = related[1]
+        assertEquals(116799186146824L, minimal.aid)
+        assertEquals(95L, minimal.durationSec)
+        assertEquals("https://i2.hdslb.com/bfs/archive/related2.jpg", minimal.coverUrl)
+        assertEquals(0L, minimal.up.mid)
+        assertEquals("", minimal.up.name)
+        assertEquals(0L, minimal.stat.viewCount)
+
+        assertTrue(parseVideoRelated(null, "BV1p2j26LE66").isEmpty())
+        assertTrue(parseVideoRelated(JsonObject(emptyMap()), "BV1p2j26LE66").isEmpty())
+    }
+
+    @Test
+    fun `search suggest parses value fallback to term and ignores html name`() {
+        val suggestions = parseSearchSuggest(payload("search_suggest.json"))
+        assertEquals(
+            listOf("洛天依", "洛天依 演唱会", "洛天依 歌曲", "洛天依 翻唱"),
+            suggestions,
+        )
+        assertFalse(suggestions.any { it.contains('<') || it.contains("suggest_high_light") })
+        assertTrue(parseSearchSuggest(null).isEmpty())
+        assertTrue(parseSearchSuggest(JsonObject(emptyMap())).isEmpty())
+    }
+
+    @Test
     fun `comments keep pinned order unknown placeholders and preview replies`() {
         val page = parseCommentPage(payload("comments.json"), oid = 900001L)
         assertEquals("cursor-2", page.nextCursor)

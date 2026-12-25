@@ -92,6 +92,22 @@ class SearchRepository(
         }
     }
 
+    /**
+     * 搜索联想：空白输入直接返回空列表；不写搜索历史，失败原样透传。
+     */
+    suspend fun suggestions(keyword: String): AppResult<List<String>> {
+        val normalizedKeyword = keyword.trim()
+        if (normalizedKeyword.isEmpty()) return AppResult.Success(emptyList())
+        return withContext(dispatcherProvider.io) {
+            runCatchingApp {
+                when (val fetched = api.searchSuggest(normalizedKeyword)) {
+                    is AppResult.Success -> fetched.value
+                    is AppResult.Failure -> throw AppException(fetched.error)
+                }
+            }
+        }
+    }
+
     fun observeHistory(limit: Int = MAX_HISTORY): Flow<List<String>> {
         val dao = searchHistoryDao ?: return flowOf(emptyList())
         return dao.observeRecent(limit.coerceIn(1, MAX_HISTORY))

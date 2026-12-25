@@ -1,5 +1,6 @@
 package app.bilume.feature.search
 
+import app.bilume.core.common.AppResult
 import app.bilume.core.common.PagingState
 import app.bilume.core.model.SearchItem
 import app.bilume.core.model.SearchType
@@ -64,6 +65,8 @@ internal class FakeSearchDataSource : SearchDataSource {
     val deleteHistoryCalls = mutableListOf<String>()
     var clearHistoryCalls: Int = 0
         private set
+    val suggestionCalls = mutableListOf<String>()
+    var suggestionsHandler: suspend (String) -> AppResult<List<String>> = { AppResult.Success(emptyList()) }
 
     override fun observeHistory(): Flow<List<String>> = historyFlow
 
@@ -79,6 +82,11 @@ internal class FakeSearchDataSource : SearchDataSource {
         addHistoryCalls += query
         val next = listOf(query) + historyFlow.value.filterNot { it == query }
         historyFlow.value = next.take(SearchViewModel.MAX_HISTORY)
+    }
+
+    override suspend fun suggestions(query: String): AppResult<List<String>> {
+        suggestionCalls += query
+        return suggestionsHandler(query)
     }
 
     override suspend fun deleteHistory(query: String) {

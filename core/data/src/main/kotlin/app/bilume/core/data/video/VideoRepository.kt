@@ -21,12 +21,11 @@ import kotlinx.coroutines.withContext
 /**
  * 视频详情与连播队列仓库。
  *
- * - 详情内存 LRU 保存最近 [DETAIL_LRU_CAPACITY] 个 bvid，成功结果在 [DETAIL_CACHE_TTL_SEC] 内有效；
- * - 同一 bvid 的并发详情请求合并为一次（SingleFlight），失败不写缓存；
+ * - 详情与相关推荐分别使用独立的内存 LRU 缓存，成功结果在 [DETAIL_CACHE_TTL_SEC] 内有效；
+ * - 详情与相关推荐各自用 SingleFlight 合并同一 bvid 的并发请求，失败不写缓存；
+ * - 相关推荐成功时同步更新已缓存详情的内存与 Room 数据，供连播队列使用；
  * - 注入 [VideoDetailDao] 时把详情 JSON 写入 Room（失败不阻断主流程）；
  * - 实现 [PlaybackQueueSource]：分P 依次成队列，随后追加相关推荐中带 cid 的条目。
- *
- * 说明：`BiliApi.videoView` 当前不返回相关推荐，`VideoDetail.related` 为空时队列只含分P。
  */
 class VideoRepository(
     private val api: BiliApi,
@@ -40,6 +39,11 @@ class VideoRepository(
         val fetchedAtSec: Long,
     )
 
+    private data class RelatedCacheEntry(
+        val related: List<VideoSummary>,
+        val fetchedAtSec: Long,
+    )
+
     private val detailCache = object : LinkedHashMap<String, DetailCacheEntry>(
         DETAIL_LRU_CAPACITY,
         0.75f,
@@ -49,9 +53,19 @@ class VideoRepository(
             size > DETAIL_LRU_CAPACITY
     }
 
+    private val relatedCache = object : LinkedHashMap<String, RelatedCacheEntry>(
+        DETAIL_LRU_CAPACITY,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RelatedCacheEntry>?): Boolean =
+            size > DETAIL_LRU_CAPACITY
+    }
+
     /** 由 [detailCache] 的锁保护；[clearMemory] 递增，阻止旧请求回来后再写入已清空的缓存。 */
     private var memoryGeneration: Long = 0L
     private val detailFlight = SingleFlight<String, VideoDetail>()
+    private val relatedFlight = SingleFlight<String, List<VideoSummary>>()
 
     fun cachedDetail(bvid: String): VideoDetail? = synchronized(detailCache) {
         val entry = detailCache[bvid]
@@ -66,6 +80,18 @@ class VideoRepository(
     }
 
     fun cachedAid(bvid: String): Long? = cachedDetail(bvid)?.aid?.takeIf { it > 0L }
+
+    private fun cachedRelated(bvid: String): List<VideoSummary>? = synchronized(detailCache) {
+        val entry = relatedCache[bvid]
+        when {
+            entry == null -> null
+            clockSec() - entry.fetchedAtSec < DETAIL_CACHE_TTL_SEC -> entry.related
+            else -> {
+                relatedCache.remove(bvid)
+                null
+            }
+        }
+    }
 
     suspend fun detail(bvid: String, forceRefresh: Boolean = false): AppResult<VideoDetail> {
         if (bvid.isBlank()) {
@@ -89,20 +115,55 @@ class VideoRepository(
 
     private suspend fun fetchAndCache(bvid: String, generation: Long): VideoDetail {
         val result = api.videoView(bvid)
-        val detail = when (result) {
+        val raw = when (result) {
             is AppResult.Success -> result.value
             is AppResult.Failure -> throw app.bilume.core.common.AppException(result.error)
         }
+        val currentBvid = raw.bvid.ifBlank { bvid }
+        val detail = raw.copy(
+            related = cachedRelated(currentBvid) ?: sanitizeRelated(raw.related, currentBvid),
+        )
         putMemory(detail, generation)
         persistBestEffort(detail)
         return detail
     }
 
-    suspend fun related(bvid: String, forceRefresh: Boolean = false): AppResult<List<VideoSummary>> =
-        when (val result = detail(bvid, forceRefresh)) {
-            is AppResult.Success -> AppResult.Success(result.value.related)
-            is AppResult.Failure -> AppResult.Failure(result.error)
+    /**
+     * 独立拉取相关推荐，不请求 `videoView`、不等待详情；成功后回写详情缓存（含连播队列数据）。
+     * 失败不改动已缓存列表，由调用方静默保留旧值或提示刷新失败。
+     */
+    suspend fun related(bvid: String, forceRefresh: Boolean = false): AppResult<List<VideoSummary>> {
+        val normalizedBvid = bvid.trim()
+        if (normalizedBvid.isEmpty()) {
+            return AppResult.Failure(app.bilume.core.data.support.unsupportedEndpoint("bvid 不能为空"))
         }
+        if (!forceRefresh) {
+            cachedRelated(normalizedBvid)?.let { return AppResult.Success(it) }
+        }
+        val generation = synchronized(detailCache) { memoryGeneration }
+        return withContext(dispatcherProvider.io) {
+            runCatchingApp {
+                relatedFlight.run(normalizedBvid) {
+                    if (!forceRefresh) {
+                        cachedRelated(normalizedBvid)?.let { return@run it }
+                    }
+                    fetchRelatedAndCache(normalizedBvid, generation)
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchRelatedAndCache(bvid: String, generation: Long): List<VideoSummary> {
+        val result = api.videoRelated(bvid)
+        val raw = when (result) {
+            is AppResult.Success -> result.value
+            is AppResult.Failure -> throw app.bilume.core.common.AppException(result.error)
+        }
+        val related = sanitizeRelated(raw, bvid)
+        putRelated(bvid, related, generation)
+        updateCachedDetailRelated(bvid, related, generation)
+        return related
+    }
 
     /** 从 Room 读取详情缓存（用于首屏占位或离线回退）；损坏 payload 返回 null。 */
     suspend fun cachedDetailFromRoom(bvid: String): VideoDetail? {
@@ -140,8 +201,10 @@ class VideoRepository(
         synchronized(detailCache) {
             memoryGeneration++
             detailCache.clear()
+            relatedCache.clear()
         }
         detailFlight.clear()
+        relatedFlight.clear()
     }
 
     suspend fun clearRoomCache() {
@@ -198,6 +261,66 @@ class VideoRepository(
         synchronized(detailCache) {
             if (generation != memoryGeneration) return
             detailCache[detail.bvid] = DetailCacheEntry(detail, clockSec())
+        }
+    }
+
+    private fun putRelated(bvid: String, related: List<VideoSummary>, generation: Long) {
+        if (bvid.isBlank()) return
+        synchronized(detailCache) {
+            if (generation != memoryGeneration) return
+            relatedCache[bvid] = RelatedCacheEntry(related, clockSec())
+        }
+    }
+
+    private suspend fun updateCachedDetailRelated(
+        bvid: String,
+        related: List<VideoSummary>,
+        generation: Long,
+    ) {
+        val updated = synchronized(detailCache) {
+            if (generation != memoryGeneration) return@synchronized null
+            val entry = detailCache[bvid] ?: return@synchronized null
+            val next = entry.detail.copy(related = related)
+            detailCache[bvid] = entry.copy(detail = next)
+            next
+        }
+        if (updated != null) {
+            persistBestEffort(updated)
+            return
+        }
+        persistRelatedToRoom(bvid, related, generation)
+    }
+
+    private suspend fun persistRelatedToRoom(
+        bvid: String,
+        related: List<VideoSummary>,
+        generation: Long,
+    ) {
+        val dao = videoDetailDao ?: return
+        try {
+            val existing = dao.get(bvid) ?: return
+            if (synchronized(detailCache) { generation != memoryGeneration }) return
+            val decoded = app.bilume.core.data.support.parseJsonObject(existing.payload)?.let(VideoJsonCodec::decodeDetail)
+                ?: return
+            val payload = VideoJsonCodec.encodeDetail(decoded.copy(related = related)).toString()
+            dao.upsert(VideoDetailEntity(bvid = bvid, payload = payload, updatedAtSec = clockSec()))
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // Room 缓存是可选加速层，写失败不影响相关推荐返回。
+        }
+    }
+
+    private fun sanitizeRelated(items: List<VideoSummary>, currentBvid: String): List<VideoSummary> {
+        val current = currentBvid.trim()
+        val seen = HashSet<String>()
+        return items.mapNotNull { item ->
+            val bvid = item.bvid.trim()
+            if (bvid.isEmpty() || bvid == current || !seen.add(bvid)) {
+                null
+            } else {
+                if (bvid == item.bvid) item else item.copy(bvid = bvid)
+            }
         }
     }
 

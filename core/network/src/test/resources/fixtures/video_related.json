@@ -1,0 +1,116 @@
+{
+  "code": 0,
+  "message": "OK",
+  "data": [
+    {
+      "bvid": "BV1p2j26LE66",
+      "aid": 116799186146822,
+      "cid": 39343230249,
+      "title": "当前视频自身",
+      "pic": "http://i1.hdslb.com/bfs/archive/self.jpg",
+      "duration": 32,
+      "pubdate": 1766670000,
+      "ctime": 1766670000,
+      "owner": {
+        "mid": 304580067,
+        "name": "索尼音乐国际",
+        "face": "https://i1.hdslb.com/bfs/face/up.jpg"
+      },
+      "stat": {
+        "view": 123456789012,
+        "danmaku": 4567,
+        "reply": 890,
+        "favorite": 12345,
+        "coin": 2345,
+        "share": 345,
+        "like": 67890,
+        "his_rank": 0,
+        "now_rank": 0,
+        "dislike": 0
+      },
+      "is_ogv": false,
+      "ogv_info": null,
+      "ai_rcmd": null,
+      "rcmd_reason": ""
+    },
+    {
+      "bvid": "BV1AB411c7XX",
+      "aid": 116799186146823,
+      "cid": 39343230250,
+      "title": "相关推荐 &amp; 演示",
+      "pic": "http://i0.hdslb.com/bfs/archive/related1.jpg",
+      "duration": 32,
+      "pubdate": 1766670100,
+      "ctime": 1766670000,
+      "owner": {
+        "mid": 304580068,
+        "name": "UP主乙",
+        "face": "https://i0.hdslb.com/bfs/face/up2.jpg"
+      },
+      "stat": {
+        "view": 98765432101,
+        "danmaku": 1200,
+        "reply": 300,
+        "favorite": 4500,
+        "coin": 700,
+        "share": 80,
+        "like": 56789,
+        "his_rank": 0,
+        "now_rank": 0,
+        "dislike": 0
+      },
+      "dimension": {
+        "width": 3840,
+        "height": 6826,
+        "rotate": 0
+      },
+      "rights": {
+        "autoplay": 1,
+        "download": 1
+      },
+      "is_ogv": false,
+      "ogv_info": null,
+      "ai_rcmd": null,
+      "first_frame": "http://i0.hdslb.com/bfs/archive/first.jpg",
+      "pub_location": "上海",
+      "season_id": 1234567890123,
+      "rcmd_reason": "",
+      "unknown_field": {
+        "nested": [1, 2, 3]
+      }
+    },
+    {
+      "bvid": "BV1AB411c7XX",
+      "aid": 116799186146825,
+      "cid": 39343230252,
+      "title": "重复推荐",
+      "pic": "http://i0.hdslb.com/bfs/archive/related1-dup.jpg",
+      "duration": 32,
+      "owner": {
+        "mid": 304580069,
+        "name": "重复UP",
+        "face": "https://i0.hdslb.com/bfs/face/up3.jpg"
+      },
+      "stat": {
+        "view": 1
+      }
+    },
+    {
+      "bvid": "BV1CD411c7YY",
+      "aid": 116799186146824,
+      "cid": 39343230251,
+      "title": "缺字段视频",
+      "pic": "http://i2.hdslb.com/bfs/archive/related2.jpg",
+      "duration": 95,
+      "pubdate": 1766670200
+    },
+    {
+      "bvid": "",
+      "aid": 116799186146826,
+      "cid": 39343230253,
+      "title": "空 bvid",
+      "pic": "http://i2.hdslb.com/bfs/archive/empty.jpg",
+      "duration": 10
+    }
+  ]
+}

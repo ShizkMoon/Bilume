@@ -9,6 +9,7 @@ import app.bilume.core.model.CommentKind
 import app.bilume.core.model.FeedItem
 import app.bilume.core.model.SearchType
 import app.bilume.core.model.VideoDetail
+import app.bilume.core.model.VideoSummary
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -666,6 +667,49 @@ class KtorBiliApiTest {
     }
 
     @Test
+    fun `search suggest requests suggest host with encoded term and parses tags`() = runTest {
+        val h = harness { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.SEARCH_SUGGEST -> jsonFixture("search_suggest.json")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val suggestions = assertIs<AppResult.Success<List<String>>>(h.api.searchSuggest("洛天依")).value
+        assertContentEquals(
+            listOf("洛天依", "洛天依 演唱会", "洛天依 歌曲", "洛天依 翻唱"),
+            suggestions,
+        )
+
+        val request = h.requests.single()
+        assertEquals("s.search.bilibili.com", request.url.host)
+        assertEquals("/main/suggest", request.url.encodedPath)
+        assertEquals(HttpMethod.Get, request.method)
+        assertEquals("洛天依", request.url.parameters["term"])
+        assertTrue(request.url.encodedQuery.contains("term=%E6%B4%9B%E5%A4%A9%E4%BE%9D"))
+        assertNull(request.url.parameters["w_rid"])
+        assertNull(request.url.parameters["wts"])
+        h.close()
+    }
+
+    @Test
+    fun `search suggest maps business error and treats missing tag as empty`() = runTest {
+        val h = harness { request ->
+            when (request.url.parameters["term"]) {
+                "空" -> json("""{"code":3,"result":{"tag":[]},"total_count":0}""")
+                "缺字段" -> json("""{"code":0,"result":{}}""")
+                "空标签" -> json("""{"code":0,"result":{"tag":[]}}""")
+                else -> error("unexpected term: ${request.url.parameters["term"]}")
+            }
+        }
+        val failure = assertIs<AppResult.Failure>(h.api.searchSuggest("空"))
+        val error = assertIs<AppError.Api>(failure.error)
+        assertEquals(3, error.code)
+        assertTrue(assertIs<AppResult.Success<List<String>>>(h.api.searchSuggest("缺字段")).value.isEmpty())
+        assertTrue(assertIs<AppResult.Success<List<String>>>(h.api.searchSuggest("空标签")).value.isEmpty())
+        h.close()
+    }
+
+    @Test
     fun `dynamic feed comments replies history favorites and userSpace parse endpoints`() = runTest {
         val h = harness(initialKeys = keys) { request ->
             when (request.url.encodedPath) {
@@ -775,6 +819,63 @@ class KtorBiliApiTest {
         h.close()
     }
 
+    @Test
+    fun `video related requests anonymous get and parses array`() = runTest {
+        val h = harness { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.VIDEO_RELATED -> jsonFixture("video_related.json")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val related = assertIs<AppResult.Success<List<VideoSummary>>>(h.api.videoRelated("BV1p2j26LE66")).value
+        assertEquals(listOf("BV1AB411c7XX", "BV1CD411c7YY"), related.map { it.bvid })
+        val first = related[0]
+        assertEquals(116799186146823L, first.aid)
+        assertEquals(39343230250L, first.cid)
+        assertEquals("相关推荐 & 演示", first.title)
+        assertEquals("https://i0.hdslb.com/bfs/archive/related1.jpg", first.coverUrl)
+        assertEquals(32L, first.durationSec)
+        assertEquals(1_766_670_100L, first.publishedAtSec)
+        assertEquals(304580068L, first.up.mid)
+        assertEquals("UP主乙", first.up.name)
+        assertEquals(98765432101L, first.stat.viewCount)
+        assertEquals(56789L, first.stat.likeCount)
+        val minimal = related[1]
+        assertEquals("缺字段视频", minimal.title)
+        assertEquals(0L, minimal.up.mid)
+        assertEquals("", minimal.up.name)
+        assertEquals(0L, minimal.stat.viewCount)
+
+        val request = h.requests.single()
+        assertEquals("api.bilibili.com", request.url.host)
+        assertEquals("/x/web-interface/archive/related", request.url.encodedPath)
+        assertEquals(HttpMethod.Get, request.method)
+        assertEquals("BV1p2j26LE66", request.url.parameters["bvid"])
+        assertNull(request.url.parameters["w_rid"])
+        assertNull(request.url.parameters["wts"])
+        h.close()
+    }
+
+    @Test
+    fun `video related maps business errors and tolerates missing or empty data`() = runTest {
+        val authErrors = mutableListOf<AppError>()
+        val h = harness(onAuthRequired = { authErrors += it }) { request ->
+            when (request.url.parameters["bvid"]) {
+                "BV1ERR" -> json("""{"code":-404,"message":"啥都木有"}""")
+                "BV1MISSING" -> json("""{"code":0,"message":"OK"}""")
+                "BV1EMPTY" -> json("""{"code":0,"message":"OK","data":[]}""")
+                else -> error("unexpected bvid: ${request.url.parameters["bvid"]}")
+            }
+        }
+        val failure = assertIs<AppResult.Failure>(h.api.videoRelated("BV1ERR"))
+        val error = assertIs<AppError.Api>(failure.error)
+        assertEquals(-404, error.code)
+        assertEquals("啥都木有", error.message)
+        assertTrue(authErrors.isEmpty())
+        assertTrue(assertIs<AppResult.Success<List<VideoSummary>>>(h.api.videoRelated("BV1MISSING")).value.isEmpty())
+        assertTrue(assertIs<AppResult.Success<List<VideoSummary>>>(h.api.videoRelated("BV1EMPTY")).value.isEmpty())
+        h.close()
+    }
 
     @Test
     fun `concurrent missing wbi key requests share a single nav refresh`() = runTest {

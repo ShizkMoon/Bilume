@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.bilume.core.common.AppResult
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.search.SearchRepository
 import app.bilume.core.model.SearchItem
@@ -21,7 +22,7 @@ import kotlinx.coroutines.launch
 /**
  * 搜索页状态机。
  *
- * - 输入变化后 300ms 去抖，只从本地历史计算建议，不额外请求网络；
+ * - 输入变化后 300ms 去抖，先展示本地历史建议，再请求远程联想并合并，失败或空结果静默保留本地；
  * - 提交后按 Tab（综合/视频/用户）懒创建分页器，切换 Tab 复用已创建分页器；
  * - 新关键词取消旧关键词作用域与分页收集，丢弃过期结果；
  * - 历史只订阅数据源的 Flow，不在 composition 读取。
@@ -36,6 +37,7 @@ class SearchViewModel internal constructor(
 
     private var debounceJob: Job? = null
     private var suggestionActive: Boolean = false
+    private var remoteSuggestions: List<String> = emptyList()
     private var keywordScope: CoroutineScope? = null
     private var keywordJob: Job? = null
     private var keyword: String = ""
@@ -51,7 +53,7 @@ class SearchViewModel internal constructor(
                     state.copy(
                         history = trimmed,
                         suggestions = if (suggestionActive) {
-                            filterSuggestions(trimmed, state.query)
+                            mergeSuggestions(remoteSuggestions, trimmed, state.query)
                         } else {
                             state.suggestions
                         },
@@ -69,6 +71,7 @@ class SearchViewModel internal constructor(
         debounceJob?.cancel()
         debounceJob = null
         suggestionActive = false
+        remoteSuggestions = emptyList()
         val previous = _uiState.value
         _uiState.update { it.copy(query = value, suggestions = emptyList()) }
         if (value.isBlank()) {
@@ -79,11 +82,18 @@ class SearchViewModel internal constructor(
         }
         debounceJob = viewModelScope.launch {
             delay(DEBOUNCE_MS)
+            if (_uiState.value.query != value) return@launch
             suggestionActive = true
-            val current = _uiState.value
-            if (current.query == value) {
-                _uiState.update {
-                    it.copy(suggestions = filterSuggestions(it.history, it.query))
+            publishSuggestions()
+            when (val result = dataSource.suggestions(value.trim())) {
+                is AppResult.Success -> {
+                    if (!suggestionActive || _uiState.value.query != value) return@launch
+                    remoteSuggestions = result.value
+                    publishSuggestions()
+                }
+                is AppResult.Failure -> {
+                    if (!suggestionActive || _uiState.value.query != value) return@launch
+                    publishSuggestions()
                 }
             }
         }
@@ -98,6 +108,7 @@ class SearchViewModel internal constructor(
         debounceJob?.cancel()
         debounceJob = null
         suggestionActive = false
+        remoteSuggestions = emptyList()
         clearResults()
         _uiState.update {
             it.copy(query = "", suggestions = emptyList())
@@ -173,6 +184,7 @@ class SearchViewModel internal constructor(
         debounceJob?.cancel()
         debounceJob = null
         suggestionActive = false
+        remoteSuggestions = emptyList()
 
         cancelPagerBinding()
         keywordJob?.cancel()
@@ -302,6 +314,37 @@ class SearchViewModel internal constructor(
             }
         }
         return mapped
+    }
+
+    private fun publishSuggestions() {
+        _uiState.update { state ->
+            if (!suggestionActive) {
+                state
+            } else {
+                state.copy(suggestions = mergeSuggestions(remoteSuggestions, state.history, state.query))
+            }
+        }
+    }
+
+    private fun mergeSuggestions(
+        remote: List<String>,
+        history: List<String>,
+        rawQuery: String,
+    ): List<String> {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return emptyList()
+        val local = filterSuggestions(history, query)
+        val seen = HashSet<String>()
+        val merged = ArrayList<String>(MAX_SUGGESTIONS)
+        for (candidate in remote.asSequence() + local.asSequence()) {
+            val value = candidate.trim()
+            if (value.isEmpty()) continue
+            if (seen.add(value.lowercase())) {
+                merged += value
+                if (merged.size >= MAX_SUGGESTIONS) break
+            }
+        }
+        return merged
     }
 
     private fun filterSuggestions(history: List<String>, rawQuery: String): List<String> {

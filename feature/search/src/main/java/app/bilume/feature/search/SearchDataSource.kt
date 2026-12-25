@@ -1,5 +1,6 @@
 package app.bilume.feature.search
 
+import app.bilume.core.common.AppResult
 import app.bilume.core.common.CursorPager
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.search.SearchRepository
@@ -25,6 +26,8 @@ internal interface SearchDataSource {
     ): SearchPager
 
     suspend fun addHistory(query: String)
+
+    suspend fun suggestions(query: String): AppResult<List<String>>
 
     suspend fun deleteHistory(query: String)
 
@@ -67,6 +70,8 @@ internal class RepositorySearchDataSource(
     override suspend fun addHistory(query: String) {
         repository.addHistory(query)
     }
+
+    override suspend fun suggestions(query: String): AppResult<List<String>> = repository.suggestions(query)
 
     override suspend fun deleteHistory(query: String) {
         repository.deleteHistory(query)

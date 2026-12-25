@@ -274,9 +274,12 @@ class FakeDetailSource(
     var handler: suspend (String, Boolean) -> AppResult<VideoDetail> = { bvid, _ ->
         AppResult.Success(testDetail(bvid = bvid))
     },
+    var relatedHandler: suspend (String, Boolean) -> AppResult<List<VideoSummary>> = { _, _ ->
+        AppResult.Success(emptyList())
+    },
 ) : VideoDetailSource {
     val detailCalls = mutableListOf<Pair<String, Boolean>>()
-    val relatedCalls = mutableListOf<String>()
+    val relatedCalls = mutableListOf<Pair<String, Boolean>>()
 
     override suspend fun detail(bvid: String, forceRefresh: Boolean): AppResult<VideoDetail> {
         detailCalls += bvid to forceRefresh
@@ -284,8 +287,8 @@ class FakeDetailSource(
     }
 
     override suspend fun related(bvid: String, forceRefresh: Boolean): AppResult<List<VideoSummary>> {
-        relatedCalls += bvid
-        return AppResult.Success(emptyList())
+        relatedCalls += bvid to forceRefresh
+        return relatedHandler(bvid, forceRefresh)
     }
 }
 

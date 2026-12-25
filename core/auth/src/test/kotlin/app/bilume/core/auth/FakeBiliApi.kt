@@ -285,6 +285,12 @@ internal class FakeBiliApi : BiliApi {
     override suspend fun search(keyword: String, type: SearchType, page: Int): AppResult<SearchResult> =
         notConfigured("search")
 
+    override suspend fun videoRelated(bvid: String): AppResult<List<VideoSummary>> =
+        notConfigured("videoRelated")
+
+    override suspend fun searchSuggest(keyword: String): AppResult<List<String>> =
+        notConfigured("searchSuggest")
+
     override suspend fun dynamicFeed(offset: String?): AppResult<DynamicPage> = notConfigured("dynamicFeed")
 
     override suspend fun comments(oid: Long, cursor: String?, sort: CommentSort): AppResult<CommentPage> =

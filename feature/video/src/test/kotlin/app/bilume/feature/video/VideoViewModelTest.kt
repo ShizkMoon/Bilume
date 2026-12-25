@@ -224,15 +224,9 @@ class VideoViewModelTest {
     fun `refreshRelated updates related without restarting playback`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
         val next = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "下一个")
-        var detailCalls = 0
-        h.detailSource.handler = { bvid, _ ->
-            detailCalls++
-            AppResult.Success(
-                testDetail(
-                    bvid = bvid,
-                    related = if (detailCalls > 1) listOf(next) else emptyList(),
-                ),
-            )
+        h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
+        h.detailSource.relatedHandler = { _, force ->
+            AppResult.Success(if (force) listOf(next) else emptyList())
         }
         val vm = createViewModel(h)
         advanceUntilIdle()
@@ -245,13 +239,17 @@ class VideoViewModelTest {
         val pauseCallsBefore = h.engine.pauseCalls
         val seekCallsBefore = h.engine.seekCalls.toList()
         assertTrue(vm.uiState.value.related.isEmpty())
+        assertEquals(listOf("BV1test00001" to false), h.detailSource.relatedCalls)
 
         vm.refreshRelated()
         advanceUntilIdle()
 
         assertEquals(listOf(next), vm.uiState.value.related)
-        assertEquals(2, h.detailSource.detailCalls.size)
-        assertTrue(h.detailSource.detailCalls[1].second)
+        assertEquals(1, h.detailSource.detailCalls.size)
+        assertEquals(
+            listOf("BV1test00001" to false, "BV1test00001" to true),
+            h.detailSource.relatedCalls,
+        )
         assertEquals(loadedBefore, h.engine.loaded)
         assertEquals(pauseCallsBefore, h.engine.pauseCalls)
         assertEquals(seekCallsBefore, h.engine.seekCalls)
@@ -263,11 +261,15 @@ class VideoViewModelTest {
     @Test
     fun `refreshRelated failure emits message and keeps current detail`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
-        h.detailSource.handler = { bvid, force ->
+        val old = VideoSummary(bvid = "BV1old000001", aid = 190L, cid = 0L, title = "旧推荐")
+        h.detailSource.handler = { bvid, _ ->
+            AppResult.Success(testDetail(bvid = bvid, related = listOf(old)))
+        }
+        h.detailSource.relatedHandler = { bvid, force ->
             if (force) {
                 AppResult.Failure(AppError.NetworkUnavailable)
             } else {
-                AppResult.Success(testDetail(bvid = bvid))
+                AppResult.Success(listOf(old))
             }
         }
         val vm = createViewModel(h)
@@ -277,13 +279,19 @@ class VideoViewModelTest {
         h.engine.emitReady()
         advanceUntilIdle()
         val loadedBefore = h.engine.loaded.toList()
+        assertEquals(listOf(old), vm.uiState.value.related)
 
         vm.refreshRelated()
         advanceUntilIdle()
 
         assertNotNull(vm.uiState.value.detail)
         assertNull(vm.uiState.value.detailError)
-        assertTrue(vm.uiState.value.related.isEmpty())
+        assertEquals(listOf(old), vm.uiState.value.related)
+        assertEquals(1, h.detailSource.detailCalls.size)
+        assertEquals(
+            listOf("BV1test00001" to false, "BV1test00001" to true),
+            h.detailSource.relatedCalls,
+        )
         assertEquals(loadedBefore, h.engine.loaded)
         assertTrue(events.contains(VideoEvent.Message("刷新失败：网络不可用")))
         collector.cancel()
@@ -709,13 +717,15 @@ class VideoViewModelTest {
     fun `ended auto next loads related video when enabled`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
         val related = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "下一个")
-        h.detailSource.handler = { bvid, _ ->
-            AppResult.Success(testDetail(bvid = bvid, related = if (bvid == "BV1test00001") listOf(related) else emptyList()))
+        h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
+        h.detailSource.relatedHandler = { bvid, _ ->
+            AppResult.Success(if (bvid == "BV1test00001") listOf(related) else emptyList())
         }
-        createViewModel(h)
+        val vm = createViewModel(h)
         advanceUntilIdle()
         h.engine.emitReady()
         advanceUntilIdle()
+        assertEquals(listOf(related), vm.uiState.value.related)
 
         h.engine.emitEnded()
         advanceUntilIdle()
@@ -732,13 +742,13 @@ class VideoViewModelTest {
             settings = FakeSettingsRepository(AppPreferences(playback = PlaybackPreferences(autoNext = false))),
         )
         val related = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "下一个")
-        h.detailSource.handler = { bvid, _ ->
-            AppResult.Success(testDetail(bvid = bvid, related = listOf(related)))
-        }
-        createViewModel(h)
+        h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
+        h.detailSource.relatedHandler = { _, _ -> AppResult.Success(listOf(related)) }
+        val vm = createViewModel(h)
         advanceUntilIdle()
         h.engine.emitReady()
         advanceUntilIdle()
+        assertEquals(listOf(related), vm.uiState.value.related)
 
         h.engine.emitEnded()
         advanceUntilIdle()
@@ -810,31 +820,135 @@ class VideoViewModelTest {
     fun `related videos are deduplicated by bvid on load and refresh`() = runTest(mainRule.dispatcher) {
         val first = VideoSummary(bvid = "BV1dup000001", aid = 201L, cid = 0L, title = "第一个")
         val second = VideoSummary(bvid = "BV1dup000002", aid = 202L, cid = 0L, title = "第二个")
+        val self = VideoSummary(bvid = "BV1test00001", aid = 100L, cid = 1001L, title = "当前")
+        val blank = VideoSummary(bvid = "  ", aid = 203L, cid = 0L, title = "空")
         val h = VideoTestHarness()
-        h.detailSource.handler = { bvid, _ ->
-            AppResult.Success(
-                testDetail(
-                    bvid = bvid,
-                    related = if (bvid == "BV1test00001") listOf(first, first, second, first) else emptyList(),
-                ),
-            )
+        h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
+        h.detailSource.relatedHandler = { _, force ->
+            if (force) {
+                AppResult.Success(listOf(second, first, second))
+            } else {
+                AppResult.Success(listOf(first, first, self, blank, second, first))
+            }
         }
         val vm = createViewModel(h)
         advanceUntilIdle()
 
         assertEquals(listOf("BV1dup000001", "BV1dup000002"), vm.uiState.value.related.map { it.bvid })
+        assertEquals(1, h.detailSource.detailCalls.size)
+        assertEquals(listOf("BV1test00001" to false), h.detailSource.relatedCalls)
 
-        h.detailSource.handler = { bvid, _ ->
-            AppResult.Success(
-                testDetail(
-                    bvid = bvid,
-                    related = listOf(second, first, second),
-                ),
-            )
-        }
         vm.refreshRelated()
         advanceUntilIdle()
         assertEquals(listOf("BV1dup000002", "BV1dup000001"), vm.uiState.value.related.map { it.bvid })
+        assertEquals(1, h.detailSource.detailCalls.size)
+        assertEquals(
+            listOf("BV1test00001" to false, "BV1test00001" to true),
+            h.detailSource.relatedCalls,
+        )
+    }
+
+    @Test
+    fun `related loads asynchronously after detail and does not block playback`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val later = VideoSummary(bvid = "BV1later0001", aid = 300L, cid = 0L, title = "稍后返回")
+        val relatedStarted = CompletableDeferred<Unit>()
+        val relatedGate = CompletableDeferred<AppResult<List<VideoSummary>>>()
+        h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
+        h.detailSource.relatedHandler = { _, _ ->
+            relatedStarted.complete(Unit)
+            relatedGate.await()
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.detail)
+        assertEquals(1, h.engine.loaded.size)
+        assertTrue(relatedStarted.isCompleted)
+        assertTrue(vm.uiState.value.related.isEmpty())
+        assertEquals(listOf("BV1test00001" to false), h.detailSource.relatedCalls)
+
+        relatedGate.complete(AppResult.Success(listOf(later)))
+        advanceUntilIdle()
+
+        assertEquals(listOf(later), vm.uiState.value.related)
+        assertEquals(1, h.detailSource.detailCalls.size)
+        assertEquals(1, h.engine.loaded.size)
+    }
+
+    @Test
+    fun `related failure is silent and keeps initial related list`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val old = VideoSummary(bvid = "BV1old000001", aid = 190L, cid = 0L, title = "旧推荐")
+        h.detailSource.handler = { bvid, _ ->
+            AppResult.Success(testDetail(bvid = bvid, related = listOf(old)))
+        }
+        h.detailSource.relatedHandler = { _, _ ->
+            AppResult.Failure(AppError.NetworkUnavailable)
+        }
+        val vm = createViewModel(h)
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.detail)
+        assertNull(vm.uiState.value.detailError)
+        assertEquals(listOf(old), vm.uiState.value.related)
+        assertEquals(1, h.engine.loaded.size)
+        assertEquals(listOf("BV1test00001" to false), h.detailSource.relatedCalls)
+        assertTrue(events.none { it is VideoEvent.Message })
+        collector.cancel()
+    }
+
+    @Test
+    fun `detail failure does not request related`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        h.detailSource.handler = { _, _ -> AppResult.Failure(AppError.NetworkUnavailable) }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.detail)
+        assertNotNull(vm.uiState.value.detailError)
+        assertTrue(h.detailSource.relatedCalls.isEmpty())
+        assertTrue(h.engine.loaded.isEmpty())
+    }
+
+    @Test
+    fun `switching video cancels old related request and ignores stale response`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val oldRelated = VideoSummary(bvid = "BV1old000001", aid = 190L, cid = 0L, title = "旧视频推荐")
+        val newRelated = VideoSummary(bvid = "BV1new000001", aid = 210L, cid = 0L, title = "新视频推荐")
+        var oldCancelled = false
+        h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
+        h.detailSource.relatedHandler = { bvid, _ ->
+            if (bvid == "BV1test00001") {
+                try {
+                    CompletableDeferred<Unit>().await()
+                    AppResult.Success(listOf(oldRelated))
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    oldCancelled = true
+                    AppResult.Success(listOf(oldRelated))
+                }
+            } else {
+                AppResult.Success(listOf(newRelated))
+            }
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        assertEquals(listOf("BV1test00001" to false), h.detailSource.relatedCalls)
+
+        vm.openVideo("BV1other0001")
+        advanceUntilIdle()
+
+        assertTrue(oldCancelled)
+        assertEquals("BV1other0001", vm.uiState.value.bvid)
+        assertEquals(listOf(newRelated), vm.uiState.value.related)
+        assertEquals(2, h.detailSource.detailCalls.size)
+        assertEquals(
+            listOf("BV1test00001" to false, "BV1other0001" to false),
+            h.detailSource.relatedCalls,
+        )
+        assertEquals(2, h.engine.loaded.size)
     }
 
     @Test
