@@ -26,53 +26,59 @@ class BiliCookieJar(
     }
     private var cookies: List<StoredCookie>
     private var nextExpiryMs: Long = Long.MAX_VALUE
+    private var observedVersion: Long
 
     init {
-        val loaded = store.readAll()
-        val sanitized = sanitize(loaded)
+        val now = nowMs()
+        val snapshot = store.snapshot()
+        val sanitized = sanitize(snapshot.cookies, now)
         cookies = sanitized
         nextExpiryMs = nextExpiry(sanitized)
-        if (sanitized != loaded) store.writeAllDeferred(sanitized)
+        observedVersion = snapshot.version
+        if (sanitized != snapshot.cookies) {
+            val rewritten = store.updateDeferred { current ->
+                if (current == snapshot.cookies) sanitized else current
+            }
+            applySnapshotLocked(rewritten, now)
+        }
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         if (cookies.isEmpty()) return
         if (!isAllowedHost(url.host)) return
         synchronized(lock) {
-            val now = nowMs()
-            val merged = this.cookies.toMutableList()
-            var changed = false
-            for (cookie in cookies) {
-                val domain = normalizeDomain(cookie.domain)
-                if (!isAllowedHost(domain)) continue
-                if (!domainMatches(url.host, domain, cookie.hostOnly)) continue
-                val path = cookie.path.ifBlank { "/" }
-                val stored = StoredCookie(
-                    name = cookie.name,
-                    value = cookie.value,
-                    domain = domain,
-                    path = path,
-                    expiresAtEpochMs = if (cookie.persistent) cookie.expiresAt else null,
-                    hostOnly = cookie.hostOnly,
-                    secure = cookie.secure,
-                    httpOnly = cookie.httpOnly,
-                )
-                val existing = merged.firstOrNull { sameIdentity(it, stored) }
-                if (existing != null) merged.removeAll { sameIdentity(it, stored) }
-                if (!stored.isExpired(now)) {
-                    merged.add(stored)
-                    if (existing != stored) changed = true
-                } else if (existing != null) {
-                    changed = true
+            syncFromStoreLocked()
+            val snapshot = store.updateDeferred { current ->
+                val now = nowMs()
+                val merged = sanitize(current, now).toMutableList()
+                for (cookie in cookies) {
+                    val domain = normalizeDomain(cookie.domain)
+                    if (!isAllowedHost(domain)) continue
+                    if (!domainMatches(url.host, domain, cookie.hostOnly)) continue
+                    val path = cookie.path.ifBlank { "/" }
+                    val stored = StoredCookie(
+                        name = cookie.name,
+                        value = cookie.value,
+                        domain = domain,
+                        path = path,
+                        expiresAtEpochMs = if (cookie.persistent) cookie.expiresAt else null,
+                        hostOnly = cookie.hostOnly,
+                        secure = cookie.secure,
+                        httpOnly = cookie.httpOnly,
+                    )
+                    merged.removeAll { sameIdentity(it, stored) }
+                    if (!stored.isExpired(now)) merged.add(stored)
                 }
+                merged.filterNot { it.isExpired(now) }
             }
-            if (changed) commitLocked(merged, now)
+            applySnapshotLocked(snapshot)
         }
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
         if (!isAllowedHost(url.host)) return emptyList()
         synchronized(lock) {
+            syncFromStoreLocked()
             val now = nowMs()
             if (now >= nextExpiryMs) purgeExpiredLocked(now)
             val key = RequestKey(
@@ -103,15 +109,17 @@ class BiliCookieJar(
         )
         if (!isAllowedHost(normalized.domain)) return
         synchronized(lock) {
-            val now = nowMs()
-            val merged = cookies.toMutableList()
-            val existing = merged.firstOrNull { sameIdentity(it, normalized) }
-            merged.removeAll { sameIdentity(it, normalized) }
-            if (!normalized.isExpired(now)) {
-                merged.add(normalized)
+            syncFromStoreLocked()
+            val snapshot = store.updateDeferred { current ->
+                val now = nowMs()
+                val merged = sanitize(current, now).toMutableList()
+                merged.removeAll { sameIdentity(it, normalized) }
+                if (!normalized.isExpired(now)) {
+                    merged.add(normalized)
+                }
+                merged.filterNot { it.isExpired(now) }
             }
-            val changed = existing != normalized && (existing != null || !normalized.isExpired(now))
-            if (changed) commitLocked(merged, now)
+            applySnapshotLocked(snapshot)
         }
     }
 
@@ -120,6 +128,7 @@ class BiliCookieJar(
      */
     fun cookieValue(name: String): String? {
         synchronized(lock) {
+            syncFromStoreLocked()
             val now = nowMs()
             if (now >= nextExpiryMs) purgeExpiredLocked(now)
             return cookies.lastOrNull { it.name == name }?.value
@@ -127,6 +136,7 @@ class BiliCookieJar(
     }
 
     fun all(): List<StoredCookie> = synchronized(lock) {
+        syncFromStoreLocked()
         val now = nowMs()
         if (now >= nextExpiryMs) purgeExpiredLocked(now)
         cookies.toList()
@@ -134,10 +144,8 @@ class BiliCookieJar(
 
     fun clear() {
         synchronized(lock) {
-            cookies = emptyList()
-            nextExpiryMs = Long.MAX_VALUE
-            requestCache.clear()
-            store.writeAllDeferred(emptyList())
+            store.writeAll(emptyList())
+            applySnapshotLocked(store.snapshot())
         }
     }
 
@@ -146,29 +154,43 @@ class BiliCookieJar(
         store.flush()
     }
 
+    private fun syncFromStoreLocked() {
+        val snapshot = store.snapshot()
+        if (snapshot.version == observedVersion) return
+        val now = nowMs()
+        val sanitized = sanitize(snapshot.cookies, now)
+        if (sanitized == snapshot.cookies) {
+            applySnapshotLocked(snapshot, now)
+            return
+        }
+        val rewritten = store.updateDeferred { current ->
+            if (current == snapshot.cookies) sanitized else current
+        }
+        applySnapshotLocked(rewritten, now)
+    }
+
+    private fun applySnapshotLocked(snapshot: CookieStoreSnapshot, now: Long = nowMs()) {
+        val sanitized = sanitize(snapshot.cookies, now)
+        val changed = snapshot.version != observedVersion || sanitized != cookies
+        cookies = sanitized
+        nextExpiryMs = nextExpiry(sanitized)
+        observedVersion = snapshot.version
+        if (changed) requestCache.clear()
+    }
+
     private fun purgeExpiredLocked(now: Long) {
-        val valid = cookies.filterNot { it.isExpired(now) }
-        if (valid.size == cookies.size) {
+        if (cookies.none { it.isExpired(now) }) {
             nextExpiryMs = nextExpiry(cookies)
             return
         }
-        cookies = valid
-        nextExpiryMs = nextExpiry(valid)
-        requestCache.clear()
-        store.writeAllDeferred(valid)
+        val snapshot = store.updateDeferred { current ->
+            current.filterNot { it.isExpired(now) }
+        }
+        applySnapshotLocked(snapshot, now)
     }
 
-    private fun commitLocked(merged: List<StoredCookie>, now: Long) {
-        val valid = merged.filterNot { it.isExpired(now) }
-        cookies = valid
-        nextExpiryMs = nextExpiry(valid)
-        requestCache.clear()
-        store.writeAllDeferred(valid)
-    }
-
-    private fun sanitize(loaded: List<StoredCookie>): List<StoredCookie> {
-        val now = nowMs()
-        return loaded.mapNotNull { cookie ->
+    private fun sanitize(loaded: List<StoredCookie>, now: Long): List<StoredCookie> =
+        loaded.mapNotNull { cookie ->
             val domain = normalizeDomain(cookie.domain)
             if (!isAllowedHost(domain) || cookie.isExpired(now)) {
                 null
@@ -176,7 +198,6 @@ class BiliCookieJar(
                 cookie.copy(domain = domain, path = cookie.path.ifBlank { "/" })
             }
         }
-    }
 
     private fun nextExpiry(cookies: List<StoredCookie>): Long =
         cookies.minOfOrNull { it.expiresAtEpochMs ?: Long.MAX_VALUE } ?: Long.MAX_VALUE

@@ -2,9 +2,6 @@ package app.bilume.theme
 
 import android.content.Context
 import android.content.res.Configuration
-import android.os.Build
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.toArgb
 import app.bilume.core.designsystem.BilumeColors
 import app.bilume.core.designsystem.BilumeContrast
@@ -21,6 +18,9 @@ internal object LaunchAppearance {
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_DYNAMIC_COLOR = "dynamic_color"
     private const val KEY_CONTRAST = "contrast"
+
+    /** 首帧后从启动品牌底色过渡到动态主题底色的时长。 */
+    const val BACKGROUND_TRANSITION_MS = 240
 
     private const val MODE_SYSTEM = "System"
     private const val MODE_LIGHT = "Light"
@@ -70,17 +70,17 @@ internal object LaunchAppearance {
     fun isDark(context: Context, state: BilumeAppThemeState): Boolean =
         state.darkTheme ?: isSystemNight(context)
 
-    /** 与 BilumeAppTheme 使用的 Material 配色一致，返回首帧背景色。 */
-    fun resolveBackgroundColor(context: Context, state: BilumeAppThemeState): Int {
-        val dark = isDark(context, state)
-        val scheme = if (state.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else if (dark) {
-            BilumeColors.darkScheme(state.contrast)
-        } else {
-            BilumeColors.lightScheme(state.contrast)
-        }
-        return scheme.background.toArgb()
+    /** 启动阶段背景固定使用品牌浅/深底色，与 Splash 资源色一致；动态取色在首帧后才平滑介入。 */
+    fun resolveBackgroundColor(context: Context, state: BilumeAppThemeState): Int =
+        brandBackgroundColor(isDark(context, state), state.contrast)
+
+    internal fun brandBackgroundColor(
+        dark: Boolean,
+        contrast: BilumeContrast = BilumeContrast.Standard,
+    ): Int = if (dark) {
+        BilumeColors.darkScheme(contrast).background.toArgb()
+    } else {
+        BilumeColors.lightScheme(contrast).background.toArgb()
     }
 
     private fun isSystemNight(context: Context): Boolean =

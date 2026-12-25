@@ -569,6 +569,32 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `switching page resets first frame token and ignores stale ready until new item emits`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        h.engine.emitReady(videoWidth = 1920, videoHeight = 1080)
+        advanceUntilIdle()
+        assertTrue(isFirstFrameSeen(vm.uiState.value.playbackToken, vm.uiState.value.firstFrameReadyToken))
+        val firstToken = vm.uiState.value.playbackToken
+
+        val page2 = testDetail().pages[1]
+        vm.selectPage(page2)
+        // selectPage 同帧切换 cid/token：旧 Ready 不能为新项确认首帧。
+        assertEquals(page2.cid, vm.uiState.value.selectedCid)
+        assertTrue(vm.uiState.value.playbackToken > firstToken)
+        assertFalse(isFirstFrameSeen(vm.uiState.value.playbackToken, vm.uiState.value.firstFrameReadyToken))
+
+        advanceUntilIdle()
+        assertEquals(PlayerState.Preparing, vm.playerState.value)
+        assertFalse(isFirstFrameSeen(vm.uiState.value.playbackToken, vm.uiState.value.firstFrameReadyToken))
+
+        h.engine.emitReady(videoWidth = 1920, videoHeight = 1080)
+        advanceUntilIdle()
+        assertTrue(isFirstFrameSeen(vm.uiState.value.playbackToken, vm.uiState.value.firstFrameReadyToken))
+    }
+
+    @Test
     fun `resume restores stored progress except short or near end`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
         h.history.storedProgress = 120_000L

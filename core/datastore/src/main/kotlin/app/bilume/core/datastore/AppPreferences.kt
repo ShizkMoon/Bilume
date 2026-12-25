@@ -58,7 +58,7 @@ data class PlaybackPreferences(
     val autoplay: Boolean = true,
     val autoNext: Boolean = true,
     /** 离开播放页进入后台时自动进入画中画。 */
-    val pipAutoEnter: Boolean = false,
+    val pipAutoEnter: Boolean = true,
     /** 播放器手势总开关（VID-07）。 */
     val gesturesEnabled: Boolean = true,
     /** 记住倍速：离开播放页后保留最近一次倍速。 */

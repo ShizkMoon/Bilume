@@ -6,16 +6,31 @@ import app.bilume.core.datastore.VideoQuality
 import app.bilume.core.navigation.VideoRoute
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.ResolvedPlayback
+import app.bilume.core.offline.BackendDownload
+import app.bilume.core.offline.BackendSnapshot
+import app.bilume.core.offline.DownloadBackend
+import app.bilume.core.offline.DownloadMetadata
 import app.bilume.core.offline.DownloadRecord
+import app.bilume.core.offline.DownloadRecordStore
 import app.bilume.core.offline.DownloadStatus
+import app.bilume.core.offline.DownloadTransferRequest
 import app.bilume.core.offline.DownloadUiState
 import app.bilume.core.offline.EnqueueOutcome
+import app.bilume.core.offline.OfflineDownloadRepository
 import app.bilume.core.offline.OfflineDownloadRequest
 import app.bilume.core.offline.OfflineDownloads
 import app.bilume.core.offline.OfflinePlaybackEntry
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -37,6 +52,8 @@ class VideoDownloadTest {
         var pauseResult: AppResult<Unit> = AppResult.Success(Unit)
         val actions = mutableListOf<String>()
         var refreshCalls = 0
+        var refreshGate: CompletableDeferred<Unit>? = null
+        var refreshStarted = false
 
         override suspend fun enqueue(request: OfflineDownloadRequest): EnqueueOutcome {
             enqueued += request
@@ -65,6 +82,8 @@ class VideoDownloadTest {
 
         override suspend fun refresh() {
             refreshCalls++
+            refreshStarted = true
+            refreshGate?.await()
         }
 
         override suspend fun usageBytes(): Long = 0L
@@ -234,5 +253,120 @@ class VideoDownloadTest {
             PlayableMedia.Offline(record.id, record.requestUri, record.mimeType),
             harness.engine.loaded.single().media,
         )
+    }
+
+    @Test
+    fun `detail network failure cold starts lazy offline repository before matching completed download`() = runTest(mainRule.dispatcher) {
+        val root = Files.createTempDirectory("bilume-offline-cold-start").toFile()
+        try {
+            val meta = DownloadMetadata(
+                id = "BV1test00001_1001_80",
+                bvid = "BV1test00001",
+                cid = 1001L,
+                qn = 80,
+                title = "测试视频",
+                coverUrl = "",
+                upName = "测试UP",
+                page = 1,
+                pageTitle = "第一集",
+                durationMs = 600_000L,
+                estimatedBytes = 1_000_000L,
+                requestUri = "file:///offline/video.mp4",
+                mimeType = "video/mp4",
+                manifestPath = null,
+                createdAtMs = 1L,
+            )
+            val recordStore = DownloadRecordStore(File(root, "records.json"))
+            assertTrue(recordStore.write(listOf(meta)))
+            val backend = object : DownloadBackend {
+                override val events = emptyFlow<Unit>()
+                override suspend fun initialize() = Unit
+                override suspend fun snapshot(): BackendSnapshot = BackendSnapshot(
+                    downloads = listOf(
+                        BackendDownload(
+                            id = meta.id,
+                            state = MEDIA3_STATE_COMPLETED,
+                            stopReason = 0,
+                            failureReason = 0,
+                            downloadedBytes = 1_000_000L,
+                            contentLength = 1_000_000L,
+                            percent = 100f,
+                            updateTimeMs = 2L,
+                        ),
+                    ),
+                    waitingForRequirements = false,
+                )
+                override suspend fun add(request: DownloadTransferRequest) = Unit
+                override suspend fun remove(id: String) = Unit
+                override suspend fun setStopReason(id: String, reason: Int) = Unit
+                override suspend fun resumeAll() = Unit
+                override suspend fun setWifiOnly(wifiOnly: Boolean) = Unit
+            }
+            val repoScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+            val repository = OfflineDownloadRepository(
+                backend = backend,
+                recordStore = recordStore,
+                manifestDir = File(root, "manifests"),
+                offlineDir = File(root, "offline"),
+                settingsRepository = null,
+                playUrlResolver = { _, _, _ -> AppResult.Failure(AppError.Timeout) },
+                scope = repoScope,
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+            )
+            // 懒仓库尚未初始化，state.records 为空；resolveOfflineDetail 必须先触发加载再匹配。
+            assertTrue(repository.state.value.records.isEmpty())
+
+            val harness = VideoTestHarness(offlineDownloads = repository)
+            harness.detailSource.handler = { _, _ ->
+                AppResult.Failure(AppError.Unknown(IllegalStateException("网络不可用")))
+            }
+            harness.resolver.handler = { request ->
+                AppResult.Success(
+                    ResolvedPlayback(
+                        media = PlayableMedia.Offline(meta.id, meta.requestUri, meta.mimeType),
+                        durationMs = meta.durationMs,
+                    ),
+                )
+            }
+            val viewModel = VideoViewModel(VideoRoute("BV1test00001", cid = 1001L), harness.dependencies, mainRule.dispatcher)
+            try {
+                advanceUntilIdle()
+
+                val state = viewModel.uiState.value
+                assertEquals("测试视频", state.detail?.title)
+                assertEquals(1001L, state.detail?.cid)
+                assertEquals(null, state.detailError)
+                assertEquals(1001L, harness.resolver.requests.single().cid)
+                assertEquals(PlayableMedia.Offline(meta.id, meta.requestUri, meta.mimeType), harness.engine.loaded.single().media)
+                assertEquals(1, repository.state.value.records.size)
+            } finally {
+                repoScope.cancel()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `detail network failure bounds cold start offline refresh`() = runTest(mainRule.dispatcher) {
+        val downloads = FakeOfflineDownloads()
+        downloads.refreshGate = CompletableDeferred()
+        val harness = VideoTestHarness(offlineDownloads = downloads)
+        harness.detailSource.handler = { _, _ ->
+            AppResult.Failure(AppError.Unknown(IllegalStateException("网络不可用")))
+        }
+        val viewModel = VideoViewModel(VideoRoute("BV1test00001", cid = 1001L), harness.dependencies, mainRule.dispatcher)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(downloads.refreshStarted)
+        assertEquals(false, state.detailLoading)
+        assertEquals(null, state.detail)
+        assertTrue(state.detailError != null)
+    }
+
+    private companion object {
+        // 与 androidx.media3.exoplayer.offline.Download.STATE_COMPLETED 一致。
+        const val MEDIA3_STATE_COMPLETED = 3
     }
 }

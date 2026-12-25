@@ -221,6 +221,33 @@ class BiliCookieJarTest {
     }
 
     @Test
+    fun `external store clear invalidates jar cache and stops sending old cookies`() {
+        val store = InMemoryCookieStore()
+        val jar = BiliCookieJar(store, nowMs = { now })
+        jar.saveFromResponse(apiUrl, listOf(cookie("SESSDATA", "sess")))
+        assertEquals(listOf("SESSDATA"), jar.loadForRequest(apiUrl).map { it.name })
+
+        // 模拟登出写入空 Cookie。
+        store.writeAll(emptyList())
+
+        assertTrue(jar.loadForRequest(apiUrl).isEmpty())
+        assertTrue(jar.all().isEmpty())
+        assertNull(jar.cookieValue("SESSDATA"))
+    }
+
+    @Test
+    fun `external store write from startup migration is visible before next request`() {
+        val store = InMemoryCookieStore()
+        val jar = BiliCookieJar(store, nowMs = { now })
+        assertTrue(jar.loadForRequest(apiUrl).isEmpty())
+
+        store.writeAll(listOf(StoredCookie(name = "SESSDATA", value = "migrated", domain = "bilibili.com")))
+
+        assertEquals(listOf("SESSDATA"), jar.loadForRequest(apiUrl).map { it.name })
+        assertEquals("migrated", jar.cookieValue("SESSDATA"))
+    }
+
+    @Test
     fun `cookie mutations use deferred writes and flush delegates to store`() {
         val store = RecordingCookieStore()
         val jar = BiliCookieJar(store, nowMs = { now })

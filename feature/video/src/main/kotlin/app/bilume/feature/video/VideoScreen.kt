@@ -221,18 +221,22 @@ fun VideoScreen(
 
     val buildPipParams: (Boolean) -> PictureInPictureParams = { autoEnter ->
         val ready = viewModel.playerState.value as? PlayerState.Ready
-        val aspect = VideoPipPolicy.aspectRatio(
+        val params = VideoPipPolicy.params(
             videoWidth = ready?.videoWidth ?: 0,
             videoHeight = ready?.videoHeight ?: 0,
+            sourceRectHint = playerBounds,
+            autoEnter = autoEnter,
+            sdkInt = Build.VERSION.SDK_INT,
         )
         PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(aspect.width, aspect.height))
+            .setAspectRatio(Rational(params.aspect.width, params.aspect.height))
             .apply {
-                VideoPipPolicy.sourceRectHint(playerBounds)?.let { rect ->
+                params.sourceRect?.let { rect ->
                     setSourceRectHint(android.graphics.Rect(rect.left, rect.top, rect.right, rect.bottom))
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setAutoEnterEnabled(autoEnter)
+                val auto = params.autoEnter
+                if (auto != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setAutoEnterEnabled(auto)
                 }
             }
             .build()
@@ -257,6 +261,7 @@ fun VideoScreen(
         activity = activity,
         inPip = inPip,
         isActive = isActive,
+        sourceRectHint = VideoPipPolicy.sourceRectHint(playerBounds),
         buildParams = buildPipParams,
     )
 
@@ -894,6 +899,7 @@ private fun VideoPipAutoEnterEffect(
     activity: Activity?,
     inPip: Boolean,
     isActive: Boolean,
+    sourceRectHint: VideoPipRect?,
     buildParams: (Boolean) -> PictureInPictureParams,
 ) {
     val component = activity as? ComponentActivity ?: return
@@ -926,7 +932,8 @@ private fun VideoPipAutoEnterEffect(
         sdkInt = Build.VERSION.SDK_INT,
     )
     val latestBuildParams by rememberUpdatedState(buildParams)
-    DisposableEffect(component, enabled, state.videoWidth, state.videoHeight) {
+    val effectiveSourceRect = remember(sourceRectHint) { VideoPipPolicy.sourceRectHint(sourceRectHint) }
+    DisposableEffect(component, enabled, state.videoWidth, state.videoHeight, effectiveSourceRect) {
         runCatching { component.setPictureInPictureParams(latestBuildParams(enabled)) }
         onDispose {
             if (enabled) {

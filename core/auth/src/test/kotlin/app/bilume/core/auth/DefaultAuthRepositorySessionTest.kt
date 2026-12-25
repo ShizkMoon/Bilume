@@ -406,4 +406,130 @@ class DefaultAuthRepositorySessionTest {
         assertNull(harness.sessionStore.stored)
         assertTrue(harness.cookieStore.cookies.isEmpty())
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `logout during restore nav prevents stale success from saving session or logging in`() = runTest {
+        val harness = AuthHarness(session = storedSession(), cookies = listOf(sessionCookie()))
+        val gate = CompletableDeferred<Unit>()
+        harness.api.navHandler = {
+            gate.await()
+            AppResult.Success(sampleNav)
+        }
+        harness.repository.restoreLocal()
+
+        val restore = async { harness.repository.restore() }
+        runCurrent()
+        harness.repository.logout()
+        gate.complete(Unit)
+        restore.await()
+
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `logout during restore transient failure does not roll back to cached logged in`() = runTest {
+        val harness = AuthHarness(session = storedSession(uname = "离线"), cookies = listOf(sessionCookie()))
+        val gate = CompletableDeferred<Unit>()
+        harness.api.navHandler = {
+            gate.await()
+            AppResult.Failure(AppError.NetworkUnavailable)
+        }
+        harness.repository.restoreLocal()
+
+        val restore = async { harness.repository.restore() }
+        runCurrent()
+        harness.repository.logout()
+        gate.complete(Unit)
+        restore.await()
+
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `logout during cookieRefresh nav prevents stale save and logged in publish`() = runTest {
+        val harness = AuthHarness(session = storedSession(), cookies = listOf(sessionCookie()))
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+        harness.repository.restore()
+        assertEquals(AuthState.LoggedIn(1001L, "测试用户", "https://i0.hdslb.com/face.png"), harness.repository.authState.value)
+
+        val gate = CompletableDeferred<Unit>()
+        harness.api.cookieRefreshHandler = {
+            AppResult.Success(CookieRefreshResult(refreshed = true, info = CookieRefreshInfo()))
+        }
+        harness.api.navHandler = {
+            gate.await()
+            AppResult.Success(sampleNav)
+        }
+        val savedBefore = harness.sessionStore.saveCount
+        val refresh = async { harness.repository.refreshCookieIfNeeded() }
+        runCurrent()
+        harness.repository.logout()
+        gate.complete(Unit)
+        val result = refresh.await()
+
+        assertIs<AppResult.Failure>(result)
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+        assertEquals(savedBefore, harness.sessionStore.saveCount)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `logout during cookieRefresh transient failure keeps guest instead of rolling back`() = runTest {
+        val harness = AuthHarness(session = storedSession(), cookies = listOf(sessionCookie()))
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+        harness.repository.restore()
+
+        val gate = CompletableDeferred<Unit>()
+        harness.api.cookieRefreshHandler = {
+            AppResult.Success(CookieRefreshResult(refreshed = true, info = CookieRefreshInfo()))
+        }
+        harness.api.navHandler = {
+            gate.await()
+            AppResult.Failure(AppError.Timeout)
+        }
+        val refresh = async { harness.repository.refreshCookieIfNeeded() }
+        runCurrent()
+        harness.repository.logout()
+        gate.complete(Unit)
+        val result = refresh.await()
+
+        assertEquals(AppResult.Failure(AppError.Timeout), result)
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `logout during cookieRefresh request skips following nav`() = runTest {
+        val harness = AuthHarness(session = storedSession(), cookies = listOf(sessionCookie()))
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+        harness.repository.restore()
+        val navCallsAfterRestore = harness.api.navCalls
+
+        val gate = CompletableDeferred<Unit>()
+        harness.api.cookieRefreshHandler = {
+            gate.await()
+            AppResult.Success(CookieRefreshResult(refreshed = true, info = CookieRefreshInfo()))
+        }
+        val refresh = async { harness.repository.refreshCookieIfNeeded() }
+        runCurrent()
+        harness.repository.logout()
+        gate.complete(Unit)
+        val result = refresh.await()
+
+        assertIs<AppResult.Failure>(result)
+        assertEquals(navCallsAfterRestore, harness.api.navCalls)
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+    }
 }

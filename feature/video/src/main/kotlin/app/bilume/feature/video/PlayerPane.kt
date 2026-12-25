@@ -275,11 +275,7 @@ fun VideoPlayerPane(
     val controlsFadeSpec: FiniteAnimationSpec<Float> =
         if (reduceMotion) BilumeMotion.reducedFade() else playerMotion.fastEffectsSpec()
     val durationMs = playerState.durationOrZero(engine.durationMs)
-    var firstFrameSeen by remember(uiState.selectedCid) { mutableStateOf(false) }
-    val firstFrameAvailable = playerFirstFrameAvailable(playerState)
-    LaunchedEffect(uiState.selectedCid, firstFrameAvailable) {
-        if (firstFrameAvailable) firstFrameSeen = true
-    }
+    val firstFrameSeen = isFirstFrameSeen(uiState.playbackToken, uiState.firstFrameReadyToken)
     val showPlayerCover = shouldShowPlayerCover(playerState, firstFrameSeen, inPip)
 
     var interactionTick by remember { mutableIntStateOf(0) }

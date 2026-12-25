@@ -3,6 +3,8 @@ package app.bilume.theme
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -10,7 +12,14 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -82,6 +91,9 @@ fun BilumeAppTheme(
     val view = LocalView.current
     val context = LocalContext.current
     val window = context.findActivity()?.window
+    val launchBackground = remember(darkTheme, state.contrast) {
+        Color(LaunchAppearance.brandBackgroundColor(darkTheme, state.contrast))
+    }
     SideEffect {
         if (window == null) return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
@@ -94,9 +106,21 @@ fun BilumeAppTheme(
         contrast = state.contrast,
         motionScheme = motionScheme,
     ) {
+        val themeBackground = MaterialTheme.colorScheme.background
+        // 首帧与启动窗口/Splash 保持同一品牌底色，随后再平滑过渡到动态取色方案。
+        var firstFramePassed by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            firstFramePassed = true
+        }
+        val surfaceColor by animateColorAsState(
+            targetValue = if (firstFramePassed) themeBackground else launchBackground,
+            animationSpec = tween(durationMillis = LaunchAppearance.BACKGROUND_TRANSITION_MS),
+            label = "launchBackground",
+        )
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
+            color = surfaceColor,
         ) {
             content()
         }

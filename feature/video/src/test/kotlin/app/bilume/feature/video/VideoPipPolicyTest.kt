@@ -47,4 +47,30 @@ class VideoPipPolicyTest {
         assertNull(VideoPipPolicy.sourceRectHint(VideoPipRect(10, 10, 10, 40)))
         assertNull(VideoPipPolicy.sourceRectHint(null))
     }
+
+    @Test
+    fun `pip params carry effective bounds and avoid churn for invalid bounds`() {
+        val bounds = VideoPipRect(10, 20, 810, 470)
+        val params = VideoPipPolicy.params(
+            videoWidth = 1920,
+            videoHeight = 1080,
+            sourceRectHint = bounds,
+            autoEnter = true,
+            sdkInt = 34,
+        )
+        assertEquals(VideoPipAspect(16, 9), params.aspect)
+        assertEquals(bounds, params.sourceRect)
+        assertEquals(true, params.autoEnter)
+
+        val invalidA = VideoPipPolicy.params(1920, 1080, VideoPipRect(0, 0, 0, 0), true, 34)
+        val invalidB = VideoPipPolicy.params(1920, 1080, VideoPipRect(5, 5, 5, 20), true, 34)
+        assertEquals(invalidA, invalidB)
+        assertNull(invalidA.sourceRect)
+
+        val moved = VideoPipPolicy.params(1920, 1080, VideoPipRect(20, 20, 820, 470), true, 34)
+        assertTrue(moved != params)
+
+        assertNull(VideoPipPolicy.params(1920, 1080, bounds, true, 30).autoEnter)
+        assertEquals(false, VideoPipPolicy.params(1920, 1080, bounds, false, 31).autoEnter)
+    }
 }

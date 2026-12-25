@@ -344,61 +344,15 @@ class DynamicViewModel(
         var changed = previous.size != items.size
         val merged = items.mapIndexed { index, item ->
             val existing = previous.getOrNull(index)?.takeIf { it.item == item }
-            if (existing != null && existing.matches(item, snapshot)) {
+            val refreshed = item.toCardUi(snapshot)
+            if (existing == refreshed) {
                 existing
             } else {
                 changed = true
-                item.toCardUi(snapshot)
+                refreshed
             }
         }
         return if (changed) merged else previous
-    }
-
-    private fun DynamicCardUi.matches(
-        item: DynamicItem,
-        snapshot: DynamicFeedSnapshot,
-    ): Boolean {
-        val bvid = (item as? DynamicItem.Video)?.video?.bvid.orEmpty()
-        val hasVideo = bvid.isNotBlank()
-        val dynamicId = item.id
-        val boost = item.commentTarget?.let { snapshot.commentBoosts[commentTargetKey(it)] } ?: 0
-        val expectedCommentCount = item.stats.commentCount + boost
-        if (stats.commentCount != expectedCommentCount) return false
-        val videoState = if (hasVideo) snapshot.videoStates[bvid] else null
-        val dynamicState = if (!hasVideo && dynamicId.isNotBlank()) snapshot.dynamicStates[dynamicId] else null
-        if (videoState == null && dynamicState == null) {
-            if (stats.liked != item.stats.liked || stats.likeCount != item.stats.likeCount) return false
-        }
-        if (videoState != null && (
-                stats.liked != videoState.liked ||
-                    stats.likeCount != videoState.likeCount ||
-                    stats.forwarded != videoState.forwarded ||
-                    stats.forwardCount != videoState.forwardCount
-                )
-        ) {
-            return false
-        }
-        if (dynamicState != null && (
-                stats.liked != dynamicState.liked ||
-                    stats.likeCount != dynamicState.likeCount
-                )
-        ) {
-            return false
-        }
-        val mid = item.author.mid
-        val followed = snapshot.userStates[mid]?.followed ?: false
-        if (authorFollowed != followed) return false
-        val likeKey = when {
-            hasVideo -> likeActionKey(bvid)
-            dynamicId.isNotBlank() -> dynamicLikeActionKey(dynamicId)
-            else -> null
-        }
-        val likePending = likeKey != null && likeKey in snapshot.pending
-        val forwardPending = hasVideo && forwardActionKey(bvid) in snapshot.pending
-        val followPending = mid > 0L && followActionKey(mid) in snapshot.pending
-        return this.likePending == likePending &&
-            this.forwardPending == forwardPending &&
-            this.followPending == followPending
     }
 
     private fun DynamicItem.toCardUi(snapshot: DynamicFeedSnapshot): DynamicCardUi {

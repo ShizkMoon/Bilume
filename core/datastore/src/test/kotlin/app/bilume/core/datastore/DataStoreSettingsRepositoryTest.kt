@@ -69,7 +69,7 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(CodecPreference.Auto, prefs.playback.codecPreference)
         assertEquals(true, prefs.playback.autoplay)
         assertEquals(true, prefs.playback.autoNext)
-        assertEquals(false, prefs.playback.pipAutoEnter)
+        assertEquals(true, prefs.playback.pipAutoEnter)
         assertEquals(true, prefs.playback.gesturesEnabled)
         assertEquals(false, prefs.playback.rememberSpeed)
         assertEquals(1f, prefs.playback.lastSpeed)

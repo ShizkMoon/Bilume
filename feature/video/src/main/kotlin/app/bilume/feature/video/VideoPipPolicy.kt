@@ -10,6 +10,13 @@ data class VideoPipRect(val left: Int, val top: Int, val right: Int, val bottom:
     val isValid: Boolean get() = width > 0 && height > 0
 }
 
+/** 注册给系统的 PiP 参数快照；与 Android Builder 解耦，便于纯单元测试。 */
+data class VideoPipParams(
+    val aspect: VideoPipAspect,
+    val sourceRect: VideoPipRect?,
+    val autoEnter: Boolean?,
+)
+
 /**
  * PiP 参数策略：无真实视频宽高时回退 16:9；竖屏/4:3 按真实宽高设置，避免裁切。
  */
@@ -37,6 +44,19 @@ object VideoPipPolicy {
 
     fun sourceRectHint(rect: VideoPipRect?): VideoPipRect? =
         rect?.takeIf { it.isValid }
+
+    /** 构建纯参数快照：无效或变化的 bounds 在系统中表现为空或新的 sourceRectHint。 */
+    fun params(
+        videoWidth: Int,
+        videoHeight: Int,
+        sourceRectHint: VideoPipRect?,
+        autoEnter: Boolean?,
+        sdkInt: Int,
+    ): VideoPipParams = VideoPipParams(
+        aspect = aspectRatio(videoWidth, videoHeight),
+        sourceRect = sourceRectHint(sourceRectHint),
+        autoEnter = autoEnter?.takeIf { supportsAutoEnter(sdkInt) },
+    )
 
     /** Android 12（API 31）起支持 PictureInPictureParams.setAutoEnterEnabled。 */
     fun supportsAutoEnter(sdkInt: Int): Boolean = sdkInt >= 31

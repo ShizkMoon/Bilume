@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 
 private data class SelectionSnapshot(
@@ -325,7 +326,31 @@ class VideoViewModel(
         }
     }
 
+    private fun markFirstFrameReady(playerState: PlayerState) {
+        val ui = _uiState.value
+        val item = controller.currentItem.value
+        if (!shouldMarkFirstFrameReady(
+                state = playerState,
+                playerItem = item,
+                targetCid = ui.selectedCid,
+                targetQn = ui.selectedQuality.qn,
+                playbackToken = ui.playbackToken,
+                firstFrameReadyToken = ui.firstFrameReadyToken,
+            )
+        ) {
+            return
+        }
+        _uiState.update { state ->
+            if (state.playbackToken == ui.playbackToken) {
+                state.copy(firstFrameReadyToken = ui.playbackToken)
+            } else {
+                state
+            }
+        }
+    }
+
     private fun handlePlayerState(state: PlayerState) {
+        markFirstFrameReady(state)
         when (state) {
             is PlayerState.Ready -> pendingSelection = null
             is PlayerState.Error -> rollbackSelectionOnFailure()
@@ -526,6 +551,7 @@ class VideoViewModel(
                     related = emptyList(),
                     selectedCid = 0L,
                     selectedPage = page,
+                    playbackToken = state.playbackToken + 1,
                     watchLaterAdded = false,
                     timelineMarks = emptyList(),
                 )
@@ -550,6 +576,7 @@ class VideoViewModel(
                             related = detailRelated.ifEmpty { if (sameVideo) state.related else emptyList() },
                             selectedCid = selectedPage.cid,
                             selectedPage = selectedPage.page,
+                            playbackToken = state.playbackToken + 1,
                             actionState = videoDefaults(detail),
                             upActionState = ActionState(),
                         )
@@ -580,6 +607,7 @@ class VideoViewModel(
                                 related = emptyList(),
                                 selectedCid = selectedPage.cid,
                                 selectedPage = selectedPage.page,
+                                playbackToken = state.playbackToken + 1,
                                 actionState = videoDefaults(detail),
                                 upActionState = ActionState(),
                             )
@@ -641,6 +669,14 @@ class VideoViewModel(
         page: Int,
     ): Pair<VideoDetail, VideoPage>? {
         val downloads = deps.offlineDownloads ?: return null
+        // 离线仓库懒初始化：限量等待一次 refresh 触发索引加载，后端卡住时仍回落到详情错误。
+        try {
+            withTimeoutOrNull(OFFLINE_REFRESH_TIMEOUT_MS) { downloads.refresh() }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // 初始化失败时保留空状态，由上层继续展示原详情错误。
+        }
         val completed = downloads.state.value.records.filter {
             it.bvid == bvid && it.status == DownloadStatus.Completed
         }
@@ -758,6 +794,8 @@ class VideoViewModel(
                 requestedStartPositionMs = position
                 lastDanmakuDurationMs = durationMs
                 controller.adoptExisting(item)
+                _uiState.update { it.copy(playbackToken = it.playbackToken + 1) }
+                markFirstFrameReady(controller.state.value)
                 startDanmakuForCid(cid, durationMs, startPositionMs = position)
                 return
             }
@@ -792,6 +830,7 @@ class VideoViewModel(
 
     private fun loadItem(item: PlaybackQueueItem, playWhenReady: Boolean, startPositionMs: Long) {
         if (!runtimeActive) return
+        _uiState.update { it.copy(playbackToken = it.playbackToken + 1) }
         endedHandled = false
         desiredItem = item
         requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
@@ -1191,7 +1230,13 @@ class VideoViewModel(
         }
         // selectPage 更新 selectedCid 后、startPlayback 真正执行前仍有窗口，先失效旧会话。
         invalidatePositionSession()
-        _uiState.update { it.copy(selectedCid = page.cid, selectedPage = page.page) }
+        _uiState.update {
+            it.copy(
+                selectedCid = page.cid,
+                selectedPage = page.page,
+                playbackToken = it.playbackToken + 1,
+            )
+        }
         viewModelScope.launch { startPlayback(detail, page) }
     }
 
@@ -1209,6 +1254,7 @@ class VideoViewModel(
                 selectedQuality = pending.quality,
                 selectedCid = pending.cid,
                 selectedPage = pending.page,
+                playbackToken = state.playbackToken + 1,
             )
         }
         if (pending.cid != previousCid && pending.cid > 0L) {
@@ -1788,7 +1834,8 @@ class VideoViewModel(
 private const val NO_SEGMENT = -1
 private const val NO_POSITION = Long.MIN_VALUE
 private const val KEY_SELECTED_VIDEO_TAB = "video.selectedContentTab"
-private const val VIDEO_CONTENT_TAB_COUNT = 3
+private const val VIDEO_CONTENT_TAB_COUNT = 2
+private const val OFFLINE_REFRESH_TIMEOUT_MS = 3_000L
 
 @Suppress("UNCHECKED_CAST")
 private fun <T : ViewModel> createVideoViewModel(

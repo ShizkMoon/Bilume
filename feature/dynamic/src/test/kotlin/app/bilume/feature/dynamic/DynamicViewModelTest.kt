@@ -450,6 +450,41 @@ class DynamicViewModelTest {
         assertSame(before[2], after[2])
     }
 
+    @Test
+    fun `failed forward rollback replaces optimistically forwarded card on merge`() = runTest(dispatcher) {
+        feedSource.enqueuePage(
+            items = listOf(videoItem("v1", bvid = "BV1")),
+            end = true,
+        )
+        val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
+        advanceUntilIdle()
+        val before = viewModel.uiState.value.items.single()
+        assertFalse(before.stats.forwarded)
+        assertEquals(2, before.stats.forwardCount)
+
+        actionSource.forwardResult = AppResult.Failure(AppError.NetworkUnavailable)
+        viewModel.onForwardClick(before.item)
+        advanceUntilIdle()
+
+        val rolledBack = viewModel.uiState.value.items.single()
+        assertFalse(rolledBack.stats.forwarded)
+        assertEquals(2, rolledBack.stats.forwardCount)
+        assertFalse(rolledBack.forwardPending)
+
+        // 再次刷新复用旧卡片时也不能保留乐观转发状态。
+        feedSource.enqueuePage(
+            items = listOf(videoItem("v1", bvid = "BV1")),
+            end = true,
+        )
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val refreshed = viewModel.uiState.value.items.single()
+        assertFalse(refreshed.stats.forwarded)
+        assertEquals(2, refreshed.stats.forwardCount)
+    }
+
     private fun user(mid: Long = 1L, name: String = "测试 UP"): UserSummary = UserSummary(
         mid = mid,
         name = name,

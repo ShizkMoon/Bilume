@@ -8,4 +8,5 @@ dependencies {
     api(project(":core:network"))
     api(project(":core:datastore"))
     implementation(libs.kotlinx.coroutines.core)
+    testImplementation(libs.okhttp)
 }

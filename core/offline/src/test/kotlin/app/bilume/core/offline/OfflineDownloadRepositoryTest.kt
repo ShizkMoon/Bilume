@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -478,6 +479,44 @@ class OfflineDownloadRepositoryTest {
         assertTrue(repository.state.value.records.isEmpty())
         scope.cancel()
     }
+
+    @Test
+    fun `idle repository suspends polling until a download becomes active`() = runTest(UnconfinedTestDispatcher()) {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repository = repository(dispatcher = dispatcher)
+
+        repository.refresh()
+        advanceUntilIdle()
+        val idleSnapshots = backend.snapshotCount
+        advanceTimeBy(10_000L)
+        advanceUntilIdle()
+        assertEquals(idleSnapshots, backend.snapshotCount)
+
+        repository.enqueue(downloadRequest())
+        val id = backend.added.single().id
+        backend.setDownload(
+            BackendDownload(
+                id = id,
+                state = Download.STATE_DOWNLOADING,
+                stopReason = Download.STOP_REASON_NONE,
+                failureReason = Download.FAILURE_REASON_NONE,
+                downloadedBytes = 1_000L,
+                contentLength = 4_000L,
+                percent = 25f,
+                updateTimeMs = now,
+            ),
+        )
+        repository.refresh()
+        val beforePoll = backend.snapshotCount
+        advanceTimeBy(OfflineDownloadRepository.PROGRESS_TICK_MS + 1L)
+        assertEquals(beforePoll + 1, backend.snapshotCount)
+
+        backend.setDownload(backend.currentDownload(id)!!.copy(state = Download.STATE_COMPLETED, percent = 100f))
+        advanceTimeBy(OfflineDownloadRepository.PROGRESS_TICK_MS)
+        advanceUntilIdle()
+        assertEquals(DownloadStatus.Completed, repository.state.value.records.single().status)
+        scope.cancel()
+    }
 }
 
 private class FakeDownloadBackend : DownloadBackend {
@@ -492,6 +531,7 @@ private class FakeDownloadBackend : DownloadBackend {
     var initializeFailuresRemaining: Int = 0
     var snapshotFailuresRemaining: Int = 0
     var removeKeepsRemoving: Boolean = false
+    var snapshotCount: Int = 0
 
     override suspend fun initialize() {
         initializeCount++
@@ -502,6 +542,7 @@ private class FakeDownloadBackend : DownloadBackend {
     }
 
     override suspend fun snapshot(): BackendSnapshot {
+        snapshotCount++
         if (snapshotFailuresRemaining > 0) {
             snapshotFailuresRemaining--
             throw IllegalStateException("模拟快照失败")

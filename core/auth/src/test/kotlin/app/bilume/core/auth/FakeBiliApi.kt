@@ -8,6 +8,7 @@ import app.bilume.core.model.SearchResult
 import app.bilume.core.model.SearchType
 import app.bilume.core.model.UserSpace
 import app.bilume.core.model.VideoDetail
+import app.bilume.core.model.VideoSummary
 import app.bilume.core.network.BiliApi
 import app.bilume.core.network.BiliTicketResult
 import app.bilume.core.network.BuvidPair

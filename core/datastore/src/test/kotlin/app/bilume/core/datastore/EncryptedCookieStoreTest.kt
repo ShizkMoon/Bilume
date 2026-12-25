@@ -222,6 +222,45 @@ class EncryptedCookieStoreTest {
         assertEquals(updated, EncryptedCookieStore(file, FakeSecretCipher()).readAll())
     }
 
+    @Test
+    fun snapshotVersionAdvancesOnWritesAndDeferredUpdates() {
+        val store = EncryptedCookieStore(newFile(), FakeSecretCipher())
+        val initial = store.snapshot()
+        assertEquals(0L, initial.version)
+        assertTrue(initial.cookies.isEmpty())
+
+        store.writeAll(sampleCookies)
+        val written = store.snapshot()
+        assertTrue(written.version > initial.version)
+        assertEquals(sampleCookies, written.cookies)
+
+        val updated = store.updateDeferred { current ->
+            current + StoredCookie(name = "buvid3", value = "new", domain = "bilibili.com")
+        }
+        assertTrue(updated.version > written.version)
+        assertEquals(3, updated.cookies.size)
+
+        val unchanged = store.updateDeferred { current -> current }
+        assertEquals(updated.version, unchanged.version)
+    }
+
+    @Test
+    fun synchronousClearCancelsPendingDeferredWriteWithoutResurrectingOldCookies() {
+        val file = newFile()
+        val store = EncryptedCookieStore(file, FakeSecretCipher(), writeDebounceMs = 150L)
+        store.writeAll(sampleCookies)
+        assertTrue(file.exists())
+
+        store.writeAllDeferred(sampleCookies + sampleCookies.first().copy(name = "pending", value = "old"))
+        store.writeAll(emptyList())
+
+        assertFalse(file.exists())
+        Thread.sleep(350L)
+        assertFalse(file.exists())
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+        assertEquals(emptyList<StoredCookie>(), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
     private fun awaitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean): Boolean {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (System.nanoTime() < deadline) {

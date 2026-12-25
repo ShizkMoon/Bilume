@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -130,19 +131,13 @@ class OfflineDownloadRepository(
             }
         }
         scope.launch {
+            // 只在存在下载中任务时按进度节拍轮询；空闲时挂起等待状态变化，避免常驻定时唤醒。
             while (isActive) {
-                val delayMs = if (mutableState.value.records.any {
-                        it.status == DownloadStatus.Downloading
-                    }
-                ) {
-                    PROGRESS_TICK_MS
-                } else {
-                    IDLE_TICK_MS
+                mutableState.first { state ->
+                    state.records.any { it.status == DownloadStatus.Downloading }
                 }
-                delay(delayMs)
-                if (mutableState.value.records.any { it.status == DownloadStatus.Downloading }) {
-                    refresh()
-                }
+                delay(PROGRESS_TICK_MS)
+                refresh()
             }
         }
         val settings = settingsRepository ?: return
@@ -622,7 +617,6 @@ class OfflineDownloadRepository(
         const val SPACE_SAFETY_BYTES: Long = 32L * 1024L * 1024L
         const val MIN_FREE_WITHOUT_ESTIMATE: Long = 64L * 1024L * 1024L
         const val PROGRESS_TICK_MS: Long = 500L
-        const val IDLE_TICK_MS: Long = 1500L
         const val MIN_SPEED_INTERVAL_MS: Long = 200L
         const val REMOVE_WAIT_MS: Long = 3000L
         const val REMOVE_POLL_MS: Long = 80L

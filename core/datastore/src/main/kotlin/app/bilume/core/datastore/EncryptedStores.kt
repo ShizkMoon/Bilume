@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import app.bilume.core.network.CookieStore
+import app.bilume.core.network.CookieStoreSnapshot
 import app.bilume.core.network.ProtocolConfig
 import app.bilume.core.network.StoredCookie
 import app.bilume.core.network.WbiKeyStore
@@ -49,10 +50,18 @@ class EncryptedCookieStore(
     private var cache: List<StoredCookie> = emptyList()
     private var dirty = false
     private var scheduled = false
+    private var versionCounter: Long = 0L
+
+    override val version: Long get() = synchronized(stateLock) { versionCounter }
 
     override fun readAll(): List<StoredCookie> = synchronized(stateLock) {
         ensureLoadedLocked()
         cache.toList()
+    }
+
+    override fun snapshot(): CookieStoreSnapshot = synchronized(stateLock) {
+        ensureLoadedLocked()
+        CookieStoreSnapshot(cache.toList(), versionCounter)
     }
 
     override fun writeAll(cookies: List<StoredCookie>) {
@@ -62,6 +71,7 @@ class EncryptedCookieStore(
                 loaded = true
                 cache = snapshot
                 dirty = false
+                versionCounter++
             }
             val persisted = persist(snapshot)
             if (!persisted) {
@@ -75,8 +85,25 @@ class EncryptedCookieStore(
             loaded = true
             cache = cookies.toList()
             dirty = true
+            versionCounter++
             scheduleLocked()
         }
+    }
+
+    override fun updateDeferred(
+        transform: (List<StoredCookie>) -> List<StoredCookie>,
+    ): CookieStoreSnapshot = synchronized(stateLock) {
+        ensureLoadedLocked()
+        val current = cache.toList()
+        val next = transform(current).toList()
+        if (next == current) {
+            return CookieStoreSnapshot(current, versionCounter)
+        }
+        cache = next
+        dirty = true
+        versionCounter++
+        scheduleLocked()
+        CookieStoreSnapshot(next, versionCounter)
     }
 
     override fun flush() {

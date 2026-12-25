@@ -23,6 +23,7 @@ import app.bilume.core.network.SmsCountries
 import app.bilume.core.network.SmsSendResult
 import app.bilume.core.network.StoredCookie
 import app.bilume.core.network.loginRequired
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,13 +53,18 @@ class DefaultAuthRepository(
     // 启动后台校验与个人页的按需恢复可能并发，合并为一次 nav 校验，避免重复请求与状态抖动。
     private val restoreFlight = SingleFlight<Unit, Unit>()
 
+    // 登出递增 epoch，阻止更早启动的异步 restore/refresh/login 结果回写会话或状态。
+    private val authLock = Any()
+    private val sessionEpoch = AtomicLong(0L)
+
     // ---- 会话恢复与登出 ----
 
     override suspend fun restoreLocal() {
+        val epoch = sessionEpoch.get()
         when (val local = loadLocalRestore()) {
-            LocalRestore.Empty -> _authState.value = AuthState.Guest
+            LocalRestore.Empty -> publishIfCurrent(epoch, AuthState.Guest)
             LocalRestore.Cleared -> Unit
-            is LocalRestore.Ready -> _authState.value = local.cached ?: AuthState.Unknown
+            is LocalRestore.Ready -> publishIfCurrent(epoch, local.cached ?: AuthState.Unknown)
         }
     }
 
@@ -67,9 +73,10 @@ class DefaultAuthRepository(
     }
 
     private suspend fun performRestore() {
+        val epoch = sessionEpoch.get()
         val local = when (val loaded = loadLocalRestore()) {
             LocalRestore.Empty -> {
-                _authState.value = AuthState.Guest
+                publishIfCurrent(epoch, AuthState.Guest)
                 return
             }
 
@@ -80,10 +87,10 @@ class DefaultAuthRepository(
         when (nav) {
             is AppResult.Failure -> {
                 if (isLoginRequired(nav.error)) {
-                    clearSession()
+                    clearSessionIfCurrent(epoch)
                 } else {
                     // 后台校验临时失败时保留本地缓存或无缓存时的 Guest，不把已有登录态降级。
-                    _authState.value = local.cached ?: AuthState.Guest
+                    publishIfCurrent(epoch, local.cached ?: AuthState.Guest)
                 }
             }
 
@@ -98,10 +105,9 @@ class DefaultAuthRepository(
                         refreshToken = local.session?.refreshToken,
                         cookies = cookieStore.readAll().ifEmpty { local.effectiveCookies },
                     )
-                    sessionManager.save(merged)
-                    _authState.value = state.toAuthState()
+                    commitSessionIfCurrent(epoch, merged, state.toAuthState())
                 } else {
-                    clearSession()
+                    clearSessionIfCurrent(epoch)
                 }
             }
         }
@@ -119,7 +125,7 @@ class DefaultAuthRepository(
         ) : LocalRestore
     }
 
-    private fun loadLocalRestore(): LocalRestore {
+    private fun loadLocalRestore(): LocalRestore = synchronized(authLock) {
         val session = sessionManager.load()
         val storedCookies = cookieStore.readAll()
         if (session == null && storedCookies.isEmpty()) return LocalRestore.Empty
@@ -131,7 +137,7 @@ class DefaultAuthRepository(
         if (storedCookies.isEmpty()) {
             cookieStore.writeAll(effectiveCookies)
         }
-        return LocalRestore.Ready(
+        LocalRestore.Ready(
             session = session,
             effectiveCookies = effectiveCookies,
             cached = session?.toLoggedInOrNull(),
@@ -403,52 +409,67 @@ class DefaultAuthRepository(
         refreshFlight.run(Unit) { performCookieRefresh() }
 
     private suspend fun performCookieRefresh(): AppResult<Unit> {
+        val epoch = sessionEpoch.get()
         val previous = _authState.value
         if (previous !is AuthState.LoggedIn) {
             return AppResult.Failure(AppError.LoginRequired)
         }
-        _authState.value = AuthState.Refreshing
+        if (!publishIfCurrent(epoch, AuthState.Refreshing)) {
+            return AppResult.Failure(AppError.LoginRequired)
+        }
         try {
             val refreshed = when (val result = callApi { api.cookieRefresh() }) {
                 is AppResult.Failure -> {
-                    if (isLoginRequired(result.error)) clearSession() else _authState.value = previous
+                    if (isLoginRequired(result.error)) {
+                        clearSessionIfCurrent(epoch)
+                    } else {
+                        publishIfCurrent(epoch, previous)
+                    }
                     return result
                 }
 
                 is AppResult.Success -> result.value
             }
+            if (sessionEpoch.get() != epoch) {
+                return AppResult.Failure(AppError.LoginRequired)
+            }
             val nav = callApi { api.nav() }
             return when (nav) {
                 is AppResult.Failure -> {
-                    if (isLoginRequired(nav.error)) clearSession() else _authState.value = previous
+                    if (isLoginRequired(nav.error)) {
+                        clearSessionIfCurrent(epoch)
+                    } else {
+                        publishIfCurrent(epoch, previous)
+                    }
                     nav
                 }
 
                 is AppResult.Success -> {
                     val state = nav.value
                     if (!state.isLogin || state.mid <= 0) {
-                        clearSession()
+                        clearSessionIfCurrent(epoch)
                         AppResult.Failure(AppError.LoginRequired)
                     } else {
                         val existing = sessionManager.load()
-                        sessionManager.save(
-                            SessionData(
-                                mid = state.mid,
-                                uname = state.uname,
-                                avatarUrl = state.face,
-                                accessKey = existing?.accessKey,
-                                refreshToken = refreshed.info.refreshToken ?: existing?.refreshToken,
-                                cookies = cookieStore.readAll().ifEmpty { existing?.cookies.orEmpty() },
-                            ),
+                        val merged = SessionData(
+                            mid = state.mid,
+                            uname = state.uname,
+                            avatarUrl = state.face,
+                            accessKey = existing?.accessKey,
+                            refreshToken = refreshed.info.refreshToken ?: existing?.refreshToken,
+                            cookies = cookieStore.readAll().ifEmpty { existing?.cookies.orEmpty() },
                         )
-                        _authState.value = state.toAuthState()
-                        AppResult.Success(Unit)
+                        if (commitSessionIfCurrent(epoch, merged, state.toAuthState())) {
+                            AppResult.Success(Unit)
+                        } else {
+                            AppResult.Failure(AppError.LoginRequired)
+                        }
                     }
                 }
             }
         } catch (cancellation: CancellationException) {
             // leader 中途被取消时回退 Refreshing，接手的等待者按原登录态重新执行刷新链。
-            if (_authState.value is AuthState.Refreshing) _authState.value = previous
+            rollbackRefreshingIfCurrent(epoch, previous)
             throw cancellation
         }
     }
@@ -602,6 +623,7 @@ class DefaultAuthRepository(
         refreshToken: String?,
         accessToken: String? = null,
     ): AuthResult<AuthSession> {
+        val epoch = sessionEpoch.get()
         val cookies = cookieStore.readAll()
         if (cookies.isEmpty()) {
             return AuthResult.Failure(
@@ -614,14 +636,14 @@ class DefaultAuthRepository(
         }
         val nav = when (val result = callApi { api.nav() }) {
             is AppResult.Failure -> {
-                if (isLoginRequired(result.error)) clearSession()
+                if (isLoginRequired(result.error)) clearSessionIfCurrent(epoch)
                 return AuthResult.Failure(result.error.toTypedAuthError())
             }
 
             is AppResult.Success -> result.value
         }
         if (!nav.isLogin || nav.mid <= 0) {
-            clearSession()
+            clearSessionIfCurrent(epoch)
             return AuthResult.Failure(
                 AuthError.TypedError(
                     kind = AuthErrorKind.SessionInvalid,
@@ -640,8 +662,15 @@ class DefaultAuthRepository(
             refreshToken = refreshToken ?: existing?.refreshToken,
             cookies = currentCookies,
         )
-        sessionManager.save(session)
-        _authState.value = nav.toAuthState()
+        if (!commitSessionIfCurrent(epoch, session, nav.toAuthState())) {
+            return AuthResult.Failure(
+                AuthError.TypedError(
+                    kind = AuthErrorKind.SessionInvalid,
+                    error = AppError.LoginRequired,
+                    message = "登录态已失效",
+                ),
+            )
+        }
         return AuthResult.Success(
             AuthSession(
                 mid = nav.mid,
@@ -652,8 +681,41 @@ class DefaultAuthRepository(
     }
 
     private fun clearSession() {
-        sessionManager.logout()
-        _authState.value = AuthState.Guest
+        synchronized(authLock) {
+            sessionEpoch.incrementAndGet()
+            sessionManager.logout()
+            _authState.value = AuthState.Guest
+        }
+    }
+
+    private fun clearSessionIfCurrent(epoch: Long) {
+        synchronized(authLock) {
+            if (sessionEpoch.get() != epoch) return
+            sessionEpoch.incrementAndGet()
+            sessionManager.logout()
+            _authState.value = AuthState.Guest
+        }
+    }
+
+    private fun publishIfCurrent(epoch: Long, state: AuthState): Boolean = synchronized(authLock) {
+        if (sessionEpoch.get() != epoch) return false
+        _authState.value = state
+        true
+    }
+
+    private fun commitSessionIfCurrent(epoch: Long, session: SessionData, state: AuthState): Boolean =
+        synchronized(authLock) {
+            if (sessionEpoch.get() != epoch) return false
+            sessionManager.save(session)
+            _authState.value = state
+            true
+        }
+
+    private fun rollbackRefreshingIfCurrent(epoch: Long, previous: AuthState) {
+        synchronized(authLock) {
+            if (sessionEpoch.get() != epoch) return
+            if (_authState.value is AuthState.Refreshing) _authState.value = previous
+        }
     }
 
     private suspend fun <T> callApi(block: suspend () -> AppResult<T>): AppResult<T> = try {

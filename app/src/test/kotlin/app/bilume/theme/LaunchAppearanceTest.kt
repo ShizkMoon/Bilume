@@ -72,4 +72,60 @@ class LaunchAppearanceTest {
         assertEquals(0xFFFCF8F9.toInt(), light)
         assertEquals(0xFF130B0D.toInt(), dark)
     }
+
+    @Test
+    fun `launch background ignores dynamic color for both light and dark`() {
+        val lightDynamic = LaunchAppearance.resolveBackgroundColor(
+            context,
+            BilumeAppThemeState(darkTheme = false, dynamicColor = true),
+        )
+        val lightBrand = LaunchAppearance.resolveBackgroundColor(
+            context,
+            BilumeAppThemeState(darkTheme = false, dynamicColor = false),
+        )
+        val darkDynamic = LaunchAppearance.resolveBackgroundColor(
+            context,
+            BilumeAppThemeState(darkTheme = true, dynamicColor = true),
+        )
+        val darkBrand = LaunchAppearance.resolveBackgroundColor(
+            context,
+            BilumeAppThemeState(darkTheme = true, dynamicColor = false),
+        )
+
+        assertEquals(lightBrand, lightDynamic)
+        assertEquals(darkBrand, darkDynamic)
+        assertEquals(BilumeColors.lightScheme(BilumeContrast.Standard).background.toArgb(), lightDynamic)
+        assertEquals(BilumeColors.darkScheme(BilumeContrast.Standard).background.toArgb(), darkDynamic)
+    }
+
+    @Test
+    fun `forced theme overrides system night for launch background`() {
+        val nightConfiguration = Configuration(context.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                Configuration.UI_MODE_NIGHT_YES
+        }
+        val nightContext = context.createConfigurationContext(nightConfiguration)
+        val dayConfiguration = Configuration(context.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                Configuration.UI_MODE_NIGHT_NO
+        }
+        val dayContext = context.createConfigurationContext(dayConfiguration)
+
+        val forcedLightAtNight = LaunchAppearance.resolveBackgroundColor(
+            nightContext,
+            BilumeAppThemeState(darkTheme = false, dynamicColor = true),
+        )
+        val forcedDarkInDay = LaunchAppearance.resolveBackgroundColor(
+            dayContext,
+            BilumeAppThemeState(darkTheme = true, dynamicColor = true),
+        )
+        val systemNight = LaunchAppearance.resolveBackgroundColor(
+            nightContext,
+            BilumeAppThemeState(darkTheme = null, dynamicColor = true),
+        )
+
+        assertEquals(BilumeColors.lightScheme(BilumeContrast.Standard).background.toArgb(), forcedLightAtNight)
+        assertEquals(BilumeColors.darkScheme(BilumeContrast.Standard).background.toArgb(), forcedDarkInDay)
+        assertEquals(BilumeColors.darkScheme(BilumeContrast.Standard).background.toArgb(), systemNight)
+    }
 }

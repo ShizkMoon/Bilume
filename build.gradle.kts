@@ -144,6 +144,13 @@ tasks.register("architectureCheck") {
     }
 }
 
+// 所有模块的 check 都触发根 architectureCheck，保证普通 ./gradlew check 执行依赖规则。
+subprojects {
+    tasks.matching { it.name == "check" }.configureEach {
+        dependsOn(":architectureCheck")
+    }
+}
+
 tasks.register("checkReleaseApkSize") {
     group = "verification"
     description = "Fails when the release APK exceeds the 15 MB PERF-07 budget."

@@ -216,6 +216,8 @@ class FakePlayerEngine : PlayerEngine, PlaybackSessionControl {
         isPlaying: Boolean = true,
         isBuffering: Boolean = false,
         speed: Float = 1f,
+        videoWidth: Int = 0,
+        videoHeight: Int = 0,
     ) {
         this.durationMs = durationMs
         _isPlaying.value = isPlaying
@@ -225,6 +227,8 @@ class FakePlayerEngine : PlayerEngine, PlaybackSessionControl {
             isPlaying = isPlaying,
             isBuffering = isBuffering,
             speed = speed,
+            videoWidth = videoWidth,
+            videoHeight = videoHeight,
         )
     }
 

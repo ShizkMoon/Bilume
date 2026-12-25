@@ -202,13 +202,17 @@ data class VideoUiState(
     val related: List<VideoSummary> = emptyList(),
     val selectedCid: Long = 0L,
     val selectedPage: Int = 1,
+    /** 当前播放目标代际；切换视频/分 P/清晰度或重新加载时递增。 */
+    val playbackToken: Long = 0L,
+    /** 已确认到达首帧的 playbackToken；与 playbackToken 相等才隐藏封面。 */
+    val firstFrameReadyToken: Long = 0L,
     val isLoggedIn: Boolean = false,
     val selectedQuality: VideoQuality = VideoQuality.Auto,
     val codecPreference: CodecPreference = CodecPreference.Auto,
     val autoplay: Boolean = true,
     val autoNext: Boolean = true,
     val gesturesEnabled: Boolean = true,
-    val pipAutoEnter: Boolean = false,
+    val pipAutoEnter: Boolean = true,
     val speed: Float = 1f,
     val temporarySpeed: Boolean = false,
     val subtitlesEnabled: Boolean = false,

@@ -149,7 +149,7 @@ class DataStoreSettingsRepository(
             codecPreference = prefs[SettingsKeys.CODEC_PREFERENCE].toEnum(CodecPreference.Auto),
             autoplay = prefs[SettingsKeys.AUTOPLAY] ?: true,
             autoNext = prefs[SettingsKeys.AUTO_NEXT] ?: true,
-            pipAutoEnter = prefs[SettingsKeys.PIP_AUTO_ENTER] ?: false,
+            pipAutoEnter = prefs[SettingsKeys.PIP_AUTO_ENTER] ?: true,
             gesturesEnabled = prefs[SettingsKeys.GESTURES_ENABLED] ?: true,
             rememberSpeed = prefs[SettingsKeys.REMEMBER_SPEED] ?: false,
             lastSpeed = prefs[SettingsKeys.LAST_SPEED] ?: PlaybackPreferences.DEFAULT_SPEED,
