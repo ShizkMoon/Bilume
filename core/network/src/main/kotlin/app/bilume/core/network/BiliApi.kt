@@ -3,11 +3,15 @@ package app.bilume.core.network
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.model.SearchResult
+import app.bilume.core.model.ConversationPage
 import app.bilume.core.model.FavoriteFolder
 import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.FeedPage
+import app.bilume.core.model.MessageHistoryPage
+import app.bilume.core.model.MessageSendResult
 import app.bilume.core.model.SearchType
 import app.bilume.core.model.UserSpace
+import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoDetail
 
 /**
@@ -18,7 +22,7 @@ import app.bilume.core.model.VideoDetail
  *   `AppError.loginRequired == true`；playurl -101/-111 → `AppError.Media(LoginRequired)`，
  *   不表示全局登出。
  * - 写操作不做自动重试；幂等 GET 由 [ApiClient] 重试最多 2 次。
- * - T26 未冻结的 PGC / 私信 / 弹幕发送契约见 [T26PendingApi]，默认不启用。
+ * - T26 未冻结的 PGC / 弹幕发送契约见 [T26PendingApi]，默认不启用。
  */
 interface BiliApi {
     // ---- 账号、启动引导与 Cookie ----
@@ -203,4 +207,43 @@ interface BiliApi {
         playedTimeSec: Long,
         csrf: String? = null,
     ): AppResult<Unit>
+
+    // ---- 私信（Web 旧 HTTP 接口，api.vc.bilibili.com） ----
+
+    /**
+     * 会话列表一页；[endTsMicros] 为上一页最后一个会话的 `session_ts` 微秒值。
+     * 名称与头像通过用户卡片补全，卡片请求失败时退回会话自带的 `account_info`。
+     */
+    suspend fun messageSessions(endTsMicros: Long? = null): AppResult<ConversationPage> =
+        AppResult.Failure(AppError.Unknown(null))
+
+    /**
+     * 会话历史消息，按时间正序返回。
+     * [beforeSeqno] 对应 `end_seqno`（取更早一段，不含自身），
+     * [afterSeqno] 对应 `begin_seqno`（取更新一段，不含自身）。
+     */
+    suspend fun messageHistory(
+        talkerId: Long,
+        beforeSeqno: Long? = null,
+        afterSeqno: Long? = null,
+        size: Int = 20,
+    ): AppResult<MessageHistoryPage> = AppResult.Failure(AppError.Unknown(null))
+
+    /**
+     * 发送文本私信；`csrf` 读取 Cookie `bili_jct`，发送者 uid 读取 `DedeUserID`。
+     * 表单包含 `msg[dev_id]`（每次请求新生成 UUID）与 `msg[content]` 的 JSON 包装。
+     */
+    suspend fun messageSend(receiverId: Long, text: String): AppResult<MessageSendResult> =
+        AppResult.Failure(AppError.Unknown(null))
+
+    /** 更新会话已读序列号（`update_ack`）；`csrf` 读取 Cookie `bili_jct`。 */
+    suspend fun messageAck(talkerId: Long, ackSeqno: Long): AppResult<Unit> =
+        AppResult.Failure(AppError.Unknown(null))
+
+    /** 私信未读总数：`single_unread` 各项之和，加上尽力而为的 `my_group_unread`。 */
+    suspend fun messageUnread(): AppResult<Int> = AppResult.Failure(AppError.Unknown(null))
+
+    /** 批量补全用户卡片（`uids` 逗号分隔，每批最多 20 个）。 */
+    suspend fun messageUserCards(mids: List<Long>): AppResult<List<UserSummary>> =
+        AppResult.Failure(AppError.Unknown(null))
 }

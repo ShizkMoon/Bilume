@@ -68,7 +68,7 @@ class MessageThreadViewModelTest {
     )
 
     @Test
-    fun `gate load shows gate state and gated send keeps draft without fake success`() = runTest(dispatcher) {
+    fun `initial load failure shows retryable error and retry loads messages`() = runTest(dispatcher) {
         val repository = repository()
         val viewModel = createViewModel(repository)
 
@@ -77,33 +77,28 @@ class MessageThreadViewModelTest {
         val initial = viewModel.uiState.value
         assertEquals("s1", initial.sessionId)
         assertEquals("对方", initial.peerName)
-        assertEquals(MessageThreadContent.GateUnavailable, initial.content)
-        assertEquals("s1", endpoint.lastMessagesSessionId)
+        val error = assertIs<MessageThreadContent.Error>(initial.content)
+        assertEquals("请求失败", error.message.title)
+        assertTrue(error.message.canRetry)
+        assertEquals(1, endpoint.messagesCalls)
 
         viewModel.onDraftChange("你好")
-        assertEquals("你好", viewModel.uiState.value.draftText)
         assertEquals("你好", repository.draftFor("s1")?.text)
 
-        viewModel.onSend()
+        endpoint.messagesHandler = { _, _ -> AppResult.Success(MessagePage()) }
+        viewModel.retryLoad()
+        assertEquals(MessageThreadContent.Loading, viewModel.uiState.value.content)
         advanceUntilIdle()
 
-        val after = viewModel.uiState.value
-        assertEquals(MessageThreadContent.GateUnavailable, after.content)
-        assertFalse(after.isSending)
-        assertEquals("你好", after.draftText)
+        val loaded = assertIs<MessageThreadContent.Loaded>(viewModel.uiState.value.content)
+        assertTrue(loaded.bubbles.isEmpty())
+        assertEquals("你好", viewModel.uiState.value.draftText)
         assertEquals("你好", repository.draftFor("s1")?.text)
-        assertEquals(MSG_GATE_TITLE, after.sendError?.title)
-        assertEquals(MSG_SEND_GATE_DESCRIPTION, after.sendError?.description)
-        assertFalse(after.sendError?.canRetry == true)
-        assertEquals(1, endpoint.sendCalls)
-        val pending = repository.pendingMessages.value.single()
-        assertEquals(MessageState.Failed, pending.state)
-        assertEquals("你好", pending.content)
-        assertTrue(repository.drafts.value.containsKey("s1"))
     }
 
     @Test
     fun `draft is restored from repository when view model is recreated`() = runTest(dispatcher) {
+        endpoint.messagesHandler = { _, _ -> AppResult.Success(MessagePage()) }
         val repository = repository()
         val first = createViewModel(repository)
         advanceUntilIdle()
@@ -114,7 +109,7 @@ class MessageThreadViewModelTest {
         advanceUntilIdle()
 
         assertEquals("保存的草稿", restored.uiState.value.draftText)
-        assertEquals(MessageThreadContent.GateUnavailable, restored.uiState.value.content)
+        assertIs<MessageThreadContent.Loaded>(restored.uiState.value.content)
     }
 
     @Test
@@ -195,6 +190,7 @@ class MessageThreadViewModelTest {
 
     @Test
     fun `logout shows login prompt clears draft and cancels pending send`() = runTest(dispatcher) {
+        endpoint.messagesHandler = { _, _ -> AppResult.Success(MessagePage()) }
         val repository = repository()
         val viewModel = createViewModel(repository)
         advanceUntilIdle()
@@ -345,5 +341,317 @@ class MessageThreadViewModelTest {
         assertTrue(bubble.isOwn)
         assertNotNull(bubble.localId)
         assertEquals(MessageState.Failed, repository.pendingMessages.value.single().state)
+    }
+
+    @Test
+    fun `initial history marks newest seqno read and exposes older page availability`() = runTest(dispatcher) {
+        endpoint.messagesHandler = { _, _ ->
+            AppResult.Success(
+                MessagePage(
+                    messages = listOf(
+                        Message(
+                            msgId = "m1",
+                            sessionId = "s1",
+                            senderUid = 8L,
+                            timestampSec = TEST_NOW_SEC - 20L,
+                            kind = MessageKind.Text,
+                            content = "较早",
+                            state = MessageState.Sent,
+                            seqno = 101L,
+                        ),
+                        Message(
+                            msgId = "m2",
+                            sessionId = "s1",
+                            senderUid = 7L,
+                            timestampSec = TEST_NOW_SEC - 10L,
+                            kind = MessageKind.Text,
+                            content = "较新",
+                            state = MessageState.Sent,
+                            seqno = 102L,
+                        ),
+                    ),
+                    end = false,
+                    oldestSeqno = 101L,
+                    newestSeqno = 102L,
+                ),
+            )
+        }
+        val viewModel = createViewModel()
+
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        val loaded = assertIs<MessageThreadContent.Loaded>(state.content)
+        assertEquals(listOf("较早", "较新"), loaded.bubbles.map { it.text })
+        assertTrue(state.hasOlder)
+        assertFalse(state.isLoadingOlder)
+        assertEquals(1, endpoint.markReadCalls)
+        assertEquals("s1", endpoint.lastMarkReadSessionId)
+        assertEquals(102L, endpoint.lastMarkReadAckSeqno)
+    }
+
+    @Test
+    fun `load older prepends earlier page in chronological order and stops at end`() = runTest(dispatcher) {
+        endpoint.messagesHandler = { _, cursor ->
+            if (cursor == null) {
+                AppResult.Success(
+                    MessagePage(
+                        messages = listOf(
+                            Message(
+                                msgId = "m4",
+                                sessionId = "s1",
+                                senderUid = 8L,
+                                timestampSec = TEST_NOW_SEC - 20L,
+                                kind = MessageKind.Text,
+                                content = "第四",
+                                state = MessageState.Sent,
+                                seqno = 4L,
+                            ),
+                            Message(
+                                msgId = "m5",
+                                sessionId = "s1",
+                                senderUid = 7L,
+                                timestampSec = TEST_NOW_SEC - 10L,
+                                kind = MessageKind.Text,
+                                content = "第五",
+                                state = MessageState.Sent,
+                                seqno = 5L,
+                            ),
+                        ),
+                        end = false,
+                        oldestSeqno = 4L,
+                        newestSeqno = 5L,
+                    ),
+                )
+            } else {
+                AppResult.Success(
+                    MessagePage(
+                        messages = listOf(
+                            Message(
+                                msgId = "m1",
+                                sessionId = "s1",
+                                senderUid = 8L,
+                                timestampSec = TEST_NOW_SEC - 50L,
+                                kind = MessageKind.Text,
+                                content = "第一",
+                                state = MessageState.Sent,
+                                seqno = 1L,
+                            ),
+                            Message(
+                                msgId = "m2",
+                                sessionId = "s1",
+                                senderUid = 7L,
+                                timestampSec = TEST_NOW_SEC - 40L,
+                                kind = MessageKind.Text,
+                                content = "第二",
+                                state = MessageState.Sent,
+                                seqno = 2L,
+                            ),
+                            Message(
+                                msgId = "m3",
+                                sessionId = "s1",
+                                senderUid = 8L,
+                                timestampSec = TEST_NOW_SEC - 30L,
+                                kind = MessageKind.Text,
+                                content = "第三",
+                                state = MessageState.Sent,
+                                seqno = 3L,
+                            ),
+                        ),
+                        end = true,
+                        oldestSeqno = 1L,
+                        newestSeqno = 3L,
+                    ),
+                )
+            }
+        }
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertEquals(listOf("第四", "第五"), assertIs<MessageThreadContent.Loaded>(viewModel.uiState.value.content).bubbles.map { it.text })
+
+        viewModel.loadOlder()
+        advanceUntilIdle()
+
+        assertEquals("4", endpoint.lastMessagesCursor)
+        val state = viewModel.uiState.value
+        assertFalse(state.isLoadingOlder)
+        assertFalse(state.hasOlder)
+        assertNull(state.olderError)
+        val bubbles = assertIs<MessageThreadContent.Loaded>(state.content).bubbles
+        assertEquals(listOf("第一", "第二", "第三", "第四", "第五"), bubbles.map { it.text })
+        assertEquals(2, endpoint.messagesCalls)
+    }
+
+    @Test
+    fun `failed older page keeps thread and exposes retryable older error`() = runTest(dispatcher) {
+        var olderAttempts = 0
+        endpoint.messagesHandler = { _, cursor ->
+            if (cursor == null) {
+                AppResult.Success(
+                    MessagePage(
+                        messages = listOf(
+                            Message(
+                                msgId = "m2",
+                                sessionId = "s1",
+                                senderUid = 8L,
+                                timestampSec = TEST_NOW_SEC - 10L,
+                                kind = MessageKind.Text,
+                                content = "第二",
+                                state = MessageState.Sent,
+                                seqno = 2L,
+                            ),
+                        ),
+                        end = false,
+                        oldestSeqno = 2L,
+                        newestSeqno = 2L,
+                    ),
+                )
+            } else if (olderAttempts++ == 0) {
+                AppResult.Failure(AppError.NetworkUnavailable)
+            } else {
+                AppResult.Success(
+                    MessagePage(
+                        messages = listOf(
+                            Message(
+                                msgId = "m1",
+                                sessionId = "s1",
+                                senderUid = 8L,
+                                timestampSec = TEST_NOW_SEC - 20L,
+                                kind = MessageKind.Text,
+                                content = "第一",
+                                state = MessageState.Sent,
+                                seqno = 1L,
+                            ),
+                        ),
+                        end = true,
+                        oldestSeqno = 1L,
+                        newestSeqno = 1L,
+                    ),
+                )
+            }
+        }
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.loadOlder()
+        advanceUntilIdle()
+
+        val failed = viewModel.uiState.value
+        assertEquals("网络不可用", failed.olderError?.title)
+        assertFalse(failed.isLoadingOlder)
+        assertTrue(failed.hasOlder)
+        assertEquals(listOf("第二"), assertIs<MessageThreadContent.Loaded>(failed.content).bubbles.map { it.text })
+
+        viewModel.loadOlder()
+        advanceUntilIdle()
+
+        val recovered = viewModel.uiState.value
+        assertNull(recovered.olderError)
+        assertFalse(recovered.hasOlder)
+        assertEquals(
+            listOf("第一", "第二"),
+            assertIs<MessageThreadContent.Loaded>(recovered.content).bubbles.map { it.text },
+        )
+    }
+
+    @Test
+    fun `failed send can retry and merges server message without duplicate bubble`() = runTest(dispatcher) {
+        endpoint.messagesHandler = { _, _ -> AppResult.Success(MessagePage()) }
+        var sendAttempts = 0
+        endpoint.sendHandler = { _, _ ->
+            if (sendAttempts++ == 0) {
+                AppResult.Failure(AppError.NetworkUnavailable)
+            } else {
+                AppResult.Success(MessageSendAck(msgId = "m9", serverTimeSec = TEST_NOW_SEC + 1L))
+            }
+        }
+        endpoint.messagesAfterHandler = { _, _ ->
+            AppResult.Success(
+                MessagePage(
+                    messages = listOf(
+                        Message(
+                            msgId = "m9",
+                            sessionId = "s1",
+                            senderUid = 7L,
+                            timestampSec = TEST_NOW_SEC + 1L,
+                            kind = MessageKind.Text,
+                            content = "重试成功",
+                            state = MessageState.Sent,
+                            seqno = 50L,
+                        ),
+                    ),
+                    end = true,
+                    oldestSeqno = 50L,
+                    newestSeqno = 50L,
+                ),
+            )
+        }
+        val repository = repository()
+        val viewModel = createViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("重试成功")
+        viewModel.onSend()
+        advanceUntilIdle()
+
+        val failedBubble = assertIs<MessageThreadContent.Loaded>(viewModel.uiState.value.content).bubbles.single()
+        assertEquals(MessageState.Failed, failedBubble.state)
+        val localId = assertNotNull(failedBubble.localId)
+
+        viewModel.retryMessage(localId)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isSending)
+        assertEquals(2, endpoint.sendCalls)
+        assertEquals(1, endpoint.messagesAfterCalls)
+        assertEquals(0L, endpoint.lastMessagesAfterBeginSeqno)
+        val bubbles = assertIs<MessageThreadContent.Loaded>(state.content).bubbles
+        val sent = bubbles.single()
+        assertEquals("重试成功", sent.text)
+        assertEquals(MessageState.Sent, sent.state)
+        assertNull(sent.localId)
+        assertTrue(sent.isOwn)
+        assertTrue(repository.pendingMessages.value.isEmpty())
+    }
+
+    @Test
+    fun `rich message fields map into loaded bubble model`() = runTest(dispatcher) {
+        endpoint.messagesHandler = { _, _ ->
+            AppResult.Success(
+                MessagePage(
+                    messages = listOf(
+                        Message(
+                            msgId = "v1",
+                            sessionId = "s1",
+                            senderUid = 8L,
+                            timestampSec = TEST_NOW_SEC - 10L,
+                            kind = MessageKind.VideoCard,
+                            content = "视频标题",
+                            state = MessageState.Sent,
+                            seqno = 10L,
+                            title = "视频标题",
+                            subtitle = "UP 主",
+                            coverUrl = "https://i0.hdslb.com/cover.jpg",
+                            jumpUrl = "https://www.bilibili.com/video/BV1xx",
+                            bvid = "BV1xx",
+                            durationSec = 90L,
+                        ),
+                    ),
+                ),
+            )
+        }
+        val viewModel = createViewModel()
+
+        advanceUntilIdle()
+
+        val bubble = assertIs<MessageThreadContent.Loaded>(viewModel.uiState.value.content).bubbles.single()
+        assertEquals(MessageKind.VideoCard, bubble.kind)
+        assertEquals("视频标题", bubble.title)
+        assertEquals("UP 主", bubble.subtitle)
+        assertEquals("https://i0.hdslb.com/cover.jpg", bubble.coverUrl)
+        assertEquals("https://www.bilibili.com/video/BV1xx", bubble.jumpUrl)
+        assertEquals("BV1xx", bubble.bvid)
+        assertEquals(90L, bubble.durationSec)
     }
 }

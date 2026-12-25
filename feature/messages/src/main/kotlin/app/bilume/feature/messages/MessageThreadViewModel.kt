@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.bilume.core.auth.AuthState
 import app.bilume.core.common.AppResult
+import app.bilume.core.data.message.MessagePage
 import app.bilume.core.data.message.MessageRepository
 import app.bilume.core.model.Message
 import kotlinx.coroutines.Job
@@ -20,11 +21,12 @@ import java.time.ZoneId
 /**
  * 会话详情状态持有者。
  *
- * - [openSession] 切换会话：取消在途加载与发送、读取仓库中该会话的草稿、加载消息。
+ * - [openSession] 切换会话：取消在途加载、分页、发送与已读请求，读取仓库中该会话的草稿并加载首屏。
  * - 草稿仅通过 `MessageRepository.saveDraft` 保存在内存仓库；切换会话或重建 ViewModel 后由
  *   `draftFor(sessionId)` 恢复，不落盘。
- * - 发送与重试直接走 `MessageRepository.send/retry`：失败时保留草稿并展示错误提示；
- *   门禁期间发送失败明确说明消息未发送且草稿已保留，绝不伪造成功消息。
+ * - 发送与重试直接走 `MessageRepository.send/retry`：失败时保留草稿与 Failed 气泡供重试；
+ *   成功后合并本地消息并向更新方向补取（`begin_seqno`）。
+ * - 首屏与发送后使用 `update_ack` 标记已读（取最新 `msg_seqno`）。
  * - 登录态变为 [AuthState.Guest] 时清理仓库内存态并回到登录引导。
  */
 class MessageThreadViewModel(
@@ -44,8 +46,13 @@ class MessageThreadViewModel(
     private var currentPeerName: String? = null
     private var serverMessages: List<Message> = emptyList()
     private var myMid: Long = 0L
+    private var oldestSeqno: Long? = null
+    private var newestSeqno: Long? = null
+    private var hasOlder: Boolean = false
     private var loadJob: Job? = null
+    private var loadOlderJob: Job? = null
     private var sendJob: Job? = null
+    private var markReadJob: Job? = null
 
     init {
         openSession(sessionId = initialSessionId, peerName = initialPeerName)
@@ -77,8 +84,13 @@ class MessageThreadViewModel(
         currentPeerName = normalizedName
         loadJob?.cancel()
         loadJob = null
+        loadOlderJob?.cancel()
+        loadOlderJob = null
         sendJob?.cancel()
         sendJob = null
+        markReadJob?.cancel()
+        markReadJob = null
+        resetPagination()
         serverMessages = emptyList()
         if (normalizedId == null) {
             myMid = 0L
@@ -133,9 +145,49 @@ class MessageThreadViewModel(
         }
     }
 
-    /** 页面级重试：重新加载当前会话消息。 */
+    /** 页面级重试：重新加载当前会话首屏消息。 */
     fun retryLoad() {
         startLoad(force = true)
+    }
+
+    /** 加载更早一页历史（`end_seqno` 游标）；失败保留现有消息并暴露 [MessageThreadUiState.olderError]。 */
+    fun loadOlder() {
+        val session = currentSessionId ?: return
+        val state = _uiState.value
+        if (state.content !is MessageThreadContent.Loaded) return
+        if (state.isLoadingOlder || !hasOlder) return
+        if (loadOlderJob?.isActive == true) return
+        val cursor = oldestSeqno?.toString() ?: return
+        _uiState.update { it.copy(isLoadingOlder = true, olderError = null) }
+        loadOlderJob = viewModelScope.launch {
+            val result = repository.messages(session, cursor)
+            if (session != currentSessionId) return@launch
+            when (result) {
+                is AppResult.Success -> applyOlderPage(session, result.value)
+                is AppResult.Failure -> {
+                    val error = result.error
+                    if (error.requiresMessageLogin()) {
+                        resetPagination()
+                        serverMessages = emptyList()
+                        _uiState.update {
+                            it.copy(
+                                content = MessageThreadContent.LoggedOut,
+                                isLoadingOlder = false,
+                                hasOlder = false,
+                                olderError = null,
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoadingOlder = false,
+                                olderError = error.toMessagesUiMessage(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** 更新草稿；内容同步写入仓库内存，不写入磁盘。 */
@@ -152,7 +204,7 @@ class MessageThreadViewModel(
         val session = currentSessionId ?: return
         val text = _uiState.value.draftText
         if (text.isBlank() || _uiState.value.isSending) return
-        launchSend(session) { repository.send(session, text) }
+        launchSend(session) { repository.send(session, text, myMid) }
     }
 
     /** 重试一条发送失败的 pending 消息。 */
@@ -188,8 +240,14 @@ class MessageThreadViewModel(
                 myMid = 0L
                 loadJob?.cancel()
                 loadJob = null
+                loadOlderJob?.cancel()
+                loadOlderJob = null
                 sendJob?.cancel()
                 sendJob = null
+                markReadJob?.cancel()
+                markReadJob = null
+                resetPagination()
+                serverMessages = emptyList()
                 repository.clearLocalState()
                 val content = if (currentSessionId == null) {
                     MessageThreadContent.NoSession
@@ -202,6 +260,9 @@ class MessageThreadViewModel(
                         draftText = "",
                         isSending = false,
                         sendError = null,
+                        isLoadingOlder = false,
+                        hasOlder = false,
+                        olderError = null,
                     )
                 }
             }
@@ -230,11 +291,18 @@ class MessageThreadViewModel(
                         draftText = "",
                         isSending = false,
                         sendError = null,
+                        isLoadingOlder = false,
+                        hasOlder = false,
+                        olderError = null,
                     )
                 }
             }
             return
         }
+        loadOlderJob?.cancel()
+        loadOlderJob = null
+        resetPagination()
+        serverMessages = emptyList()
         _uiState.update {
             it.copy(
                 sessionId = session,
@@ -242,39 +310,115 @@ class MessageThreadViewModel(
                 draftText = repository.draftFor(session)?.text.orEmpty(),
                 isSending = false,
                 sendError = null,
+                isLoadingOlder = false,
+                hasOlder = false,
+                olderError = null,
             )
         }
         loadJob = viewModelScope.launch {
             val result = repository.messages(session)
+            if (session != currentSessionId) return@launch
             val nowSec = clockSec()
-            _uiState.update { latest ->
-                when (result) {
-                    is AppResult.Success -> {
-                        serverMessages = result.value.messages
-                        latest.copy(
-                            content = MessageThreadContent.Loaded(
-                                bubbles = buildMessageBubbles(
-                                    serverMessages = serverMessages,
-                                    pendingMessages = repository.pendingMessages.value,
-                                    sessionId = session,
-                                    myMid = myMid,
-                                    nowSec = nowSec,
-                                    zone = zone,
+            when (result) {
+                is AppResult.Success -> {
+                    val page = result.value
+                    serverMessages = mergeThreadMessages(emptyList(), page.messages)
+                    val derivedOldest = page.messages.mapNotNull { message ->
+                        message.seqno.takeIf { it > 0L }
+                    }.minOrNull()
+                    val derivedNewest = page.messages.mapNotNull { message ->
+                        message.seqno.takeIf { it > 0L }
+                    }.maxOrNull()
+                    oldestSeqno = page.oldestSeqno ?: derivedOldest
+                    newestSeqno = page.newestSeqno ?: derivedNewest
+                    hasOlder = !page.end && oldestSeqno != null
+                    _uiState.update { latest ->
+                        if (latest.sessionId != session) {
+                            latest
+                        } else {
+                            latest.copy(
+                                content = MessageThreadContent.Loaded(
+                                    bubbles = buildMessageBubbles(
+                                        serverMessages = serverMessages,
+                                        pendingMessages = repository.pendingMessages.value,
+                                        sessionId = session,
+                                        myMid = myMid,
+                                        nowSec = nowSec,
+                                        zone = zone,
+                                    ),
                                 ),
-                            ),
-                        )
-                    }
-
-                    is AppResult.Failure -> {
-                        val error = result.error
-                        val content = when {
-                            error.requiresMessageLogin() -> MessageThreadContent.LoggedOut
-                            error.isMessageGate() -> MessageThreadContent.GateUnavailable
-                            else -> MessageThreadContent.Error(error.toMessagesUiMessage())
+                                isLoadingOlder = false,
+                                hasOlder = hasOlder,
+                                olderError = null,
+                                isSending = false,
+                            )
                         }
-                        latest.copy(content = content, isSending = false)
+                    }
+                    markRead(session)
+                }
+
+                is AppResult.Failure -> {
+                    val error = result.error
+                    val content = when {
+                        error.requiresMessageLogin() -> {
+                            resetPagination()
+                            serverMessages = emptyList()
+                            MessageThreadContent.LoggedOut
+                        }
+
+                        else -> MessageThreadContent.Error(error.toMessagesUiMessage())
+                    }
+                    _uiState.update { latest ->
+                        if (latest.sessionId != session) {
+                            latest
+                        } else {
+                            latest.copy(
+                                content = content,
+                                isSending = false,
+                                isLoadingOlder = false,
+                                hasOlder = false,
+                            )
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    private fun applyOlderPage(session: String, page: MessagePage) {
+        val previousOldest = oldestSeqno
+        val merged = mergeThreadMessages(serverMessages, page.messages)
+        val incomingOldest = page.oldestSeqno ?: page.messages.mapNotNull { message ->
+            message.seqno.takeIf { it > 0L }
+        }.minOrNull()
+        val newOldest = listOfNotNull(previousOldest, incomingOldest).minOrNull()
+        val noProgress = page.messages.isEmpty() || newOldest == previousOldest
+        serverMessages = merged
+        oldestSeqno = newOldest ?: previousOldest
+        val derivedNewest = merged.mapNotNull { message -> message.seqno.takeIf { it > 0L } }.maxOrNull()
+        if (derivedNewest != null && (newestSeqno == null || derivedNewest > newestSeqno!!)) {
+            newestSeqno = derivedNewest
+        }
+        hasOlder = !page.end && oldestSeqno != null && !noProgress
+        _uiState.update { latest ->
+            if (latest.sessionId != session) {
+                latest
+            } else {
+                latest.copy(
+                    content = MessageThreadContent.Loaded(
+                        bubbles = buildMessageBubbles(
+                            serverMessages = serverMessages,
+                            pendingMessages = repository.pendingMessages.value,
+                            sessionId = session,
+                            myMid = myMid,
+                            nowSec = clockSec(),
+                            zone = zone,
+                        ),
+                    ),
+                    isLoadingOlder = false,
+                    hasOlder = hasOlder,
+                    olderError = null,
+                )
             }
         }
     }
@@ -289,15 +433,12 @@ class MessageThreadViewModel(
         }
     }
 
-    private fun handleSendResult(session: String, result: AppResult<Message>) {
+    private suspend fun handleSendResult(session: String, result: AppResult<Message>) {
         when (result) {
             is AppResult.Success -> {
                 val sent = result.value
-                val sentKey = MessageRepository.messageKey(sent)
-                if (sent.sessionId == session &&
-                    serverMessages.none { MessageRepository.messageKey(it) == sentKey }
-                ) {
-                    serverMessages = serverMessages + sent
+                if (sent.sessionId == session) {
+                    serverMessages = mergeThreadMessages(serverMessages, listOf(sent))
                 }
                 val draft = repository.draftFor(session)?.text.orEmpty()
                 _uiState.update { latest ->
@@ -324,6 +465,10 @@ class MessageThreadViewModel(
                         draftText = draft,
                     )
                 }
+                if (session != currentSessionId) return
+                fetchNewer(session)
+                if (session != currentSessionId) return
+                markRead(session)
             }
 
             is AppResult.Failure -> {
@@ -336,6 +481,62 @@ class MessageThreadViewModel(
                 }
             }
         }
+    }
+
+    /** 发送成功后用 `begin_seqno` 补取更新的消息，按 seqno/时间合并去重。 */
+    private suspend fun fetchNewer(session: String) {
+        val result = repository.messagesAfter(session, newestSeqno ?: 0L)
+        if (session != currentSessionId) return
+        if (result !is AppResult.Success) return
+        val page = result.value
+        if (page.messages.isEmpty()) return
+        serverMessages = mergeThreadMessages(serverMessages, page.messages)
+        val incomingOldest = page.oldestSeqno ?: page.messages.mapNotNull { message ->
+            message.seqno.takeIf { it > 0L }
+        }.minOrNull()
+        val incomingNewest = page.newestSeqno ?: page.messages.mapNotNull { message ->
+            message.seqno.takeIf { it > 0L }
+        }.maxOrNull()
+        if (incomingOldest != null && (oldestSeqno == null || incomingOldest < oldestSeqno!!)) {
+            oldestSeqno = incomingOldest
+        }
+        if (incomingNewest != null && (newestSeqno == null || incomingNewest > newestSeqno!!)) {
+            newestSeqno = incomingNewest
+        }
+        val nowSec = clockSec()
+        _uiState.update { latest ->
+            if (latest.sessionId != session || latest.content !is MessageThreadContent.Loaded) {
+                latest
+            } else {
+                latest.copy(
+                    content = MessageThreadContent.Loaded(
+                        bubbles = buildMessageBubbles(
+                            serverMessages = serverMessages,
+                            pendingMessages = repository.pendingMessages.value,
+                            sessionId = session,
+                            myMid = myMid,
+                            nowSec = nowSec,
+                            zone = zone,
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 用最新消息序列号标记已读；无序列号时跳过，失败不打断聊天界面。 */
+    private fun markRead(session: String) {
+        val seqno = newestSeqno?.takeIf { it > 0L } ?: return
+        markReadJob?.cancel()
+        markReadJob = viewModelScope.launch {
+            repository.markRead(session, seqno)
+        }
+    }
+
+    private fun resetPagination() {
+        oldestSeqno = null
+        newestSeqno = null
+        hasOlder = false
     }
 
     private fun updateLoadedBubbles() {

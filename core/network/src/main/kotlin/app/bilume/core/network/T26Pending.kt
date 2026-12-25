@@ -3,7 +3,6 @@ package app.bilume.core.network
 import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
-import app.bilume.core.model.MessageKind
 import app.bilume.core.model.PgcEpisode
 import app.bilume.core.model.PgcRights
 import app.bilume.core.model.PgcSeason
@@ -28,8 +27,8 @@ import kotlinx.serialization.json.JsonObject
 annotation class T26Pending
 
 /**
- * T26 候选契约：PGC / 私信 / 弹幕发送。端点与字段以 docs/research-2026-12-22/login-pgc.md 为线索，
- * 未冻结前不接入 [BiliApi] 与 [BiliNetwork]。
+ * T26 候选契约：PGC / 弹幕发送。端点与字段以 docs/research-2026-12-22/login-pgc.md 为线索，
+ * 未冻结前不接入 [BiliApi] 与 [BiliNetwork]。私信已由真实 Web IM 接口接入 [BiliApi]。
  */
 @T26Pending
 interface T26PendingApi {
@@ -38,14 +37,6 @@ interface T26PendingApi {
     suspend fun pgcSection(seasonId: Long): AppResult<T26PgcSections>
 
     suspend fun pgcPlayUrl(epId: Long, qn: Int = 127): AppResult<T26PgcPlayUrl>
-
-    suspend fun imSessions(): AppResult<List<T26ImSession>>
-
-    suspend fun imMessages(sessionId: String, cursor: String? = null): AppResult<T26ImMessagesPage>
-
-    suspend fun imSend(sessionId: String, text: String): AppResult<T26ImSendAck>
-
-    suspend fun imUnread(): AppResult<T26ImUnread>
 
     suspend fun danmakuSend(
         cid: Long,
@@ -73,46 +64,6 @@ data class T26PgcPlayUrl(
 )
 
 @T26Pending
-data class T26ImSession(
-    val sessionId: String = "",
-    val peerMid: Long = 0L,
-    val peerName: String = "",
-    val avatarUrl: String = "",
-    val lastMessagePreview: String = "",
-    val lastTimeSec: Long = 0L,
-    val unreadCount: Int = 0,
-)
-
-@T26Pending
-data class T26ImMessage(
-    val msgId: String = "",
-    val sessionId: String = "",
-    val senderUid: Long = 0L,
-    val timestampSec: Long = 0L,
-    val kind: MessageKind = MessageKind.Unknown,
-    val content: String = "",
-    val rawType: String? = null,
-)
-
-@T26Pending
-data class T26ImMessagesPage(
-    val messages: List<T26ImMessage> = emptyList(),
-    val nextCursor: String? = null,
-    val end: Boolean = true,
-)
-
-@T26Pending
-data class T26ImSendAck(
-    val msgId: String? = null,
-    val serverTimeSec: Long? = null,
-)
-
-@T26Pending
-data class T26ImUnread(
-    val unread: Int = 0,
-)
-
-@T26Pending
 data class T26DanmakuSendAck(
     val dmid: Long? = null,
     val visible: Boolean? = null,
@@ -136,14 +87,6 @@ class UnfrozenT26PendingApi : T26PendingApi {
     override suspend fun pgcSection(seasonId: Long): AppResult<T26PgcSections> = notFrozen()
 
     override suspend fun pgcPlayUrl(epId: Long, qn: Int): AppResult<T26PgcPlayUrl> = notFrozen()
-
-    override suspend fun imSessions(): AppResult<List<T26ImSession>> = notFrozen()
-
-    override suspend fun imMessages(sessionId: String, cursor: String?): AppResult<T26ImMessagesPage> = notFrozen()
-
-    override suspend fun imSend(sessionId: String, text: String): AppResult<T26ImSendAck> = notFrozen()
-
-    override suspend fun imUnread(): AppResult<T26ImUnread> = notFrozen()
 
     override suspend fun danmakuSend(
         cid: Long,
@@ -203,69 +146,6 @@ object T26CandidateParser {
         )
     }
 
-    fun parseImSessions(json: String): AppResult<List<T26ImSession>> = parseResult(json, "t26.im.sessions") { payload ->
-        val items: List<JsonObject> = when (payload) {
-            is JsonArray -> payload.mapNotNull { it as? JsonObject }
-            is JsonObject -> payload.objects("session_list").ifEmpty { payload.objects("sessions") }
-            else -> emptyList()
-        }
-        items.map { item ->
-            val account = item.obj("account_info")
-            val lastMsg = item.obj("last_msg")
-            T26ImSession(
-                sessionId = item.stringOrNull("session_id") ?: item.stringOrNull("talker_id") ?: "",
-                peerMid = item.longOrNull("talker_id") ?: 0L,
-                peerName = account?.stringOrNull("name") ?: item.string("name"),
-                avatarUrl = normalizeUrl(account?.stringOrNull("face") ?: item.stringOrNull("avatar")),
-                lastMessagePreview = extractImPreview(lastMsg),
-                lastTimeSec = lastMsg?.longOrNull("timestamp") ?: item.long("timestamp"),
-                unreadCount = item.intOrNull("unread_count") ?: item.obj("unread_style")?.int("count") ?: 0,
-            )
-        }
-    }
-
-    fun parseImMessages(json: String): AppResult<T26ImMessagesPage> = parseResult(json, "t26.im.messages") { payload ->
-        val obj = payload as? JsonObject ?: error("私信消息缺少 data 对象")
-        val messages = obj.objects("messages").map { item ->
-            val msgType = item.longOrNull("msg_type") ?: 0L
-            val rawContent = item.stringOrNull("content") ?: ""
-            val kind = when (msgType) {
-                1L -> MessageKind.Text
-                6L, 7L, 10L -> MessageKind.Card
-                else -> MessageKind.Unknown
-            }
-            T26ImMessage(
-                msgId = item.stringOrNull("msg_key") ?: item.stringOrNull("msg_id") ?: "",
-                sessionId = item.stringOrNull("session_id") ?: "",
-                senderUid = item.long("sender_uid"),
-                timestampSec = item.long("timestamp"),
-                kind = kind,
-                content = when (kind) {
-                    MessageKind.Text -> rawContent
-                    MessageKind.Card -> "[卡片消息]"
-                    MessageKind.Unknown -> "[暂不支持的消息]"
-                },
-                rawType = msgType.toString(),
-            )
-        }
-        val nextCursor = obj.stringOrNull("next_cursor") ?: obj.stringOrNull("cursor")
-        val end = obj.boolOrNull("has_more")?.not() ?: (nextCursor == null)
-        T26ImMessagesPage(messages = messages, nextCursor = nextCursor, end = end)
-    }
-
-    fun parseImSend(json: String): AppResult<T26ImSendAck> = parseResult(json, "t26.im.send") { payload ->
-        val obj = payload as? JsonObject
-        T26ImSendAck(
-            msgId = obj?.stringOrNull("msg_key") ?: obj?.stringOrNull("msg_id"),
-            serverTimeSec = obj?.longOrNull("ts") ?: obj?.longOrNull("timestamp"),
-        )
-    }
-
-    fun parseImUnread(json: String): AppResult<T26ImUnread> = parseResult(json, "t26.im.unread") { payload ->
-        val obj = payload as? JsonObject
-        T26ImUnread(unread = obj?.int("unread") ?: 0)
-    }
-
     fun parseDanmakuSend(json: String): AppResult<T26DanmakuSendAck> = parseResult(json, "t26.danmaku.send") { payload ->
         val obj = payload as? JsonObject
         T26DanmakuSendAck(
@@ -295,16 +175,6 @@ object T26CandidateParser {
         areaLimit = item?.int("area_limit") ?: 0,
         isPreview = item?.bool("is_preview") ?: false,
     )
-
-    private fun extractImPreview(lastMsg: JsonObject?): String {
-        if (lastMsg == null) return ""
-        val content = lastMsg.stringOrNull("content")
-        if (content != null && content.trimStart().startsWith("{")) {
-            val parsed = runCatching { BiliJson.parseToJsonElement(content) as? JsonObject }.getOrNull()
-            parsed?.stringOrNull("text")?.let { return it }
-        }
-        return content ?: lastMsg.stringOrNull("summary") ?: ""
-    }
 
     private fun <T> parseResult(json: String, path: String, transform: (JsonElement?) -> T): AppResult<T> {
         val envelope = when (val parsed = BiliEnvelopeParser.parse(json, path)) {

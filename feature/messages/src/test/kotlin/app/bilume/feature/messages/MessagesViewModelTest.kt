@@ -6,6 +6,7 @@ import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.data.message.MessageRepository
 import app.bilume.core.model.Conversation
+import app.bilume.core.model.ConversationPage
 import java.time.ZoneOffset
 import org.junit.After
 import org.junit.Before
@@ -71,22 +72,23 @@ class MessagesViewModelTest {
     }
 
     @Test
-    fun `logged in request shows loading then gate and retry reaches empty`() = runTest(dispatcher) {
+    fun `logged in request shows loading then error and retry reaches empty`() = runTest(dispatcher) {
         authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
-        val deferred = CompletableDeferred<AppResult<List<Conversation>>>()
+        val deferred = CompletableDeferred<AppResult<ConversationPage>>()
         endpoint.sessionsHandler = { deferred.await() }
         val viewModel = createViewModel()
 
         runCurrent()
         assertEquals(MessagesContent.Loading, viewModel.uiState.value.content)
 
-        deferred.complete(AppResult.Failure(testMessageGateError))
+        deferred.complete(AppResult.Failure(testMessageEndpointError))
         advanceUntilIdle()
 
-        assertEquals(MessagesContent.GateUnavailable, viewModel.uiState.value.content)
+        val error = assertIs<MessagesContent.Error>(viewModel.uiState.value.content)
+        assertEquals("请求失败", error.message.title)
         assertEquals(1, endpoint.sessionsCalls)
 
-        endpoint.sessionsHandler = { AppResult.Success(emptyList()) }
+        endpoint.sessionsHandler = { AppResult.Success(ConversationPage()) }
         viewModel.retry()
 
         assertEquals(MessagesContent.Loading, viewModel.uiState.value.content)
@@ -101,32 +103,34 @@ class MessagesViewModelTest {
         authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
         endpoint.sessionsHandler = {
             AppResult.Success(
-                listOf(
-                    Conversation(
-                        sessionId = "s2",
-                        peerName = " 小明 ",
-                        avatarUrl = " ",
-                        lastMessagePreview = " 在吗 ",
-                        lastTimeSec = TEST_NOW_SEC - 120L,
-                        unreadCount = 4,
-                    ),
-                    Conversation(
-                        sessionId = "s1",
-                        peerName = "  ",
-                        avatarUrl = "",
-                        lastMessagePreview = "",
-                        lastTimeSec = TEST_NOW_SEC - 30L,
-                        unreadCount = -2,
-                    ),
-                    Conversation(
-                        sessionId = "  ",
-                        peerName = "无效会话",
-                        lastTimeSec = TEST_NOW_SEC,
-                    ),
-                    Conversation(
-                        sessionId = "s2",
-                        peerName = "重复会话",
-                        lastTimeSec = TEST_NOW_SEC - 5L,
+                ConversationPage(
+                    conversations = listOf(
+                        Conversation(
+                            sessionId = "s2",
+                            peerName = " 小明 ",
+                            avatarUrl = " ",
+                            lastMessagePreview = " 在吗 ",
+                            lastTimeSec = TEST_NOW_SEC - 120L,
+                            unreadCount = 4,
+                        ),
+                        Conversation(
+                            sessionId = "s1",
+                            peerName = "  ",
+                            avatarUrl = "",
+                            lastMessagePreview = "",
+                            lastTimeSec = TEST_NOW_SEC - 30L,
+                            unreadCount = -2,
+                        ),
+                        Conversation(
+                            sessionId = "  ",
+                            peerName = "无效会话",
+                            lastTimeSec = TEST_NOW_SEC,
+                        ),
+                        Conversation(
+                            sessionId = "s2",
+                            peerName = "重复会话",
+                            lastTimeSec = TEST_NOW_SEC - 5L,
+                        ),
                     ),
                 ),
             )
@@ -152,6 +156,148 @@ class MessagesViewModelTest {
     }
 
     @Test
+    fun `pinned conversations sort ahead of newer unpinned ones`() = runTest(dispatcher) {
+        authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
+        endpoint.sessionsHandler = {
+            AppResult.Success(
+                ConversationPage(
+                    conversations = listOf(
+                        Conversation(sessionId = "s1", lastTimeSec = TEST_NOW_SEC - 10L),
+                        Conversation(
+                            sessionId = "s2",
+                            lastTimeSec = TEST_NOW_SEC - 100L,
+                            isPinned = true,
+                            unreadCount = 2,
+                        ),
+                    ),
+                ),
+            )
+        }
+        val viewModel = createViewModel()
+
+        advanceUntilIdle()
+
+        val content = assertIs<MessagesContent.Conversations>(viewModel.uiState.value.content)
+        assertEquals(listOf("s2", "s1"), content.items.map { it.sessionId })
+        assertTrue(content.items.first().isPinned)
+    }
+
+    @Test
+    fun `load more appends the next conversation page and reaches the end`() = runTest(dispatcher) {
+        authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
+        endpoint.sessionsHandler = { cursor ->
+            if (cursor == null) {
+                AppResult.Success(
+                    ConversationPage(
+                        conversations = listOf(
+                            Conversation(
+                                sessionId = "s1",
+                                peerName = "第一页",
+                                lastTimeSec = TEST_NOW_SEC - 10L,
+                            ),
+                        ),
+                        nextCursor = "cursor-2",
+                        end = false,
+                    ),
+                )
+            } else {
+                AppResult.Success(
+                    ConversationPage(
+                        conversations = listOf(
+                            Conversation(
+                                sessionId = "s2",
+                                peerName = "第二页",
+                                lastTimeSec = TEST_NOW_SEC - 100L,
+                            ),
+                        ),
+                        nextCursor = null,
+                        end = true,
+                    ),
+                )
+            }
+        }
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        val initial = viewModel.uiState.value
+        assertTrue(initial.hasMore)
+        assertEquals("cursor-2", initial.nextCursor)
+        assertEquals(listOf<Any?>(null), endpoint.sessionsCursors)
+
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        val after = viewModel.uiState.value
+        val content = assertIs<MessagesContent.Conversations>(after.content)
+        assertEquals(listOf("s1", "s2"), content.items.map { it.sessionId })
+        assertFalse(after.hasMore)
+        assertFalse(after.isLoadingMore)
+        assertNull(after.loadMoreError)
+        assertEquals(listOf(null, "cursor-2"), endpoint.sessionsCursors)
+    }
+
+    @Test
+    fun `load more failure keeps loaded items and can retry`() = runTest(dispatcher) {
+        authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
+        var failSecondPage = true
+        endpoint.sessionsHandler = { cursor ->
+            if (cursor == null) {
+                AppResult.Success(
+                    ConversationPage(
+                        conversations = listOf(
+                            Conversation(
+                                sessionId = "s1",
+                                peerName = "第一页",
+                                lastTimeSec = TEST_NOW_SEC - 10L,
+                            ),
+                        ),
+                        nextCursor = "cursor-2",
+                        end = false,
+                    ),
+                )
+            } else if (failSecondPage) {
+                failSecondPage = false
+                AppResult.Failure(AppError.NetworkUnavailable)
+            } else {
+                AppResult.Success(
+                    ConversationPage(
+                        conversations = listOf(
+                            Conversation(
+                                sessionId = "s2",
+                                peerName = "第二页",
+                                lastTimeSec = TEST_NOW_SEC - 100L,
+                            ),
+                        ),
+                        end = true,
+                    ),
+                )
+            }
+        }
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        val failed = viewModel.uiState.value
+        assertFalse(failed.isLoadingMore)
+        assertEquals("网络不可用", failed.loadMoreError?.title)
+        assertTrue(failed.hasMore)
+        val stillOne = assertIs<MessagesContent.Conversations>(failed.content)
+        assertEquals(listOf("s1"), stillOne.items.map { it.sessionId })
+
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        val recovered = viewModel.uiState.value
+        assertNull(recovered.loadMoreError)
+        assertFalse(recovered.hasMore)
+        val content = assertIs<MessagesContent.Conversations>(recovered.content)
+        assertEquals(listOf("s1", "s2"), content.items.map { it.sessionId })
+        assertEquals(listOf(null, "cursor-2", "cursor-2"), endpoint.sessionsCursors)
+    }
+
+    @Test
     fun `refresh failure keeps conversations and exposes refresh error`() = runTest(dispatcher) {
         authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
         val initialList = listOf(
@@ -163,12 +309,12 @@ class MessagesViewModelTest {
                 unreadCount = 1,
             ),
         )
-        endpoint.sessionsHandler = { AppResult.Success(initialList) }
+        endpoint.sessionsHandler = { AppResult.Success(ConversationPage(initialList)) }
         val viewModel = createViewModel()
         advanceUntilIdle()
         val initial = assertIs<MessagesContent.Conversations>(viewModel.uiState.value.content)
 
-        val deferred = CompletableDeferred<AppResult<List<Conversation>>>()
+        val deferred = CompletableDeferred<AppResult<ConversationPage>>()
         endpoint.sessionsHandler = { deferred.await() }
         viewModel.refresh()
         runCurrent()
@@ -185,7 +331,13 @@ class MessagesViewModelTest {
         assertEquals("网络不可用", failed.refreshError?.title)
         assertEquals("检查网络连接后重试", failed.refreshError?.description)
 
-        endpoint.sessionsHandler = { AppResult.Success(initialList + Conversation(sessionId = "s2", peerName = "新会话")) }
+        endpoint.sessionsHandler = {
+            AppResult.Success(
+                ConversationPage(
+                    initialList + Conversation(sessionId = "s2", peerName = "新会话"),
+                ),
+            )
+        }
         viewModel.retry()
         assertEquals(MessagesContent.Loading, viewModel.uiState.value.content)
         advanceUntilIdle()
@@ -200,12 +352,14 @@ class MessagesViewModelTest {
         authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
         endpoint.sessionsHandler = {
             AppResult.Success(
-                listOf(
-                    Conversation(
-                        sessionId = "s1",
-                        peerName = "小明",
-                        lastMessagePreview = "在吗",
-                        lastTimeSec = TEST_NOW_SEC - 30L,
+                ConversationPage(
+                    listOf(
+                        Conversation(
+                            sessionId = "s1",
+                            peerName = "小明",
+                            lastMessagePreview = "在吗",
+                            lastTimeSec = TEST_NOW_SEC - 30L,
+                        ),
                     ),
                 ),
             )
@@ -247,12 +401,14 @@ class MessagesViewModelTest {
         authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
         endpoint.sessionsHandler = {
             AppResult.Success(
-                listOf(
-                    Conversation(
-                        sessionId = "s1",
-                        peerName = "小明",
-                        lastMessagePreview = "在吗",
-                        lastTimeSec = TEST_NOW_SEC - 30L,
+                ConversationPage(
+                    listOf(
+                        Conversation(
+                            sessionId = "s1",
+                            peerName = "小明",
+                            lastMessagePreview = "在吗",
+                            lastTimeSec = TEST_NOW_SEC - 30L,
+                        ),
                     ),
                 ),
             )
@@ -283,5 +439,38 @@ class MessagesViewModelTest {
         authState.value = AuthState.Guest
         advanceUntilIdle()
         assertEquals(MessagesContent.LoggedOut, viewModel.uiState.value.content)
+    }
+
+    @Test
+    fun `read revision refreshes conversation list to update unread rows`() = runTest(dispatcher) {
+        authState.value = AuthState.LoggedIn(mid = 1L, uname = "tester")
+        var unread = 2
+        endpoint.sessionsHandler = {
+            AppResult.Success(
+                ConversationPage(
+                    listOf(
+                        Conversation(
+                            sessionId = "s1",
+                            peerName = "小明",
+                            lastMessagePreview = "在吗",
+                            lastTimeSec = TEST_NOW_SEC - 30L,
+                            unreadCount = unread,
+                        ),
+                    ),
+                ),
+            )
+        }
+        val repository = repository()
+        val viewModel = createViewModel(repository)
+        advanceUntilIdle()
+        assertEquals(1, endpoint.sessionsCalls)
+
+        unread = 0
+        repository.markRead("s1", 10L)
+        advanceUntilIdle()
+
+        assertEquals(2, endpoint.sessionsCalls)
+        val content = assertIs<MessagesContent.Conversations>(viewModel.uiState.value.content)
+        assertEquals(0, content.items.single().unreadCount)
     }
 }

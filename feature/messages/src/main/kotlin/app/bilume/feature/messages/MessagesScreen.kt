@@ -23,12 +23,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -86,6 +88,7 @@ internal class MessagesActions(
     val onLogin: () -> Unit = {},
     val onConversationClick: (String) -> Unit = {},
     val onSelectConversation: (String?) -> Unit = {},
+    val onLoadMore: () -> Unit = {},
 )
 
 /**
@@ -142,6 +145,7 @@ fun MessagesScreen(
             onLogin = { currentOnLogin.value() },
             onConversationClick = { sessionId -> currentOnConversationClick.value(sessionId) },
             onSelectConversation = { selectedSessionId = it },
+            onLoadMore = viewModel::loadMore,
         )
     }
     val contentWidth = currentBilumeContentWidth
@@ -192,6 +196,7 @@ private fun MessagesTwoPaneScreen(
             onRetryLoad = paneThreadViewModel::retryLoad,
             onRetryMessage = paneThreadViewModel::retryMessage,
             onDiscardMessage = paneThreadViewModel::discardMessage,
+            onLoadOlder = paneThreadViewModel::loadOlder,
         )
     }
     LaunchedEffect(selectedSessionId, selectedPeerName) {
@@ -263,23 +268,12 @@ internal fun MessagesScreenContent(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                MessagesContent.GateUnavailable -> StatusPage(
-                    state = StatusPageState.Empty(
-                        title = MSG_GATE_TITLE,
-                        description = MSG_GATE_DESCRIPTION,
-                        icon = BilumeIcons.Chat,
-                        actionLabel = MSG_GATE_ACTION,
-                    ),
-                    onRetry = onOpenSearch,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
                 MessagesContent.Empty -> StatusPage(
                     state = StatusPageState.Empty(
                         title = MSG_EMPTY_TITLE,
                         description = MSG_EMPTY_DESCRIPTION,
                         icon = BilumeIcons.Chat,
-                        actionLabel = MSG_GATE_ACTION,
+                        actionLabel = MSG_EMPTY_ACTION,
                     ),
                     onRetry = onOpenSearch,
                     modifier = Modifier.fillMaxSize(),
@@ -342,9 +336,13 @@ private fun ConversationsRoute(
                     content = content,
                     isRefreshing = state.isRefreshing,
                     refreshError = state.refreshError,
+                    hasMore = state.hasMore,
+                    isLoadingMore = state.isLoadingMore,
+                    loadMoreError = state.loadMoreError,
                     selectedSessionId = null,
                     onRefresh = actions.onRefresh,
                     onRetry = actions.onRetry,
+                    onLoadMore = actions.onLoadMore,
                     onConversationClick = { sessionId -> actions.onConversationClick(sessionId) },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -367,9 +365,13 @@ private fun ConversationsRoute(
                 content = content,
                 isRefreshing = state.isRefreshing,
                 refreshError = state.refreshError,
+                hasMore = state.hasMore,
+                isLoadingMore = state.isLoadingMore,
+                loadMoreError = state.loadMoreError,
                 selectedSessionId = selectedSessionId,
                 onRefresh = actions.onRefresh,
                 onRetry = actions.onRetry,
+                onLoadMore = actions.onLoadMore,
                 onConversationClick = { sessionId -> actions.onSelectConversation(sessionId) },
                 modifier = Modifier
                     .width(paneWidth)
@@ -410,9 +412,13 @@ private fun ConversationPane(
     content: MessagesContent.Conversations,
     isRefreshing: Boolean,
     refreshError: UiMessage?,
+    hasMore: Boolean,
+    isLoadingMore: Boolean,
+    loadMoreError: UiMessage?,
     selectedSessionId: String?,
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
     onConversationClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -452,7 +458,63 @@ private fun ConversationPane(
                         },
                     )
                 }
+                item(key = "conversation-footer", contentType = "footer") {
+                    ConversationListFooter(
+                        hasMore = hasMore,
+                        isLoadingMore = isLoadingMore,
+                        loadMoreError = loadMoreError,
+                        onLoadMore = onLoadMore,
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ConversationListFooter(
+    hasMore: Boolean,
+    isLoadingMore: Boolean,
+    loadMoreError: UiMessage?,
+    onLoadMore: () -> Unit,
+) {
+    when {
+        loadMoreError != null -> MessageNotice(
+            message = loadMoreError,
+            actionLabel = "重试",
+            onAction = onLoadMore,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = BilumeSpacing.CompactGap),
+        )
+
+        isLoadingMore -> Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = BilumeSpacing.TouchTarget)
+                .clearAndSetSemantics { contentDescription = "正在加载更多会话" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(BilumeSpacing.CompactGap))
+            Text(
+                text = "正在加载更多会话",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        hasMore -> TextButton(
+            onClick = onLoadMore,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = BilumeSpacing.TouchTarget),
+        ) {
+            Text(
+                text = "加载更多会话",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+            )
         }
     }
 }
@@ -464,7 +526,10 @@ private fun ConversationRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val stateText = if (item.unreadCount > 0) "${item.unreadCount} 条未读" else "无未读"
+    val stateText = buildString {
+        if (item.isPinned) append("置顶，")
+        if (item.unreadCount > 0) append("${item.unreadCount} 条未读") else append("无未读")
+    }
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.secondaryContainer
     } else {
@@ -503,12 +568,26 @@ private fun ConversationRow(
             )
         },
         headlineContent = {
-            Text(
-                text = item.peerName,
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.FineGap),
+            ) {
+                Text(
+                    text = item.peerName,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (item.isPinned) {
+                    Text(
+                        text = "置顶",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                }
+            }
         },
         supportingContent = {
             Text(
@@ -719,15 +798,6 @@ private fun MessagesExpandedPreview() {
         state = MessagesUiState(content = MessagesContent.Conversations(previewConversations)),
         selectedSessionId = "s1",
         threadState = previewThread,
-    )
-}
-
-@Preview(name = "私信门禁", widthDp = 412, heightDp = 915, showBackground = true)
-@Composable
-private fun MessagesGatePreview() {
-    MessagesPreview(
-        widthClass = BilumeWidthClass.Compact,
-        state = MessagesUiState(content = MessagesContent.GateUnavailable),
     )
 }
 

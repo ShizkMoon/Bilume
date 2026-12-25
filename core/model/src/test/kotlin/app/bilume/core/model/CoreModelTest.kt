@@ -80,7 +80,19 @@ class CoreModelTest {
             MessageState.entries.map { it.name },
         )
         assertEquals(
-            listOf("Text", "Card", "Unknown"),
+            listOf(
+                "Text",
+                "Image",
+                "Sticker",
+                "VideoCard",
+                "DynamicCard",
+                "ArticleCard",
+                "LinkCard",
+                "Notice",
+                "Hint",
+                "Card",
+                "Unknown",
+            ),
             MessageKind.entries.map { it.name },
         )
 

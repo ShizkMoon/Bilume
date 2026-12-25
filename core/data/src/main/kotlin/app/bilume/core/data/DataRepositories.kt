@@ -25,9 +25,9 @@ import app.bilume.core.data.feed.FeedRepository
 import app.bilume.core.data.library.LibraryRepository
 import app.bilume.core.data.library.UnsupportedWatchLaterRemote
 import app.bilume.core.data.library.WatchLaterRemote
+import app.bilume.core.data.message.BiliMessageEndpoint
 import app.bilume.core.data.message.MessageEndpoint
 import app.bilume.core.data.message.MessageRepository
-import app.bilume.core.data.message.T26PendingMessageEndpoint
 import app.bilume.core.data.pgc.PgcEndpoint
 import app.bilume.core.data.pgc.PgcRepository
 import app.bilume.core.data.pgc.T26PendingPgcEndpoint
@@ -199,7 +199,7 @@ object DataRepositoryFactory {
         actionApi: ActionApi = writeApi?.let(::BiliActionApi) ?: UnsupportedActionApi(),
         commentWriteApi: CommentWriteApi = writeApi?.let(::BiliCommentWriteApi) ?: UnsupportedCommentWriteApi(),
         pgcEndpoint: PgcEndpoint = T26PendingPgcEndpoint(),
-        messageEndpoint: MessageEndpoint = T26PendingMessageEndpoint(),
+        messageEndpoint: MessageEndpoint = BiliMessageEndpoint(api),
         danmakuSendEndpoint: DanmakuSendEndpoint = T26PendingDanmakuSendEndpoint(),
         bangumiEndpoint: BangumiEndpoint = HttpBangumiEndpoint(defaultAnimeHttpClient),
         biliAnimeEndpoint: BiliAnimeEndpoint = HttpBiliAnimeEndpoint(defaultAnimeHttpClient),

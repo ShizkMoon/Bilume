@@ -7,13 +7,19 @@ import app.bilume.core.common.MediaErrorKind
 import app.bilume.core.model.SearchResult
 import app.bilume.core.common.DefaultDispatcherProvider
 import app.bilume.core.common.DispatcherProvider
+import app.bilume.core.model.ConversationPage
 import app.bilume.core.model.FavoriteFolder
 import app.bilume.core.model.FeedPage
+import app.bilume.core.model.MessageHistoryPage
+import app.bilume.core.model.MessageSendResult
 import app.bilume.core.model.SearchType
 import app.bilume.core.model.UserSpace
+import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoDetail
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -764,6 +770,155 @@ class KtorBiliApi(
         ) { Unit }
     }
 
+    // ---- 私信（Web 旧 HTTP 接口，api.vc.bilibili.com） ----
+
+    override suspend fun messageSessions(endTsMicros: Long?): AppResult<ConversationPage> {
+        val params = buildList {
+            add("session_type" to "1")
+            add("group_fold" to "1")
+            add("unfollow_fold" to "0")
+            add("sort_rule" to "2")
+            add("build" to "0")
+            add("mobi_app" to "web")
+            endTsMicros?.let { add("end_ts" to it.toString()) }
+        }
+        val parsed = when (
+            val result = getImPayload(ProtocolConfig.Paths.IM_SESSIONS, params) { data ->
+                BiliMessageParser.parseSessions(data)
+            }
+        ) {
+            is AppResult.Failure -> return result
+            is AppResult.Success -> result.value
+        }
+        val mids = parsed.sessions
+            .filter { it.systemMsgType == 0 }
+            .map { it.talkerId }
+            .distinct()
+        val cardsResult = fetchUserCardsResult(mids)
+        val cardsLoaded = cardsResult is AppResult.Success
+        val cards = (cardsResult as? AppResult.Success)?.value
+            ?.associateBy { it.mid }
+            .orEmpty()
+        val page = withContext(dispatcherProvider.default) {
+            BiliMessageParser.toConversationPage(parsed, cards, cardsLoaded)
+        }
+        return AppResult.Success(page)
+    }
+
+    override suspend fun messageHistory(
+        talkerId: Long,
+        beforeSeqno: Long?,
+        afterSeqno: Long?,
+        size: Int,
+    ): AppResult<MessageHistoryPage> {
+        val params = buildList {
+            add("talker_id" to talkerId.toString())
+            add("session_type" to "1")
+            add("size" to size.toString())
+            add("sender_device_id" to "1")
+            add("build" to "0")
+            add("mobi_app" to "web")
+            beforeSeqno?.let { add("end_seqno" to it.toString()) }
+            afterSeqno?.let { add("begin_seqno" to it.toString()) }
+        }
+        return getImPayload(ProtocolConfig.Paths.IM_MESSAGES, params) { data ->
+            BiliMessageParser.parseHistory(data, talkerId)
+        }
+    }
+
+    override suspend fun messageSend(receiverId: Long, text: String): AppResult<MessageSendResult> {
+        val senderUid = cookieJar.cookieValue("DedeUserID")?.trim()?.toLongOrNull()
+            ?: return imAuthFailure(-101, "未登录或登录状态缺少用户 ID")
+        val csrf = cookieJar.cookieValue("bili_jct")?.takeIf { it.isNotBlank() }
+            ?: return imAuthFailure(-111, "缺少 CSRF token")
+        val form = listOf(
+            "msg[sender_uid]" to senderUid.toString(),
+            "msg[receiver_id]" to receiverId.toString(),
+            "msg[receiver_type]" to "1",
+            "msg[msg_type]" to "1",
+            "msg[msg_status]" to "0",
+            "msg[dev_id]" to UUID.randomUUID().toString(),
+            "msg[timestamp]" to clockSeconds().toString(),
+            "msg[new_face_version]" to "1",
+            "msg[content]" to JsonObject(mapOf("content" to JsonPrimitive(text))).toString(),
+            "from_firework" to "0",
+            "build" to "0",
+            "mobi_app" to "web",
+            "csrf" to csrf,
+            "csrf_token" to csrf,
+        )
+        return postImForm(ProtocolConfig.Paths.IM_SEND, form) { data ->
+            BiliMessageParser.parseSendAck(data)
+        }
+    }
+
+    override suspend fun messageAck(talkerId: Long, ackSeqno: Long): AppResult<Unit> {
+        val csrf = cookieJar.cookieValue("bili_jct")?.takeIf { it.isNotBlank() }
+            ?: return imAuthFailure(-111, "缺少 CSRF token")
+        val form = listOf(
+            "talker_id" to talkerId.toString(),
+            "session_type" to "1",
+            "ack_seqno" to ackSeqno.toString(),
+            "build" to "0",
+            "mobi_app" to "web",
+            "csrf" to csrf,
+            "csrf_token" to csrf,
+        )
+        return postImForm(ProtocolConfig.Paths.IM_ACK, form) { Unit }
+    }
+
+    override suspend fun messageUnread(): AppResult<Int> {
+        val singleParams = listOf(
+            "unread_type" to "0",
+            "show_unfollow_list" to "1",
+            "show_dustbin" to "1",
+            "build" to "0",
+            "mobi_app" to "web",
+        )
+        val single = when (
+            val result = getImPayload(ProtocolConfig.Paths.IM_SINGLE_UNREAD, singleParams) { data ->
+                BiliMessageParser.parseSingleUnread(data)
+            }
+        ) {
+            is AppResult.Failure -> return result
+            is AppResult.Success -> result.value
+        }
+        val groupParams = listOf("build" to "0", "mobi_app" to "web")
+        val group = getImPayload(ProtocolConfig.Paths.IM_GROUP_UNREAD, groupParams) { data ->
+            BiliMessageParser.parseGroupUnread(data)
+        }
+        val groupUnread = (group as? AppResult.Success)?.value ?: 0
+        return AppResult.Success(single + groupUnread)
+    }
+
+    override suspend fun messageUserCards(mids: List<Long>): AppResult<List<UserSummary>> =
+        fetchUserCardsResult(mids)
+
+    private suspend fun fetchUserCardsResult(mids: List<Long>): AppResult<List<UserSummary>> {
+        val distinct = mids.distinct()
+        if (distinct.isEmpty()) return AppResult.Success(emptyList())
+        val collected = mutableListOf<UserSummary>()
+        for (batch in distinct.chunked(20)) {
+            val envelope = when (
+                val raw = fetchImEnvelope(
+                    ProtocolConfig.Paths.IM_USER_CARDS,
+                    listOf("uids" to batch.joinToString(",")),
+                )
+            ) {
+                is AppResult.Failure -> return raw
+                is AppResult.Success -> raw.value
+            }
+            val parsed = parseImPayloadElement(ProtocolConfig.Paths.IM_USER_CARDS, envelope.payload) {
+                BiliMessageParser.parseUserCards(it)
+            }
+            when (parsed) {
+                is AppResult.Failure -> return parsed
+                is AppResult.Success -> collected += parsed.value
+            }
+        }
+        return AppResult.Success(collected)
+    }
+
     // ---- 内部请求与解析 ----
 
     private fun appHeaders(userAgent: String): Map<String, String> =
@@ -792,6 +947,91 @@ class KtorBiliApi(
 
     private fun apiUrl(path: String): String = ProtocolConfig.API_BASE + path
 
+    private val imHeaders: Map<String, String> = mapOf(
+        "Referer" to ProtocolConfig.MESSAGE_REFERER,
+        "Origin" to ProtocolConfig.MESSAGE_ORIGIN,
+    )
+
+    private fun imAuthFailure(code: Int, message: String): AppResult.Failure {
+        val error = AppError.Api(code, message, ApiErrorKind.Unauthorized)
+        if (error.requiresAuthCallback()) onAuthRequired(error)
+        return AppResult.Failure(error)
+    }
+
+    private fun imFailure(envelope: BiliEnvelope): AppResult.Failure {
+        val error = BiliMessageParser.mapError(envelope.code, envelope.message)
+        if (error.requiresAuthCallback()) onAuthRequired(error)
+        return AppResult.Failure(error)
+    }
+
+    private suspend fun fetchImEnvelope(
+        path: String,
+        params: List<Pair<String, String>> = emptyList(),
+    ): AppResult<BiliEnvelope> {
+        val transport = fetchEnvelopeRaw(
+            url = ProtocolConfig.VC_BASE + path,
+            params = params,
+            headers = imHeaders,
+        )
+        val envelope = when (transport) {
+            is AppResult.Failure -> return transport
+            is AppResult.Success -> transport.value
+        }
+        if (envelope.code != 0) return imFailure(envelope)
+        return AppResult.Success(envelope)
+    }
+
+    private suspend fun <T> getImPayload(
+        path: String,
+        params: List<Pair<String, String>> = emptyList(),
+        transform: (JsonObject?) -> T,
+    ): AppResult<T> {
+        val envelope = when (val raw = fetchImEnvelope(path, params)) {
+            is AppResult.Failure -> return raw
+            is AppResult.Success -> raw.value
+        }
+        return parsePayload(path, envelope.payloadObject, transform)
+    }
+
+    private suspend fun <T> postImForm(
+        path: String,
+        form: List<Pair<String, String>>,
+        transform: (JsonObject?) -> T,
+    ): AppResult<T> {
+        val transport = apiClient.postForm(
+            url = ProtocolConfig.VC_BASE + path,
+            form = form,
+            headers = imHeaders,
+            includeOrigin = false,
+        )
+        val parsed = when (transport) {
+            is AppResult.Failure -> return transport
+            is AppResult.Success -> parseEnvelope(transport.value, path)
+        }
+        val envelope = when (parsed) {
+            is AppResult.Failure -> return parsed
+            is AppResult.Success -> parsed.value
+        }
+        if (envelope.code != 0) return imFailure(envelope)
+        return parsePayload(path, envelope.payloadObject, transform)
+    }
+
+    private suspend fun <T> parseImPayloadElement(
+        path: String,
+        payload: JsonElement?,
+        transform: (JsonElement?) -> T,
+    ): AppResult<T> = withContext(dispatcherProvider.default) {
+        try {
+            AppResult.Success(transform(payload))
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            AppResult.Failure(
+                AppError.Parse(path, throwable.message ?: throwable::class.simpleName.orEmpty()),
+            )
+        }
+    }
+
     private suspend fun parseEnvelope(response: RawResponse, path: String): AppResult<BiliEnvelope> =
         withContext(dispatcherProvider.default) {
             BiliEnvelopeParser.parse(response.bodyText(), path)
@@ -800,7 +1040,8 @@ class KtorBiliApi(
     private suspend fun fetchEnvelopeRaw(
         url: String,
         params: List<Pair<String, String>> = emptyList(),
-    ): AppResult<BiliEnvelope> = when (val transport = apiClient.get(url, params)) {
+        headers: Map<String, String> = emptyMap(),
+    ): AppResult<BiliEnvelope> = when (val transport = apiClient.get(url, params, headers)) {
         is AppResult.Failure -> transport
         is AppResult.Success -> parseEnvelope(transport.value, url)
     }

@@ -9,6 +9,9 @@ object ProtocolConfig {
     const val API_BASE = "https://api.bilibili.com"
     const val PASSPORT_BASE = "https://passport.bilibili.com"
     const val WWW_BASE = "https://www.bilibili.com"
+    const val VC_BASE = "https://api.vc.bilibili.com"
+    const val MESSAGE_REFERER = "https://message.bilibili.com/"
+    const val MESSAGE_ORIGIN = "https://message.bilibili.com"
     const val COOKIE_DOMAIN = "bilibili.com"
 
     /**
@@ -140,5 +143,14 @@ object ProtocolConfig {
         const val PGC_SEASON = "/pgc/view/web/season"
         const val PGC_SECTION = "/pgc/web/season/section"
         const val PGC_PLAY_URL = "/pgc/player/web/v2/playurl"
+
+        // 私信 Web 旧接口（api.vc.bilibili.com）。
+        const val IM_SESSIONS = "/session_svr/v1/session_svr/get_sessions"
+        const val IM_MESSAGES = "/svr_sync/v1/svr_sync/fetch_session_msgs"
+        const val IM_SEND = "/web_im/v1/web_im/send_msg"
+        const val IM_ACK = "/session_svr/v1/session_svr/update_ack"
+        const val IM_USER_CARDS = "/account/v1/user/cards"
+        const val IM_SINGLE_UNREAD = "/session_svr/v1/session_svr/single_unread"
+        const val IM_GROUP_UNREAD = "/session_svr/v1/session_svr/my_group_unread"
     }
 }

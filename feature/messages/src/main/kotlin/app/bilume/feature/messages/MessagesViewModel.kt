@@ -8,10 +8,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.bilume.core.auth.AuthState
 import app.bilume.core.common.AppResult
 import app.bilume.core.data.message.MessageRepository
+import app.bilume.core.model.Conversation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -22,8 +24,10 @@ import java.time.ZoneId
  * - 登录态来自 [authState]：仅 [AuthState.LoggedIn] 请求 `MessageRepository.sessions()`；
  *   [AuthState.Guest] 显示登录引导并清理仓库内存态（草稿与 pending）；[AuthState.Unknown]
  *   和 [AuthState.Refreshing] 保持当前状态，避免刷新登录态时闪回登录页。
- * - 门禁错误单独映射为中性不可用提示；要求登录的接口错误也回到登录引导。
- * - 下拉刷新失败时保留已有会话列表，仅设置 [MessagesUiState.refreshError]。
+ * - 要求登录的接口错误回到登录引导；其他错误展示可重试错误态。
+ * - 下拉刷新失败时保留已有会话列表，仅设置 [MessagesUiState.refreshError]；
+ *   加载更多失败保留已有列表，通过 [MessagesUiState.loadMoreError] 提示。
+ * - 会话已读（[MessageRepository.readRevision] 变化）后刷新会话列表未读行。
  */
 class MessagesViewModel(
     private val repository: MessageRepository,
@@ -36,11 +40,22 @@ class MessagesViewModel(
     val uiState: StateFlow<MessagesUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
     private var lastMid: Long? = null
+    private var rawConversations: List<Conversation> = emptyList()
 
     init {
         viewModelScope.launch {
             authState.collect { auth -> onAuthChanged(auth) }
+        }
+        viewModelScope.launch {
+            repository.readRevision.drop(1).collect {
+                if (authState.value is AuthState.LoggedIn &&
+                    _uiState.value.content is MessagesContent.Conversations
+                ) {
+                    refresh()
+                }
+            }
         }
     }
 
@@ -52,6 +67,57 @@ class MessagesViewModel(
     /** 下拉刷新：保留已有列表，失败时只设置刷新错误提示。 */
     fun refresh() {
         startLoad(showLoading = false, force = false)
+    }
+
+    /** 加载更早一页会话（`end_ts` 游标分页）。 */
+    fun loadMore() {
+        val state = _uiState.value
+        val cursor = state.nextCursor
+        if (!state.hasMore || state.isLoadingMore || cursor.isNullOrBlank()) return
+        if (state.content !is MessagesContent.Conversations) return
+        if (loadJob?.isActive == true || loadMoreJob?.isActive == true) return
+        if (authState.value !is AuthState.LoggedIn) return
+        _uiState.update { it.copy(isLoadingMore = true, loadMoreError = null) }
+        loadMoreJob = viewModelScope.launch {
+            val nowSec = clockSec()
+            val result = repository.sessions(cursor)
+            _uiState.update { previous ->
+                when (result) {
+                    is AppResult.Success -> {
+                        val page = result.value
+                        rawConversations = (rawConversations + page.conversations)
+                            .distinctBy { it.sessionId }
+                        val items = rawConversations.toConversationUiList(nowSec = nowSec, zone = zone)
+                        val next = page.nextCursor
+                        val hasMore = !page.end && next != null && next != cursor
+                        if (items.isEmpty()) {
+                            MessagesUiState(content = MessagesContent.Empty)
+                        } else {
+                            previous.copy(
+                                content = MessagesContent.Conversations(items),
+                                nextCursor = next,
+                                hasMore = hasMore,
+                                isLoadingMore = false,
+                                loadMoreError = null,
+                            )
+                        }
+                    }
+
+                    is AppResult.Failure -> {
+                        val error = result.error
+                        if (error.requiresMessageLogin()) {
+                            rawConversations = emptyList()
+                            MessagesUiState(content = MessagesContent.LoggedOut)
+                        } else {
+                            previous.copy(
+                                isLoadingMore = false,
+                                loadMoreError = error.toMessagesUiMessage(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** 供两栏布局在选中会话时创建线程 ViewModel 的工厂。 */
@@ -81,6 +147,9 @@ class MessagesViewModel(
                 lastMid = null
                 loadJob?.cancel()
                 loadJob = null
+                loadMoreJob?.cancel()
+                loadMoreJob = null
+                rawConversations = emptyList()
                 repository.clearLocalState()
                 _uiState.value = MessagesUiState(content = MessagesContent.LoggedOut)
             }
@@ -104,11 +173,21 @@ class MessagesViewModel(
             _uiState.value = MessagesUiState(content = content)
             return
         }
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         val hadConversations = _uiState.value.content is MessagesContent.Conversations
         if (showLoading) {
+            rawConversations = emptyList()
             _uiState.value = MessagesUiState(content = MessagesContent.Loading)
         } else {
-            _uiState.update { it.copy(isRefreshing = true, refreshError = null) }
+            _uiState.update {
+                it.copy(
+                    isRefreshing = true,
+                    refreshError = null,
+                    isLoadingMore = false,
+                    loadMoreError = null,
+                )
+            }
         }
         loadJob = viewModelScope.launch {
             val nowSec = clockSec()
@@ -116,20 +195,32 @@ class MessagesViewModel(
             _uiState.update { previous ->
                 when (result) {
                     is AppResult.Success -> {
-                        val items = result.value.toConversationUiList(nowSec = nowSec, zone = zone)
+                        val page = result.value
+                        rawConversations = page.conversations
+                        val items = rawConversations.toConversationUiList(nowSec = nowSec, zone = zone)
+                        val hasMore = !page.end && page.nextCursor != null
                         if (items.isEmpty()) {
-                            MessagesUiState(content = MessagesContent.Empty)
+                            MessagesUiState(
+                                content = MessagesContent.Empty,
+                                nextCursor = page.nextCursor,
+                                hasMore = hasMore,
+                            )
                         } else {
-                            MessagesUiState(content = MessagesContent.Conversations(items))
+                            MessagesUiState(
+                                content = MessagesContent.Conversations(items),
+                                nextCursor = page.nextCursor,
+                                hasMore = hasMore,
+                            )
                         }
                     }
 
                     is AppResult.Failure -> {
                         val error = result.error
                         when {
-                            error.requiresMessageLogin() -> MessagesUiState(
-                                content = MessagesContent.LoggedOut,
-                            )
+                            error.requiresMessageLogin() -> {
+                                rawConversations = emptyList()
+                                MessagesUiState(content = MessagesContent.LoggedOut)
+                            }
 
                             !showLoading && hadConversations &&
                                 previous.content is MessagesContent.Conversations ->
@@ -137,10 +228,6 @@ class MessagesViewModel(
                                     isRefreshing = false,
                                     refreshError = error.toMessagesUiMessage(),
                                 )
-
-                            error.isMessageGate() -> MessagesUiState(
-                                content = MessagesContent.GateUnavailable,
-                            )
 
                             else -> MessagesUiState(
                                 content = MessagesContent.Error(error.toMessagesUiMessage()),

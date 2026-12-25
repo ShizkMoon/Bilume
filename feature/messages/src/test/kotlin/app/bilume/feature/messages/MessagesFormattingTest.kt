@@ -2,6 +2,7 @@ package app.bilume.feature.messages
 
 import app.bilume.core.model.Message
 import app.bilume.core.model.MessageKind
+import app.bilume.core.model.MessageSpan
 import app.bilume.core.model.MessageState
 import java.time.Instant
 import java.time.ZoneOffset
@@ -151,5 +152,94 @@ class MessagesFormattingTest {
 
         assertEquals("（空消息）", bubbles[0].text)
         assertEquals("卡片消息暂不支持查看", bubbles[1].text)
+    }
+
+    @Test
+    fun `rich message kinds map preview fields spans and fallbacks`() {
+        val now = epoch("2026-12-22T16:00:00Z")
+        val bubbles = buildMessageBubbles(
+            serverMessages = listOf(
+                Message(
+                    msgId = "i1",
+                    sessionId = "s1",
+                    timestampSec = now - 60L,
+                    kind = MessageKind.Image,
+                    content = "图片消息",
+                    imageUrl = "https://i0.hdslb.com/a.jpg",
+                    imageWidth = 800,
+                    imageHeight = 600,
+                ),
+                Message(
+                    msgId = "v1",
+                    sessionId = "s1",
+                    timestampSec = now - 50L,
+                    kind = MessageKind.VideoCard,
+                    content = "视频标题",
+                    title = "视频标题",
+                    subtitle = "UP 主",
+                    coverUrl = "https://i0.hdslb.com/v.jpg",
+                    jumpUrl = "https://www.bilibili.com/video/BV1xx",
+                    bvid = "BV1xx",
+                    durationSec = 95L,
+                ),
+                Message(
+                    msgId = "t1",
+                    sessionId = "s1",
+                    timestampSec = now - 40L,
+                    kind = MessageKind.Notice,
+                    content = "通知正文",
+                    title = "系统通知",
+                    subtitle = "查看",
+                    jumpUrl = "https://example.com/n",
+                ),
+                Message(
+                    msgId = "x1",
+                    sessionId = "s1",
+                    timestampSec = now - 30L,
+                    kind = MessageKind.Text,
+                    content = "你好 [笑]",
+                    spans = listOf(
+                        MessageSpan.Text("你好 "),
+                        MessageSpan.Emoji(text = "[笑]", url = "https://i0.hdslb.com/e.webp", size = 2f),
+                        MessageSpan.Mention("@小明", mid = 2L),
+                        MessageSpan.Link("链接", "https://example.com/a"),
+                    ),
+                ),
+            ),
+            pendingMessages = emptyList(),
+            sessionId = "s1",
+            myMid = 7L,
+            nowSec = now,
+            zone = zone,
+        )
+
+        assertEquals(4, bubbles.size)
+        val image = bubbles[0]
+        assertEquals(MessageKind.Image, image.kind)
+        assertEquals("图片消息", image.text)
+        assertEquals("https://i0.hdslb.com/a.jpg", image.imageUrl)
+        assertEquals(800, image.imageWidth)
+        assertEquals(600, image.imageHeight)
+
+        val video = bubbles[1]
+        assertEquals(MessageKind.VideoCard, video.kind)
+        assertEquals("视频标题", video.text)
+        assertEquals("视频标题", video.title)
+        assertEquals("UP 主", video.subtitle)
+        assertEquals("https://i0.hdslb.com/v.jpg", video.coverUrl)
+        assertEquals("https://www.bilibili.com/video/BV1xx", video.jumpUrl)
+        assertEquals("BV1xx", video.bvid)
+        assertEquals(95L, video.durationSec)
+
+        val notice = bubbles[2]
+        assertEquals(MessageKind.Notice, notice.kind)
+        assertEquals("系统通知", notice.title)
+        assertEquals("通知正文", notice.text)
+        assertEquals("查看", notice.subtitle)
+
+        val text = bubbles[3]
+        assertEquals(MessageKind.Text, text.kind)
+        assertEquals(4, text.spans.size)
+        assertEquals(MessageSpan.Emoji("[笑]", "https://i0.hdslb.com/e.webp", 2f), text.spans[1])
     }
 }

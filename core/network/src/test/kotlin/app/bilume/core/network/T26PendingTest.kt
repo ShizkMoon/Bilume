@@ -3,7 +3,6 @@ package app.bilume.core.network
 import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
-import app.bilume.core.model.MessageKind
 import app.bilume.core.model.PgcEpisode
 import app.bilume.core.model.PgcRights
 import app.bilume.core.model.PgcSeason
@@ -34,10 +33,6 @@ class T26PendingTest {
             api.pgcSeason(epId = 2L),
             api.pgcSection(1L),
             api.pgcPlayUrl(1L),
-            api.imSessions(),
-            api.imMessages("s-1"),
-            api.imSend("s-1", "text"),
-            api.imUnread(),
             api.danmakuSend(1L, "text", 1000L),
         )
         for (result in results) {
@@ -126,95 +121,11 @@ class T26PendingTest {
     }
 
     @Test
-    fun `im sessions fixture previews text content and unread counts`() {
-        val sessions = assertIs<AppResult.Success<List<T26ImSession>>>(
-            T26CandidateParser.parseImSessions(fixture("t26_im_sessions.json")),
-        ).value
-        assertEquals(2, sessions.size)
-        val first = sessions[0]
-        assertEquals("s-1", first.sessionId)
-        assertEquals(900_000_020L, first.peerMid)
-        assertEquals("对方用户", first.peerName)
-        assertEquals("https://i0.hdslb.com/bfs/face/peer.jpg", first.avatarUrl)
-        assertEquals("最后一条消息", first.lastMessagePreview)
-        assertEquals(1_700_001_234L, first.lastTimeSec)
-        assertEquals(2, first.unreadCount)
-
-        val second = sessions[1]
-        assertEquals("s-2", second.sessionId)
-        assertEquals("摘要文本", second.lastMessagePreview)
-        assertEquals(1, second.unreadCount)
-    }
-
-    @Test
-    fun `im messages fixture maps text card and unknown kinds`() {
-        val page = assertIs<AppResult.Success<T26ImMessagesPage>>(
-            T26CandidateParser.parseImMessages(fixture("t26_im_messages.json")),
-        ).value
-        assertEquals(3, page.messages.size)
-        assertEquals("cursor-2", page.nextCursor)
-        assertFalse(page.end)
-
-        val text = page.messages[0]
-        assertEquals("m-1", text.msgId)
-        assertEquals(900_000_020L, text.senderUid)
-        assertEquals(MessageKind.Text, text.kind)
-        assertEquals("纯文本消息", text.content)
-        assertEquals("1", text.rawType)
-
-        val card = page.messages[1]
-        assertEquals(MessageKind.Card, card.kind)
-        assertEquals("[卡片消息]", card.content)
-        assertEquals("6", card.rawType)
-
-        val unknown = page.messages[2]
-        assertEquals(MessageKind.Unknown, unknown.kind)
-        assertEquals("[暂不支持的消息]", unknown.content)
-        assertEquals("99", unknown.rawType)
-    }
-
-    @Test
-    fun `im send ack unread and danmaku send fixtures parse`() {
-        val ack = assertIs<AppResult.Success<T26ImSendAck>>(
-            T26CandidateParser.parseImSend(fixture("t26_im_send.json")),
-        ).value
-        assertEquals("m-10", ack.msgId)
-        assertEquals(1_700_002_000L, ack.serverTimeSec)
-
-        val unread = assertIs<AppResult.Success<T26ImUnread>>(
-            T26CandidateParser.parseImUnread("""{"code":0,"data":{"unread":3}}"""),
-        ).value
-        assertEquals(3, unread.unread)
-
+    fun `danmaku send fixture parses ack`() {
         val danmaku = assertIs<AppResult.Success<T26DanmakuSendAck>>(
             T26CandidateParser.parseDanmakuSend(fixture("t26_danmaku_send.json")),
         ).value
         assertEquals(123_456_789L, danmaku.dmid)
         assertEquals(true, danmaku.visible)
-    }
-
-    @Test
-    fun `t26 candidate parsers map business errors and tolerate empty payloads`() {
-        val loginFailure = assertIs<AppResult.Failure>(
-            T26CandidateParser.parseImMessages("""{"code":-101,"message":"账号未登录"}"""),
-        )
-        val error = assertIs<AppError.Api>(loginFailure.error)
-        assertEquals(-101, error.code)
-        assertEquals(ApiErrorKind.Unauthorized, error.kind)
-        assertTrue(error.loginRequired)
-
-        val emptySessions = assertIs<AppResult.Success<List<T26ImSession>>>(
-            T26CandidateParser.parseImSessions("""{"code":0,"data":{}}"""),
-        ).value
-        assertTrue(emptySessions.isEmpty())
-
-        val broken = assertIs<AppResult.Failure>(T26CandidateParser.parseImSessions("not-json"))
-        assertIs<AppError.Parse>(broken.error)
-
-        val emptyAck = assertIs<AppResult.Success<T26ImSendAck>>(
-            T26CandidateParser.parseImSend("""{"code":0,"data":{}}"""),
-        ).value
-        assertNull(emptyAck.msgId)
-        assertNull(emptyAck.serverTimeSec)
     }
 }

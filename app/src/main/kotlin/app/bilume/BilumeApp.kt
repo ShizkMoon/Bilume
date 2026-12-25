@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,9 +20,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.bilume.core.auth.AuthState
-import app.bilume.core.common.AppResult
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.navigation.AnimeEmbyPlayerRoute
 import app.bilume.core.navigation.AnimePlayerRoute
@@ -113,15 +114,16 @@ private fun BilumeReadyApp(
     val resolvedThemeState = themeState ?: storedThemeState
     BilumeAppTheme(state = resolvedThemeState) {
         val authState by container.authState.collectAsStateWithLifecycle()
-        var unreadMessages by remember { mutableIntStateOf(0) }
-        LaunchedEffect(authState) {
-            unreadMessages = if (authState is AuthState.LoggedIn) {
-                when (val result = container.repositories.message.unread()) {
-                    is AppResult.Success -> result.value
-                    is AppResult.Failure -> 0
-                }
-            } else {
-                0
+        val unreadMessages by container.repositories.message.unreadCount.collectAsStateWithLifecycle()
+        val lifecycleOwner = LocalLifecycleOwner.current
+        LaunchedEffect(authState, lifecycleOwner) {
+            val messageRepository = container.repositories.message
+            if (authState !is AuthState.LoggedIn) {
+                messageRepository.resetUnread()
+                return@LaunchedEffect
+            }
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                messageRepository.refreshUnread()
             }
         }
 

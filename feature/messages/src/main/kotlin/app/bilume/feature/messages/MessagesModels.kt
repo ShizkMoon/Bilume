@@ -7,34 +7,25 @@ import app.bilume.core.data.message.MessageRepository
 import app.bilume.core.model.Conversation
 import app.bilume.core.model.Message
 import app.bilume.core.model.MessageKind
+import app.bilume.core.model.MessageSpan
 import app.bilume.core.model.MessageState
 import app.bilume.core.ui.UiMessage
-import app.bilume.core.ui.UiNextAction
 import app.bilume.core.ui.toUiMessage
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
-/**
- * 私信功能门禁文案。
- *
- * [MSG_GATE_ERROR] 是识别门禁错误的内部匹配串，不对用户展示；用户可见文案不出现
- * 内部错误码、接口或契约类工程词。门禁错误只显示固定文案，不透出内部异常、接口路径
- * 或服务端原始 message。
- */
-internal const val MSG_GATE_ERROR: String = "T26 契约未冻结，端点未启用"
-internal const val MSG_GATE_TITLE: String = "私信功能暂未开放"
-internal const val MSG_GATE_DESCRIPTION: String = "可以先到搜索页找找想看的视频"
-internal const val MSG_GATE_ACTION: String = "去搜索"
-internal const val MSG_SEND_GATE_DESCRIPTION: String = "私信功能暂未开放，消息未发送，草稿已保留"
 internal const val MSG_EMPTY_TITLE: String = "还没有私信"
 internal const val MSG_EMPTY_DESCRIPTION: String = "去搜索页找到 UP 主，发起私信后会显示在这里"
+internal const val MSG_EMPTY_ACTION: String = "去搜索"
 internal const val MSG_LOGIN_TITLE: String = "登录后查看私信"
 internal const val MSG_LOGIN_DESCRIPTION: String = "登录后可查看会话历史并发送私信"
 internal const val MSG_UNKNOWN_PEER: String = "未知用户"
 internal const val MSG_EMPTY_PREVIEW: String = "暂无消息"
 internal const val MESSAGE_TIME_GROUP_GAP_SEC: Long = 5L * 60L
+private const val OPTIMISTIC_MATCH_WINDOW_SEC: Long = 5L
 
 private val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 private val dateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd", Locale.ROOT)
@@ -49,6 +40,7 @@ data class ConversationUi(
     val preview: String,
     val timeLabel: String?,
     val unreadCount: Int,
+    val isPinned: Boolean = false,
 ) {
     val hasUnread: Boolean get() = unreadCount > 0
 }
@@ -59,8 +51,6 @@ sealed interface MessagesContent {
     data object Loading : MessagesContent
 
     data object LoggedOut : MessagesContent
-
-    data object GateUnavailable : MessagesContent
 
     data object Empty : MessagesContent
 
@@ -75,6 +65,10 @@ data class MessagesUiState(
     val content: MessagesContent = MessagesContent.Loading,
     val isRefreshing: Boolean = false,
     val refreshError: UiMessage? = null,
+    val nextCursor: String? = null,
+    val hasMore: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val loadMoreError: UiMessage? = null,
 )
 
 /** 单条消息气泡展示数据。 */
@@ -86,6 +80,17 @@ data class MessageBubbleUi(
     val isOwn: Boolean,
     val timeLabel: String?,
     val localId: String?,
+    val kind: MessageKind = MessageKind.Text,
+    val spans: List<MessageSpan> = emptyList(),
+    val imageUrl: String = "",
+    val imageWidth: Int = 0,
+    val imageHeight: Int = 0,
+    val title: String = "",
+    val subtitle: String = "",
+    val coverUrl: String = "",
+    val jumpUrl: String = "",
+    val bvid: String = "",
+    val durationSec: Long = 0L,
 )
 
 /** 会话详情内容状态；[Loaded] 内消息为空表示“无消息但可输入”。 */
@@ -96,8 +101,6 @@ sealed interface MessageThreadContent {
     data object NoSession : MessageThreadContent
 
     data object LoggedOut : MessageThreadContent
-
-    data object GateUnavailable : MessageThreadContent
 
     data class Error(val message: UiMessage) : MessageThreadContent
 
@@ -113,11 +116,10 @@ data class MessageThreadUiState(
     val draftText: String = "",
     val isSending: Boolean = false,
     val sendError: UiMessage? = null,
+    val isLoadingOlder: Boolean = false,
+    val hasOlder: Boolean = false,
+    val olderError: UiMessage? = null,
 )
-
-/** 判断错误是否为 T26 私信门禁。 */
-internal fun AppError.isMessageGate(): Boolean =
-    this is AppError.Api && code == -1 && kind == ApiErrorKind.Unknown && message == MSG_GATE_ERROR
 
 /** 判断错误是否要求重新登录，需要展示登录引导而不是普通错误。 */
 internal fun AppError.requiresMessageLogin(): Boolean = when (this) {
@@ -126,36 +128,23 @@ internal fun AppError.requiresMessageLogin(): Boolean = when (this) {
     else -> false
 }
 
-private fun gateUiMessage(): UiMessage = UiMessage(
-    title = MSG_GATE_TITLE,
-    description = MSG_GATE_DESCRIPTION,
-    canRetry = false,
-    nextAction = UiNextAction.None,
-)
+/** 把私信错误映射为用户文案，统一交给 core:ui 的错误映射。 */
+internal fun AppError.toMessagesUiMessage(): UiMessage = toUiMessage()
 
-/** 把私信错误映射为用户文案：门禁固定文案，其他错误交由 core:ui。 */
-internal fun AppError.toMessagesUiMessage(): UiMessage =
-    if (isMessageGate()) gateUiMessage() else toUiMessage()
+/** 发送失败文案；与普通错误一致，保留草稿并提供重试。 */
+internal fun AppError.toMessageSendUiMessage(): UiMessage = toUiMessage()
 
-/** 发送失败文案：门禁时明确说明消息未发送且草稿已保留；门禁下重试必败，不提供重试。 */
-internal fun AppError.toMessageSendUiMessage(): UiMessage = if (isMessageGate()) {
-    UiMessage(
-        title = MSG_GATE_TITLE,
-        description = MSG_SEND_GATE_DESCRIPTION,
-        canRetry = false,
-        nextAction = UiNextAction.None,
-    )
-} else {
-    toUiMessage()
-}
-
-/** 会话列表映射：过滤空 sessionId、按 sessionId 去重、按最近活跃排序并补齐缺失字段占位。 */
+/** 会话列表映射：过滤空 sessionId、按 sessionId 去重、置顶在前并按最近活跃排序。 */
 internal fun List<Conversation>.toConversationUiList(
     nowSec: Long,
     zone: ZoneId = ZoneId.systemDefault(),
 ): List<ConversationUi> = filter { it.sessionId.isNotBlank() }
     .distinctBy { it.sessionId }
-    .sortedWith(compareByDescending<Conversation> { it.lastTimeSec }.thenBy { it.sessionId })
+    .sortedWith(
+        compareByDescending<Conversation> { it.isPinned }
+            .thenByDescending { it.lastTimeSec }
+            .thenBy { it.sessionId },
+    )
     .map { conversation ->
         ConversationUi(
             sessionId = conversation.sessionId,
@@ -164,6 +153,7 @@ internal fun List<Conversation>.toConversationUiList(
             preview = conversation.lastMessagePreview.trim().ifBlank { MSG_EMPTY_PREVIEW },
             timeLabel = formatConversationTime(conversation.lastTimeSec, nowSec, zone),
             unreadCount = conversation.unreadCount.coerceAtLeast(0),
+            isPinned = conversation.isPinned,
         )
     }
 
@@ -199,15 +189,71 @@ internal fun formatMessageTime(
     val clock = timeFormatter.format(time)
     return when {
         time.toLocalDate() == now.toLocalDate() -> clock
-        time.year == now.year -> "${dateFormatter.format(time)} $clock"
-        else -> "${fullDateFormatter.format(time)} $clock"
+        time.year == now.year -> "${dateFormatter.format(time)} ${clock}"
+        else -> "${fullDateFormatter.format(time)} ${clock}"
+    }
+}
+
+/**
+ * 合并两段消息：按 seqno / msgId / 相同的服务端时间与内容去重；本地乐观消息与时间相差
+ * 5 秒内、内容和类型相同的服务端消息视为同一条并保留服务端版本；最后按 seqno 与时间排序。
+ */
+internal fun mergeThreadMessages(
+    current: List<Message>,
+    incoming: List<Message>,
+): List<Message> {
+    val server = mutableListOf<Message>()
+    for (message in current + incoming) {
+        if (message.localId != null) continue
+        val existingIndex = server.indexOfFirst { sameServerMessage(it, message) }
+        if (existingIndex >= 0) {
+            server[existingIndex] = message
+        } else {
+            server.add(message)
+        }
+    }
+    val optimistic = (current + incoming)
+        .filter { it.localId != null }
+        .distinctBy { it.localId }
+        .filterNot { local ->
+            server.any { candidate ->
+                val sameId = local.msgId.isNotBlank() && candidate.msgId.isNotBlank() &&
+                    local.msgId == candidate.msgId
+                val sameSeqno = local.seqno > 0L && candidate.seqno > 0L &&
+                    local.seqno == candidate.seqno
+                val samePayload = local.kind == candidate.kind &&
+                    local.content == candidate.content &&
+                    abs(local.timestampSec - candidate.timestampSec) <= OPTIMISTIC_MATCH_WINDOW_SEC
+                sameId || sameSeqno || samePayload
+            }
+        }
+    return (server + optimistic).sortedWith(::compareMessages)
+}
+
+private fun sameServerMessage(a: Message, b: Message): Boolean {
+    if (a.seqno > 0L && b.seqno > 0L && a.seqno == b.seqno) return true
+    if (a.msgId.isNotBlank() && b.msgId.isNotBlank() && a.msgId == b.msgId) return true
+    return a.senderUid == b.senderUid &&
+        a.timestampSec == b.timestampSec &&
+        a.kind == b.kind &&
+        a.content == b.content
+}
+
+private fun compareMessages(a: Message, b: Message): Int {
+    if (a.seqno > 0L && b.seqno > 0L) return a.seqno.compareTo(b.seqno)
+    val timeCompare = a.timestampSec.compareTo(b.timestampSec)
+    if (timeCompare != 0) return timeCompare
+    return when {
+        a.seqno > 0L && b.seqno <= 0L -> -1
+        a.seqno <= 0L && b.seqno > 0L -> 1
+        else -> (a.localId ?: a.msgId).compareTo(b.localId ?: b.msgId)
     }
 }
 
 /**
  * 合并服务端消息与本地 pending 消息为气泡列表。
  *
- * 按 messageKey 去重并按时间升序；首条或与上一组间隔达到 5 分钟时生成时间标签。
+ * 按消息身份去重并按时间升序；首条或与上一组间隔达到 5 分钟时生成时间标签。
  * 本地 pending（localId 非空）与发送者等于当前账号的消息渲染为己方气泡。
  */
 internal fun buildMessageBubbles(
@@ -218,9 +264,10 @@ internal fun buildMessageBubbles(
     nowSec: Long,
     zone: ZoneId = ZoneId.systemDefault(),
 ): List<MessageBubbleUi> {
-    val combined = (serverMessages + pendingMessages.filter { it.sessionId == sessionId })
-        .distinctBy { MessageRepository.messageKey(it) }
-        .sortedBy { it.timestampSec }
+    val combined = mergeThreadMessages(
+        serverMessages,
+        pendingMessages.filter { it.sessionId == sessionId },
+    )
     var previousShownAt: Long? = null
     return combined.map { message ->
         val lastShown = previousShownAt
@@ -240,12 +287,31 @@ internal fun buildMessageBubbles(
             isOwn = message.localId != null || (myMid > 0L && message.senderUid == myMid),
             timeLabel = timeLabel,
             localId = message.localId?.takeIf { message.state != MessageState.Sent },
+            kind = message.kind,
+            spans = message.spans,
+            imageUrl = message.imageUrl,
+            imageWidth = message.imageWidth,
+            imageHeight = message.imageHeight,
+            title = message.title,
+            subtitle = message.subtitle,
+            coverUrl = message.coverUrl,
+            jumpUrl = message.jumpUrl,
+            bvid = message.bvid,
+            durationSec = message.durationSec,
         )
     }
 }
 
 private fun bubbleText(message: Message): String = when (message.kind) {
     MessageKind.Text -> message.content.trim().ifEmpty { "（空消息）" }
+    MessageKind.Image -> "图片消息"
+    MessageKind.Sticker -> "表情"
+    MessageKind.VideoCard -> message.title.trim().ifBlank { "视频" }
+    MessageKind.DynamicCard -> message.title.trim().ifBlank { "动态" }
+    MessageKind.ArticleCard -> message.title.trim().ifBlank { "专栏" }
+    MessageKind.LinkCard -> message.title.trim().ifBlank { "链接" }
+    MessageKind.Notice -> message.content.trim()
+    MessageKind.Hint -> message.content.trim()
     MessageKind.Card -> "卡片消息暂不支持查看"
     MessageKind.Unknown -> "不支持的消息类型，请到手机客户端查看"
 }

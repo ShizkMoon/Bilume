@@ -8,4 +8,5 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:navigation"))
     implementation(project(":core:auth"))
+    implementation(libs.coil.compose)
 }
