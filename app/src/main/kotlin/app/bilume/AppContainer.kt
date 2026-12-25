@@ -42,6 +42,9 @@ import app.bilume.feature.video.VideoCommentSort
 import app.bilume.feature.video.VideoDependencies
 import app.bilume.feature.video.VideoPlayerFactory
 import app.bilume.feature.video.createVideoDependencies
+import app.bilume.theme.BilumeAppThemeState
+import app.bilume.theme.LaunchAppearance
+import app.bilume.theme.toBilumeAppThemeState
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import java.io.File
@@ -49,7 +52,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -61,11 +63,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 private const val WARM_UP_MAX_ATTEMPTS = 2
-private const val AUTH_RESTORE_READY_TIMEOUT_MS = 3_000L
-private const val AUTH_STATE_PUBLISH_TIMEOUT_MS = 500L
 
 /**
  * Decides when an auth-state change must trigger local user-data cleanup.
@@ -98,6 +97,11 @@ internal class AuthCleanupGate {
 class AppContainer(context: Context) {
     private val appContext: Context = context.applicationContext
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** 启动首帧使用的持久化外观；DataStore 异步结果到达后由其流接管更新。 */
+    val initialThemeState: BilumeAppThemeState by lazy {
+        LaunchAppearance.readThemeState(appContext)
+    }
 
     private val authStateBridge = AuthStateBridge(applicationScope)
     val authState: StateFlow<AuthState> = authStateBridge.authState
@@ -140,7 +144,12 @@ class AppContainer(context: Context) {
 
     // Coil reuses the no-cookie CDN OkHttp client instead of allocating a fourth client.
     private val imageLoaderProviderDelegate = lazy {
-        ImageLoaderProvider(appContext, network.cdnClient.okHttpClient, applicationScope)
+        ImageLoaderProvider(
+            context = appContext,
+            okHttpClient = network.cdnClient.okHttpClient,
+            scope = applicationScope,
+            initialLimitMb = latestPreferences.value.storage.imageCacheLimitMb,
+        )
     }
     private val imageLoaderProvider: ImageLoaderProvider by imageLoaderProviderDelegate
     private val imageLoader: ImageLoader
@@ -171,7 +180,7 @@ class AppContainer(context: Context) {
             settingsRepository = settingsRepository,
             scope = applicationScope,
             manifestDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_MANIFEST_DIRECTORY_NAME),
-            isLoggedIn = { authState.value is AuthState.LoggedIn },
+            isLoggedIn = { authState.value is AuthState.LoggedIn || authState.value is AuthState.Refreshing },
             onClearImageCache = {
                 withContext(Dispatchers.IO) { imageLoaderProvider.clearCache() }
             },
@@ -209,6 +218,7 @@ class AppContainer(context: Context) {
     private val offlineBackendDelegate = lazy {
         Media3DownloadBackend(appContext) { network.cdnClient }
     }
+    // 离线下载初始化和索引扫描延迟到首次进入离线页、下载、离线播放或下载服务恢复时触发。
     private val offlineDownloadsDelegate = lazy {
         OfflineDownloadRepository.construct(
             context = appContext,
@@ -252,32 +262,39 @@ class AppContainer(context: Context) {
 
     private val authRefreshTriggered = AtomicBoolean(false)
 
-    // Restore runs as its own background job so the ready wait can time out without cancelling
-    // a restore that is already publishing cached or authenticated state.
-    private val authRestoreJob: Job by lazy {
-        applicationScope.launch {
-            try {
+    private val startupAuthCoordinator: StartupAuthCoordinator by lazy {
+        StartupAuthCoordinator(
+            scope = applicationScope,
+            loadLocal = {
+                val repository = authRepository
+                repository.restoreLocal()
+                repository.authState.value
+            },
+            verifyRemote = {
                 val repository = authRepository
                 repository.restore()
-                val restored = repository.authState.value
-                withTimeoutOrNull(AUTH_STATE_PUBLISH_TIMEOUT_MS) {
-                    authState.first { it == restored }
+                repository.authState.value
+            },
+            publish = { state -> authStateBridge.publish(state) },
+            onRemoteVerified = { state ->
+                if (state is AuthState.LoggedIn) {
+                    triggerAuthRefresh(authRepository)
                 }
-                if (repository.authState.value is AuthState.LoggedIn) {
-                    triggerAuthRefresh(repository)
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // Failure keeps the lightweight Unknown/Guest fallback and never blocks ready.
-            }
-        }
+            },
+        )
     }
 
     private val bootstrap = BootstrapCoordinator(
         scope = applicationScope,
         steps = listOf(
-            BootstrapStep(name = "settings", maxAttempts = WARM_UP_MAX_ATTEMPTS) { settingsRepository },
+            BootstrapStep(name = "settings", maxAttempts = WARM_UP_MAX_ATTEMPTS) {
+                val preferences = settingsRepository.preferences.first()
+                latestPreferences.value = preferences
+                LaunchAppearance.writeThemeState(
+                    context = appContext,
+                    state = preferences.appearance.toBilumeAppThemeState(),
+                )
+            },
             BootstrapStep(name = "network", maxAttempts = WARM_UP_MAX_ATTEMPTS) { network },
             BootstrapStep(name = "database", maxAttempts = WARM_UP_MAX_ATTEMPTS) { database },
             BootstrapStep(
@@ -292,20 +309,21 @@ class AppContainer(context: Context) {
             ) { repositories },
             BootstrapStep(
                 name = "imageLoader",
-                dependsOn = setOf("network"),
+                dependsOn = setOf("settings", "network"),
                 maxAttempts = WARM_UP_MAX_ATTEMPTS,
-            ) { imageLoader },
+            ) {
+                applyRuntimePreferences(latestPreferences.value)
+                imageLoader
+            },
             BootstrapStep(
-                name = "authRestore",
+                name = "authLocal",
                 dependsOn = setOf("authRepository"),
-                execute = {
-                    // Wait for restore so the first ready UI already reflects the local session,
-                    // but cap the wait so a slow network never keeps the bootstrap shell forever.
-                    withTimeoutOrNull(AUTH_RESTORE_READY_TIMEOUT_MS) {
-                        authRestoreJob.join()
-                    }
-                },
-            ),
+                maxAttempts = WARM_UP_MAX_ATTEMPTS,
+            ) { startupAuthCoordinator.restoreLocal() },
+            BootstrapStep(
+                name = "authRemote",
+                dependsOn = setOf("authLocal"),
+            ) { startupAuthCoordinator.startRemoteVerification() },
         ),
     )
 
@@ -324,6 +342,10 @@ class AppContainer(context: Context) {
             try {
                 settingsRepository.preferences.collect { preferences ->
                     latestPreferences.value = preferences
+                    LaunchAppearance.writeThemeState(
+                        context = appContext,
+                        state = preferences.appearance.toBilumeAppThemeState(),
+                    )
                     applyRuntimePreferences(preferences)
                 }
             } catch (cancellation: CancellationException) {
@@ -331,9 +353,6 @@ class AppContainer(context: Context) {
             } catch (_: Throwable) {
                 // 设置读取失败时保留默认缓存策略。
             }
-        }
-        applicationScope.launch {
-            runCatching { offlineDownloadsDelegate.value.start() }
         }
     }
 

@@ -82,6 +82,7 @@ fun BilumeApp(
     paneModeState: AppPaneModeState = rememberAppPaneModeState(),
 ) {
     val ready by container.ready.collectAsStateWithLifecycle()
+    val launchThemeState = themeState ?: container.initialThemeState
     if (ready) {
         BilumeReadyApp(
             container = container,
@@ -91,17 +92,18 @@ fun BilumeApp(
             onConfirmPlaybackNotification = onConfirmPlaybackNotification,
             onDismissPlaybackNotification = onDismissPlaybackNotification,
             themeState = themeState,
+            initialThemeState = launchThemeState,
             paneModeState = paneModeState,
         )
     } else {
-        BilumeBootstrapShell(themeState = themeState)
+        BilumeBootstrapShell(themeState = launchThemeState)
     }
 }
 
 @Composable
-private fun BilumeBootstrapShell(themeState: BilumeAppThemeState?) {
+private fun BilumeBootstrapShell(themeState: BilumeAppThemeState) {
     val loadingLabel = stringResource(R.string.bootstrap_loading)
-    BilumeAppTheme(state = themeState ?: BilumeAppThemeState()) {
+    BilumeAppTheme(state = themeState) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -122,20 +124,22 @@ private fun BilumeReadyApp(
     onConfirmPlaybackNotification: () -> Unit,
     onDismissPlaybackNotification: () -> Unit,
     themeState: BilumeAppThemeState?,
+    initialThemeState: BilumeAppThemeState,
     paneModeState: AppPaneModeState,
 ) {
     val settingsRepository = container.settingsRepository
     val storedThemeState by remember(settingsRepository) {
         settingsRepository.themeStateFlow()
-    }.collectAsStateWithLifecycle(initialValue = BilumeAppThemeState())
+    }.collectAsStateWithLifecycle(initialValue = initialThemeState)
     val resolvedThemeState = themeState ?: storedThemeState
     BilumeAppTheme(state = resolvedThemeState) {
         val authState by container.authState.collectAsStateWithLifecycle()
+        val loggedIn by container.isLoggedIn.collectAsStateWithLifecycle()
         val unreadMessages by container.repositories.message.unreadCount.collectAsStateWithLifecycle()
         val lifecycleOwner = LocalLifecycleOwner.current
-        LaunchedEffect(authState, lifecycleOwner) {
+        LaunchedEffect(loggedIn, lifecycleOwner) {
             val messageRepository = container.repositories.message
-            if (authState !is AuthState.LoggedIn) {
+            if (!loggedIn) {
                 messageRepository.resetUnread()
                 return@LaunchedEffect
             }

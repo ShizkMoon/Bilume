@@ -78,6 +78,31 @@ class AuthStateBridgeTest {
         }
     }
 
+    @Test
+    fun `refreshing counts as logged in and publish updates synchronously`() = runTest {
+        val source = MutableStateFlow<AuthState>(AuthState.Guest)
+        val scope = testBridgeScope()
+        try {
+            val bridge = AuthStateBridge(scope)
+            bridge.attach(source)
+
+            source.value = AuthState.Refreshing
+            assertEquals(AuthState.Refreshing, bridge.authState.value)
+            assertTrue(bridge.isLoggedIn.value)
+
+            val local = AuthState.LoggedIn(mid = 9L, uname = "local")
+            bridge.publish(local)
+            assertEquals(local, bridge.authState.value)
+            assertTrue(bridge.isLoggedIn.value)
+
+            bridge.publish(AuthState.Guest)
+            assertEquals(AuthState.Guest, bridge.authState.value)
+            assertFalse(bridge.isLoggedIn.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun TestScope.testBridgeScope(): CoroutineScope =
         CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
 }

@@ -4,11 +4,8 @@ import app.bilume.core.auth.AuthState
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -22,21 +19,22 @@ internal class AuthStateBridge(private val scope: CoroutineScope) {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Unknown)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
-    val isLoggedIn: StateFlow<Boolean> = authState
-        .map { state -> state is AuthState.LoggedIn }
-        .stateIn(
-            scope = scope,
-            started = SharingStarted.Eagerly,
-            initialValue = false,
-        )
+    private val _isLoggedIn = MutableStateFlow(false)
+    val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
     private val attached = AtomicBoolean(false)
 
+    /** 同步发布状态，使首帧 ready 界面立即看到本地恢复结果。 */
+    fun publish(state: AuthState) {
+        _authState.value = state
+        _isLoggedIn.value = state is AuthState.LoggedIn || state is AuthState.Refreshing
+    }
+
     fun attach(source: StateFlow<AuthState>) {
         if (!attached.compareAndSet(false, true)) return
-        _authState.value = source.value
+        publish(source.value)
         scope.launch {
-            source.collect { state -> _authState.value = state }
+            source.collect { state -> publish(state) }
         }
     }
 }

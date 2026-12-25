@@ -31,8 +31,19 @@ interface AuthRepository {
      * - 有会话或 Cookie → 调 nav 验证并刷新资料；成功后更新会话。
      * - nav 返回 -101/-111 或非登录态 → 清会话并转 Guest。
      * - 网络/超时等非鉴权失败 → 保留本地会话的离线 LoggedIn；无本地资料则 Guest。
+     *
+     * 已有本地缓存时不会先降级为 [AuthState.Refreshing]，远端校验期间保留当前 LoggedIn/Unknown，
+     * 避免后台恢复导致界面跳变。
      */
     suspend fun restore()
+
+    /**
+     * 仅从本地会话与 Cookie 恢复登录态，不发起网络请求。
+     *
+     * 启动阶段先用本地状态驱动首页与骨架，远端校验由 [restore] 在后台完成；
+     * 默认实现不修改状态，便于测试替身保持兼容。
+     */
+    suspend fun restoreLocal() {}
 
     /** 清除 Cookie、会话快照与内存态，转为 Guest（AUTH-02）。 */
     suspend fun logout()

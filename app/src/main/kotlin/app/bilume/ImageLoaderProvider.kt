@@ -27,10 +27,14 @@ class ImageLoaderProvider(
     private val scope: CoroutineScope,
     private val retireDelayMs: Long = DEFAULT_RETIRE_DELAY_MS,
     private val diskDirectory: File = File(context.cacheDir, "image_cache"),
+    initialLimitMb: Int = StoragePreferences.DEFAULT_IMAGE_CACHE_LIMIT_MB,
 ) {
     private val appContext = context.applicationContext
     private val lock = Any()
-    private var desiredLimitMb: Int = StoragePreferences.DEFAULT_IMAGE_CACHE_LIMIT_MB
+    private var desiredLimitMb: Int = initialLimitMb.coerceIn(
+        StoragePreferences.MIN_CACHE_LIMIT_MB,
+        StoragePreferences.MAX_CACHE_LIMIT_MB,
+    )
     private var current: ImageLoader? = null
     private var builtLimitMb: Int? = null
 

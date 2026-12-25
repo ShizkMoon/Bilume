@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FB7299</color>
+    <!-- 与 BilumeColors 品牌浅/深背景一致，避免启动窗口与首帧主题不一致。 -->
+    <color name="bilume_launch_background_light">#FCF8F9</color>
+    <color name="bilume_launch_background_dark">#130B0D</color>
 </resources>

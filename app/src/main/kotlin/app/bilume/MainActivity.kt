@@ -3,6 +3,7 @@ package app.bilume
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,6 +24,7 @@ import app.bilume.core.offline.DownloadNotifications
 import app.bilume.core.player.PlaybackNotificationPermissionPolicy
 import app.bilume.core.player.media3.PlaybackNotificationPermissionRequests
 import app.bilume.navigation.DeepLinkEntry
+import app.bilume.theme.LaunchAppearance
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -38,10 +40,20 @@ class MainActivity : ComponentActivity() {
     ) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val container = (application as BilumeApplication).container
+        val launchThemeState = container.initialThemeState
+        val launchDark = LaunchAppearance.isDark(this, launchThemeState)
+        val launchTheme = if (launchDark) R.style.Theme_Bilume_Dark else R.style.Theme_Bilume_Light
+        setTheme(launchTheme)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setSplashScreenTheme(launchTheme)
+        }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawable(
+            ColorDrawable(LaunchAppearance.resolveBackgroundColor(this, launchThemeState)),
+        )
         deepLink = parseLaunchEntry(intent)
-        val container = (application as BilumeApplication).container
         observePlaybackNotificationPermissionRequests()
         setContent {
             BilumeSkeletonPulseProvider {

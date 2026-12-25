@@ -21,6 +21,7 @@ import app.bilume.core.network.RiskSmsSendResult
 import app.bilume.core.network.RiskTelVerify
 import app.bilume.core.network.SmsCountries
 import app.bilume.core.network.SmsSendResult
+import app.bilume.core.network.StoredCookie
 import app.bilume.core.network.loginRequired
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -48,26 +49,32 @@ class DefaultAuthRepository(
     // 整条刷新链（cookieRefresh、nav、会话写回）按 single-flight 合并，避免并发重复请求与重复写会话。
     private val refreshFlight = SingleFlight<Unit, AppResult<Unit>>()
 
+    // 启动后台校验与个人页的按需恢复可能并发，合并为一次 nav 校验，避免重复请求与状态抖动。
+    private val restoreFlight = SingleFlight<Unit, Unit>()
+
     // ---- 会话恢复与登出 ----
 
+    override suspend fun restoreLocal() {
+        when (val local = loadLocalRestore()) {
+            LocalRestore.Empty -> _authState.value = AuthState.Guest
+            LocalRestore.Cleared -> Unit
+            is LocalRestore.Ready -> _authState.value = local.cached ?: AuthState.Unknown
+        }
+    }
+
     override suspend fun restore() {
-        val session = sessionManager.load()
-        val storedCookies = cookieStore.readAll()
-        if (session == null && storedCookies.isEmpty()) {
-            _authState.value = AuthState.Guest
-            return
-        }
-        val effectiveCookies = storedCookies.ifEmpty { session?.cookies.orEmpty() }
-        if (effectiveCookies.isEmpty()) {
-            clearSession()
-            return
-        }
-        if (storedCookies.isEmpty()) {
-            cookieStore.writeAll(effectiveCookies)
-        }
-        val cached = session?.toLoggedInOrNull()
-        if (cached != null) {
-            _authState.value = AuthState.Refreshing
+        restoreFlight.run(Unit) { performRestore() }
+    }
+
+    private suspend fun performRestore() {
+        val local = when (val loaded = loadLocalRestore()) {
+            LocalRestore.Empty -> {
+                _authState.value = AuthState.Guest
+                return
+            }
+
+            LocalRestore.Cleared -> return
+            is LocalRestore.Ready -> loaded
         }
         val nav = callApi { api.nav() }
         when (nav) {
@@ -75,7 +82,8 @@ class DefaultAuthRepository(
                 if (isLoginRequired(nav.error)) {
                     clearSession()
                 } else {
-                    _authState.value = cached ?: AuthState.Guest
+                    // 后台校验临时失败时保留本地缓存或无缓存时的 Guest，不把已有登录态降级。
+                    _authState.value = local.cached ?: AuthState.Guest
                 }
             }
 
@@ -86,9 +94,9 @@ class DefaultAuthRepository(
                         mid = state.mid,
                         uname = state.uname,
                         avatarUrl = state.face,
-                        accessKey = session?.accessKey,
-                        refreshToken = session?.refreshToken,
-                        cookies = cookieStore.readAll().ifEmpty { effectiveCookies },
+                        accessKey = local.session?.accessKey,
+                        refreshToken = local.session?.refreshToken,
+                        cookies = cookieStore.readAll().ifEmpty { local.effectiveCookies },
                     )
                     sessionManager.save(merged)
                     _authState.value = state.toAuthState()
@@ -97,6 +105,37 @@ class DefaultAuthRepository(
                 }
             }
         }
+    }
+
+    private sealed interface LocalRestore {
+        data object Empty : LocalRestore
+
+        data object Cleared : LocalRestore
+
+        data class Ready(
+            val session: SessionData?,
+            val effectiveCookies: List<StoredCookie>,
+            val cached: AuthState.LoggedIn?,
+        ) : LocalRestore
+    }
+
+    private fun loadLocalRestore(): LocalRestore {
+        val session = sessionManager.load()
+        val storedCookies = cookieStore.readAll()
+        if (session == null && storedCookies.isEmpty()) return LocalRestore.Empty
+        val effectiveCookies = storedCookies.ifEmpty { session?.cookies.orEmpty() }
+        if (effectiveCookies.isEmpty()) {
+            clearSession()
+            return LocalRestore.Cleared
+        }
+        if (storedCookies.isEmpty()) {
+            cookieStore.writeAll(effectiveCookies)
+        }
+        return LocalRestore.Ready(
+            session = session,
+            effectiveCookies = effectiveCookies,
+            cached = session?.toLoggedInOrNull(),
+        )
     }
 
     override suspend fun logout() {

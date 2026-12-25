@@ -68,7 +68,7 @@ class OfflineDownloadRepository(
         val speedBytesPerSec: Long,
     )
 
-    /** 启动初始化与后台监听；可由应用在启动时调用，其它公开方法也会自动确保已启动。 */
+    /** 启动初始化与后台监听；应用启动时不主动调用，首次进入离线页、下载或播放时公开方法自动确保启动。 */
     suspend fun start() {
         ensureStarted()
     }

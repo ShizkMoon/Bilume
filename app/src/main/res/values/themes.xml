@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Bilume" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">?android:attr/colorBackground</item>
+        <item name="android:windowBackground">@color/bilume_launch_background_light</item>
+    </style>
+
+    <style name="Theme.Bilume.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bilume_launch_background_light</item>
+    </style>
+
+    <style name="Theme.Bilume.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bilume_launch_background_dark</item>
     </style>
 </resources>

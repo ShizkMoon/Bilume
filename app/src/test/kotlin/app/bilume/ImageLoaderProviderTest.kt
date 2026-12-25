@@ -114,6 +114,52 @@ class ImageLoaderProviderTest {
     }
 
     @Test
+    fun `initial persisted limit is used for first build without rebuild`() = runTest(UnconfinedTestDispatcher()) {
+        val directory = tempFolder.newFolder("coil-initial")
+        val scope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val provider = ImageLoaderProvider(
+            context = context,
+            okHttpClient = client,
+            scope = scope,
+            diskDirectory = directory,
+            initialLimitMb = 64,
+        )
+        try {
+            val first = provider.get()
+            assertEquals(64, provider.limitMb())
+            assertEquals(64L * 1024L * 1024L, first.diskCache?.maxSize)
+            assertEquals(16L * 1024L * 1024L, first.memoryCache?.maxSize)
+
+            provider.setLimitMb(64)
+            assertSame(first, provider.get())
+
+            provider.setLimitMb(192)
+            val second = provider.get()
+            assertNotSame(first, second)
+            assertEquals(192L * 1024L * 1024L, second.diskCache?.maxSize)
+            provider.setLimitMb(192)
+            assertSame(second, provider.get())
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    @Test
+    fun `limit set before first get is used instead of default`() = runTest(UnconfinedTestDispatcher()) {
+        val directory = tempFolder.newFolder("coil-before-get")
+        val scope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val provider = ImageLoaderProvider(context, client, scope, diskDirectory = directory)
+        try {
+            provider.setLimitMb(96)
+            val loader = provider.get()
+            assertEquals(96L * 1024L * 1024L, loader.diskCache?.maxSize)
+            assertEquals(24L * 1024L * 1024L, loader.memoryCache?.maxSize)
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    @Test
     fun `clear removes stale files when zero limit disables disk cache`() = runTest(UnconfinedTestDispatcher()) {
         val directory = tempFolder.newFolder("coil-zero-clear")
         val stale = File(directory, "stale-thumbnail").apply { writeText("cached") }

@@ -449,6 +449,20 @@ class OfflineDownloadRepositoryTest {
     }
 
     @Test
+    fun `construction delays backend initialization until first operation`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+
+        assertEquals(0, backend.initializeCount)
+        assertTrue(repository.state.value.loading)
+
+        repository.refresh()
+
+        assertEquals(1, backend.initializeCount)
+        assertFalse(repository.state.value.loading)
+        scope.cancel()
+    }
+
+    @Test
     fun `initialization failure exposes error and retries on next operation`() = runTest(UnconfinedTestDispatcher()) {
         val repository = repository()
         backend.initializeFailuresRemaining = 1

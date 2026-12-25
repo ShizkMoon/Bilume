@@ -8,6 +8,10 @@ import app.bilume.core.datastore.SessionData
 import app.bilume.core.network.CookieRefreshInfo
 import app.bilume.core.network.CookieRefreshResult
 import app.bilume.core.network.NavState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -16,6 +20,103 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DefaultAuthRepositorySessionTest {
+    @Test
+    fun `restoreLocal publishes cached session without calling nav`() = runTest {
+        val harness = AuthHarness(
+            session = storedSession(uname = "离线昵称"),
+            cookies = listOf(sessionCookie()),
+        )
+        harness.api.navHandler = { error("restoreLocal must not call nav") }
+
+        harness.repository.restoreLocal()
+
+        assertEquals(
+            AuthState.LoggedIn(1001L, "离线昵称", "https://i0.hdslb.com/avatar.png"),
+            harness.repository.authState.value,
+        )
+        assertEquals(0, harness.api.navCalls)
+    }
+
+    @Test
+    fun `restoreLocal without session or cookies becomes guest without calling nav`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+
+        harness.repository.restoreLocal()
+
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertEquals(0, harness.api.navCalls)
+    }
+
+    @Test
+    fun `restoreLocal with cookie but no session keeps unknown until remote verification`() = runTest {
+        val harness = AuthHarness(session = null, cookies = listOf(sessionCookie()))
+
+        harness.repository.restoreLocal()
+
+        assertEquals(AuthState.Unknown, harness.repository.authState.value)
+        assertEquals(0, harness.api.navCalls)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `restore keeps locally restored session while slow nav is pending`() = runTest {
+        val harness = AuthHarness(
+            session = storedSession(uname = "旧昵称"),
+            cookies = listOf(sessionCookie()),
+        )
+        val navGate = CompletableDeferred<Unit>()
+        harness.api.navHandler = {
+            navGate.await()
+            AppResult.Success(sampleNav)
+        }
+        harness.repository.restoreLocal()
+
+        val remote = async { harness.repository.restore() }
+        runCurrent()
+
+        assertEquals(
+            AuthState.LoggedIn(1001L, "旧昵称", "https://i0.hdslb.com/avatar.png"),
+            harness.repository.authState.value,
+        )
+        assertEquals(1, harness.api.navCalls)
+
+        navGate.complete(Unit)
+        remote.await()
+
+        assertEquals(
+            AuthState.LoggedIn(1001L, "测试用户", "https://i0.hdslb.com/face.png"),
+            harness.repository.authState.value,
+        )
+        assertEquals("测试用户", harness.sessionStore.stored?.uname)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `concurrent restore calls share a single nav verification`() = runTest {
+        val harness = AuthHarness(
+            session = storedSession(uname = "旧昵称"),
+            cookies = listOf(sessionCookie()),
+        )
+        val navGate = CompletableDeferred<Unit>()
+        harness.api.navHandler = {
+            navGate.await()
+            AppResult.Success(sampleNav)
+        }
+
+        val first = async { harness.repository.restore() }
+        val second = async { harness.repository.restore() }
+        runCurrent()
+
+        assertEquals(1, harness.api.navCalls)
+
+        navGate.complete(Unit)
+        first.await()
+        second.await()
+
+        assertEquals(1, harness.api.navCalls)
+        assertEquals("测试用户", harness.repository.authState.value.let { (it as AuthState.LoggedIn).uname })
+    }
+
     @Test
     fun `restore without session or cookies becomes guest without calling nav`() = runTest {
         val harness = AuthHarness(session = null, cookies = emptyList())
