@@ -7,9 +7,11 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 
@@ -52,17 +54,19 @@ fun Modifier.bilumeSharedBounds(
     if (rememberReduceMotion()) return this
     val sharedScope = LocalSharedTransitionScope.current ?: return this
     val visibilityScope = animatedVisibilityScope ?: LocalSharedElementVisibilityScope.current ?: return this
-    val boundsSpec = BilumeMotion.spatialDefault<Rect>()
-    val boundsTransform = BoundsTransform { _, _ -> boundsSpec }
-    val enter = fadeIn(BilumeMotion.effectsFast<Float>())
-    val exit = fadeOut(BilumeMotion.effectsFast<Float>())
-    return with(sharedScope) {
-        this@bilumeSharedBounds.sharedBounds(
-            sharedContentState = rememberSharedContentState(key),
-            animatedVisibilityScope = visibilityScope,
-            enter = enter,
-            exit = exit,
-            boundsTransform = boundsTransform,
-        )
+    val motionScheme = MaterialTheme.motionScheme
+    val boundsSpec = remember(motionScheme) { motionScheme.defaultSpatialSpec<Rect>() }
+    val effectsSpec = remember(motionScheme) { motionScheme.fastEffectsSpec<Float>() }
+    val sharedContentState = with(sharedScope) { rememberSharedContentState(key) }
+    return remember(sharedScope, visibilityScope, sharedContentState, boundsSpec, effectsSpec) {
+        with(sharedScope) {
+            this@bilumeSharedBounds.sharedBounds(
+                sharedContentState = sharedContentState,
+                animatedVisibilityScope = visibilityScope,
+                enter = fadeIn(effectsSpec),
+                exit = fadeOut(effectsSpec),
+                boundsTransform = BoundsTransform { _, _ -> boundsSpec },
+            )
+        }
     }
 }

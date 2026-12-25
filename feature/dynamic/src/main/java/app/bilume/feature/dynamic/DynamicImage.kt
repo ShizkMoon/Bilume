@@ -69,13 +69,24 @@ internal fun DynamicRemoteImage(
     val sized = remember(url, targetWidthPx, coverBucket) {
         if (coverBucket) BiliImageUrl.cover(url, targetWidthPx) else BiliImageUrl.normalize(url)
     }
+    val bucketWidth = remember(targetWidthPx, coverBucket) {
+        if (coverBucket) BiliImageUrl.coverBucket(targetWidthPx) else 0
+    }
+    val bucketHeight = remember(bucketWidth) {
+        if (bucketWidth > 0) BiliImageUrl.coverHeight(bucketWidth) else 0
+    }
     val data = if (useOriginal) original ?: sized else sized ?: original
-    val request = remember(context, data) {
+    val request = remember(context, data, bucketWidth, bucketHeight) {
         if (data == null) {
             null
         } else {
             ImageRequest.Builder(context)
                 .data(data)
+                .apply {
+                    if (bucketWidth > 0 && bucketHeight > 0) {
+                        size(bucketWidth, bucketHeight)
+                    }
+                }
                 .crossfade(false)
                 .allowHardware(true)
                 .build()

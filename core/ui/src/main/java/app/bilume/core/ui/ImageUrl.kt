@@ -72,6 +72,9 @@ object BiliImageUrl {
         return COVER_BUCKETS.firstOrNull { it >= desired } ?: COVER_BUCKETS.last()
     }
 
+    /** 指定封面桶宽度对应的 16:10 解码高度（320→200、480→300、720→450）。 */
+    fun coverHeight(bucketWidthPx: Int): Int = bucketWidthPx.coerceAtLeast(0) * 10 / 16
+
     private fun withSizeSuffix(normalized: String, suffix: String): String {
         val (base, query) = splitQuery(normalized)
         return "${stripSizeSuffix(base)}@$suffix$query"

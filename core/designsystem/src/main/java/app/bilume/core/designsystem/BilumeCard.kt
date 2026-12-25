@@ -48,9 +48,10 @@ fun BilumeCard(
     enabled: Boolean = true,
     color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     shape: Shape = MaterialTheme.shapes.largeIncreased,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    contentPadding: PaddingValues = DefaultCardContentPadding,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val contentModifier = remember(contentPadding) { Modifier.padding(contentPadding) }
     if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
         val pressScale = BilumeMotion.pressScaleLayer(
@@ -92,7 +93,7 @@ fun BilumeCard(
             contentColor = contentColor,
             interactionSource = interactionSource,
         ) {
-            Column(modifier = Modifier.padding(contentPadding), content = content)
+            Column(modifier = contentModifier, content = content)
         }
     } else {
         Surface(
@@ -100,10 +101,12 @@ fun BilumeCard(
             shape = shape,
             color = color,
         ) {
-            Column(modifier = Modifier.padding(contentPadding), content = content)
+            Column(modifier = contentModifier, content = content)
         }
     }
 }
+
+private val DefaultCardContentPadding = PaddingValues(16.dp)
 
 internal fun isBilumeCardHoverActive(
     enabled: Boolean,

@@ -340,15 +340,18 @@ class DynamicViewModel(
         snapshot: DynamicFeedSnapshot,
     ): List<DynamicCardUi> {
         val items = snapshot.paging.items
-        if (items.isEmpty()) return emptyList()
-        return items.mapIndexed { index, item ->
+        if (items.isEmpty()) return if (previous.isEmpty()) previous else emptyList()
+        var changed = previous.size != items.size
+        val merged = items.mapIndexed { index, item ->
             val existing = previous.getOrNull(index)?.takeIf { it.item == item }
             if (existing != null && existing.matches(item, snapshot)) {
                 existing
             } else {
+                changed = true
                 item.toCardUi(snapshot)
             }
         }
+        return if (changed) merged else previous
     }
 
     private fun DynamicCardUi.matches(

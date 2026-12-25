@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 
 /**
  * Optional explicit Reduce Motion override.
@@ -234,9 +235,11 @@ object BilumeMotion {
         pressedScale: Float = 0.985f,
     ): Modifier {
         val scale = rememberPressScaleState(interactionSource, pressedScale)
-        return Modifier.graphicsLayer {
-            scaleX = scale.value
-            scaleY = scale.value
+        return remember(scale) {
+            Modifier.graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
         }
     }
 }
@@ -246,12 +249,25 @@ object BilumeMotion {
  * Under Reduce Motion placement snaps and only the 150ms fade remains.
  */
 @Composable
-fun LazyItemScope.bilumeAnimateItem(): Modifier =
-    Modifier.animateItem(
-        fadeInSpec = BilumeMotion.effectsFast(),
-        placementSpec = BilumeMotion.spatialFast(),
-        fadeOutSpec = BilumeMotion.effectsFast(),
-    )
+fun LazyItemScope.bilumeAnimateItem(): Modifier {
+    val reduceMotion = rememberReduceMotion()
+    val motionScheme = MaterialTheme.motionScheme
+    return remember(reduceMotion, motionScheme) {
+        if (reduceMotion) {
+            Modifier.animateItem(
+                fadeInSpec = BilumeMotion.reducedFade(),
+                placementSpec = snap(),
+                fadeOutSpec = BilumeMotion.reducedFade(),
+            )
+        } else {
+            Modifier.animateItem(
+                fadeInSpec = motionScheme.fastEffectsSpec(),
+                placementSpec = motionScheme.fastSpatialSpec<IntOffset>(),
+                fadeOutSpec = motionScheme.fastEffectsSpec(),
+            )
+        }
+    }
+}
 
 @Composable
 private fun rememberPressScaleState(

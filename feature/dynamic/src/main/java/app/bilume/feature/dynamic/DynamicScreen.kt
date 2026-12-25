@@ -48,7 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +55,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,7 +64,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.bilume.core.common.AppError
 import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcons
@@ -84,7 +88,11 @@ import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.model.CommentTarget
 import app.bilume.core.model.DynamicItem
+import app.bilume.core.ui.CoverPrefetchEntry
 import app.bilume.core.ui.UiNextAction
+import app.bilume.core.ui.coverPrefetchEntry
+import app.bilume.core.ui.enqueueCoverPrefetch
+import app.bilume.core.ui.planCoverPrefetch
 import app.bilume.core.ui.toBilumeState
 import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -107,6 +115,13 @@ internal fun dynamicItemIndexForVisiblePosition(
  */
 internal fun dynamicItemKey(index: Int, item: DynamicItem): String =
     item.id.ifBlank { "dynamic-$index-${item.hashCode()}" }
+
+/** 动态预取输入：最后可见项、列表项数量与当前封面条目。 */
+private data class DynamicPrefetchInput(
+    val lastVisibleIndex: Int,
+    val itemCount: Int,
+    val entries: List<CoverPrefetchEntry>,
+)
 
 /**
  * Public entry point of the dynamics feature.
@@ -134,11 +149,20 @@ fun DynamicScreen(
     val currentOnLoginClick by rememberUpdatedState(onLoginClick)
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
-    val openArticle: (String) -> Unit = { url ->
-        runCatching { uriHandler.openUri(url) }.onFailure {
-            coroutineScope.launch { snackbarHostState.showSnackbar("无法打开文章链接") }
+    val openArticle: (String) -> Unit = remember(uriHandler, coroutineScope, snackbarHostState) {
+        { url ->
+            runCatching { uriHandler.openUri(url) }.onFailure {
+                coroutineScope.launch { snackbarHostState.showSnackbar("无法打开文章链接") }
+            }
         }
     }
+    val onRefresh = remember(viewModel) { viewModel::refresh }
+    val onRetry = remember(viewModel) { viewModel::retry }
+    val onRetryLoadMore = remember(viewModel) { viewModel::retryLoadMore }
+    val onVisibleIndexChanged = remember(viewModel) { viewModel::onVisibleIndexChanged }
+    val onLikeClick = remember(viewModel) { viewModel::onLikeClick }
+    val onForwardClick = remember(viewModel) { viewModel::onForwardClick }
+    val onFollowClick = remember(viewModel) { viewModel::onFollowClick }
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -150,16 +174,16 @@ fun DynamicScreen(
     DynamicScreenContent(
         state = state,
         snackbarHostState = snackbarHostState,
-        onRefresh = viewModel::refresh,
-        onRetry = viewModel::retry,
-        onRetryLoadMore = viewModel::retryLoadMore,
-        onVisibleIndexChanged = viewModel::onVisibleIndexChanged,
+        onRefresh = onRefresh,
+        onRetry = onRetry,
+        onRetryLoadMore = onRetryLoadMore,
+        onVisibleIndexChanged = onVisibleIndexChanged,
         onUserClick = onUserClick,
         onVideoClick = onVideoClick,
         onCommentClick = onCommentClick,
-        onLikeClick = viewModel::onLikeClick,
-        onForwardClick = viewModel::onForwardClick,
-        onFollowClick = viewModel::onFollowClick,
+        onLikeClick = onLikeClick,
+        onForwardClick = onForwardClick,
+        onFollowClick = onFollowClick,
         onLoginClick = onLoginClick,
         modifier = modifier,
         onSearchClick = onSearchClick,
@@ -190,7 +214,14 @@ internal fun DynamicScreenContent(
     val widthClass = bilumeContentWidthClass(currentBilumeContentWidth)
     val horizontalPadding = widthClass.horizontalPadding
     val nowSec = remember { System.currentTimeMillis() / 1000L }
-    var viewerImage by rememberSaveable { mutableStateOf<String?>(null) }
+    val viewerImageState = rememberSaveable { mutableStateOf<String?>(null) }
+    val viewerImage = viewerImageState.value
+    val handleImageClick: (String) -> Unit = remember(viewerImageState) {
+        { url -> viewerImageState.value = url }
+    }
+    val dismissViewer: () -> Unit = remember(viewerImageState) {
+        { viewerImageState.value = null }
+    }
     val initialFocusRequester = remember { FocusRequester() }
     BilumeSurface(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -270,7 +301,7 @@ internal fun DynamicScreenContent(
                                 onLikeClick = onLikeClick,
                                 onForwardClick = onForwardClick,
                                 onFollowClick = onFollowClick,
-                                onImageClick = { url -> viewerImage = url },
+                                onImageClick = handleImageClick,
                                 onArticleClick = onArticleClick,
                                 initialFocusRequester = initialFocusRequester,
                             )
@@ -290,7 +321,7 @@ internal fun DynamicScreenContent(
     if (imageUrl != null) {
         DynamicImageViewer(
             url = imageUrl,
-            onDismiss = { viewerImage = null },
+            onDismiss = dismissViewer,
         )
     }
 }
@@ -331,6 +362,58 @@ private fun DynamicFeedList(
             .collect { index ->
                 if (index >= 0) onVisibleIndexChanged(index)
             }
+    }
+
+    val density = LocalDensity.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val topCoverWidth = dynamicContentWidth()
+    val nestedCoverWidth = dynamicContentWidth(extraInset = DynamicContentNestedInset)
+    val topWidthPx = with(density) { topCoverWidth.roundToPx() }.coerceAtLeast(1)
+    val nestedWidthPx = with(density) { nestedCoverWidth.roundToPx() }.coerceAtLeast(1)
+    val coverEntries = remember(state.items, topWidthPx, nestedWidthPx) {
+        buildList {
+            state.items.forEachIndexed { index, card ->
+                card.coverSlots().forEach { slot ->
+                    coverPrefetchEntry(
+                        itemIndex = index,
+                        rawUrl = slot.url,
+                        targetWidthPx = if (slot.nested) nestedWidthPx else topWidthPx,
+                    )?.let(::add)
+                }
+            }
+        }
+    }
+    val latestCoverEntries by rememberUpdatedState(coverEntries)
+    val requestedPrefetchKeys = remember { mutableSetOf<String>() }
+    LaunchedEffect(listState, lifecycleOwner) {
+        var previousItemCount = -1
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow {
+                val visible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val itemIndex = dynamicItemIndexForVisiblePosition(
+                    visibleIndex = visible,
+                    itemCount = latestItemCount,
+                    headerCount = latestHeaderCount,
+                )
+                DynamicPrefetchInput(itemIndex, latestItemCount, latestCoverEntries)
+            }.collect { input ->
+                val previous = if (previousItemCount < 0) input.itemCount else previousItemCount
+                if (input.itemCount < previous) requestedPrefetchKeys.clear()
+                val plan = planCoverPrefetch(
+                    entries = input.entries,
+                    itemCount = input.itemCount,
+                    lastVisibleIndex = input.lastVisibleIndex,
+                    previousItemCount = previous,
+                    requestedKeys = requestedPrefetchKeys,
+                )
+                previousItemCount = input.itemCount
+                if (plan.isNotEmpty()) {
+                    plan.forEach { requestedPrefetchKeys += it.key }
+                    enqueueCoverPrefetch(context, plan)
+                }
+            }
+        }
     }
     PullToRefreshBox(
         isRefreshing = state.refreshing && state.items.isNotEmpty(),

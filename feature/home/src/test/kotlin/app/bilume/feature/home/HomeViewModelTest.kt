@@ -11,11 +11,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -493,5 +497,31 @@ class HomeViewModelTest {
         assertEquals("BVblank", item.bvid)
         assertEquals("", item.coverUrl)
         assertEquals(100_000L, item.durationMs)
+    }
+
+    @Test
+    fun `unchanged continue watching mapping does not emit new ui state`() = runTest(dispatcher) {
+        history.flow.value = listOf(
+            sampleHistory("BVmap", progressMs = 30_000L, durationMs = 100_000L),
+        )
+        feedSource.loadHandler = { _, _ -> PageResult(end = true) }
+        val viewModel = createViewModel(withHistory = true)
+        advanceUntilIdle()
+        val before = viewModel.uiState.value
+        var emissions = 0
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.drop(1).collect { emissions += 1 }
+        }
+        runCurrent()
+
+        history.flow.value = listOf(
+            sampleHistory("BVmap", progressMs = 30_000L, durationMs = 100_000L)
+                .copy(updatedAtSec = 1_700_000_100L),
+        )
+        advanceUntilIdle()
+
+        assertEquals(0, emissions)
+        assertSame(before, viewModel.uiState.value)
+        job.cancel()
     }
 }

@@ -124,12 +124,13 @@ private fun VideoCardGrid(
     } else {
         Modifier
     }
+    val handleClick: () -> Unit = remember(data.id, onClick) { { onClick(data.id) } }
     BilumeCard(
-        onClick = { onClick(data.id) },
+        onClick = handleClick,
         modifier = modifier,
         color = Color.Transparent,
         shape = MaterialTheme.shapes.large,
-        contentPadding = PaddingValues(0.dp),
+        contentPadding = VideoCardContentPadding,
     ) {
         Box(
             modifier = Modifier
@@ -176,12 +177,13 @@ private fun VideoCardList(
     } else {
         Modifier
     }
+    val handleClick: () -> Unit = remember(data.id, onClick) { { onClick(data.id) } }
     BilumeCard(
-        onClick = { onClick(data.id) },
+        onClick = handleClick,
         modifier = modifier.fillMaxWidth(),
         color = Color.Transparent,
         shape = MaterialTheme.shapes.large,
-        contentPadding = PaddingValues(0.dp),
+        contentPadding = VideoCardContentPadding,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -291,6 +293,8 @@ fun VideoCover(
     val density = LocalDensity.current
     val targetWidthPx = with(density) { targetWidth.roundToPx() }.coerceAtLeast(1)
     val sizedUrl = remember(url, targetWidthPx) { BiliImageUrl.cover(url, targetWidthPx) }
+    val bucketWidth = remember(targetWidthPx) { BiliImageUrl.coverBucket(targetWidthPx) }
+    val bucketHeight = remember(bucketWidth) { BiliImageUrl.coverHeight(bucketWidth) }
     Box(
         modifier = modifier
             .clip(shape)
@@ -307,9 +311,19 @@ fun VideoCover(
             sizedUrl = sizedUrl,
             contentDescription = null,
             modifier = Modifier.matchParentSize(),
+            widthPx = bucketWidth,
+            heightPx = bucketHeight,
             onLoadFailed = { loadFailed = it },
         )
     }
+}
+
+private val VideoCardContentPadding = PaddingValues(0.dp)
+
+/** 卡片封面的目标宽度（dp），用于 CDN 尺寸桶与预取计划。 */
+fun videoCardCoverWidth(layout: VideoCardLayout): Dp = when (layout) {
+    VideoCardLayout.Grid -> VideoCardDimens.GridCoverTargetWidth
+    VideoCardLayout.List -> VideoCardDimens.ListThumbnailWidth
 }
 
 /** 视频卡片尺寸常量，骨架与卡片共用，避免两处漂移。 */

@@ -153,7 +153,8 @@ class HomeViewModel internal constructor(
 
     private fun publish(runtime: TabRuntime) {
         val feed = runtime.toFeedState()
-        _uiState.update { state -> state.copy(feeds = state.feeds + (runtime.tab to feed)) }
+        if (_uiState.value.feeds[runtime.tab]?.sameFeedContent(feed) == true) return
+        _uiState.update { state -> state.withFeed(runtime.tab, feed) }
     }
 
     private fun TabRuntime.toFeedState(): HomeFeedState {
@@ -221,7 +222,7 @@ class HomeViewModel internal constructor(
                         .take(CONTINUE_WATCHING_LIMIT)
                         .map { it.toContinueWatchingItem() }
                         .toList()
-                    _uiState.update { it.copy(continueWatching = items) }
+                    _uiState.update { current -> current.withContinueWatching(items) }
                 }
         }
     }

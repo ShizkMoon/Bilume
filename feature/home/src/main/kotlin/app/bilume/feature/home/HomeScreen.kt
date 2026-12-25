@@ -57,12 +57,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.common.AppError
 import app.bilume.core.data.feed.FeedRepository
@@ -86,10 +91,15 @@ import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.rememberSkeletonVisible
+import app.bilume.core.ui.CoverPrefetchEntry
 import app.bilume.core.ui.DurationBadge
 import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.VideoCard
+import app.bilume.core.ui.coverPrefetchEntry
+import app.bilume.core.ui.enqueueCoverPrefetch
+import app.bilume.core.ui.planCoverPrefetch
 import app.bilume.core.ui.videoCardBoundsKey
+import app.bilume.core.ui.videoCardCoverWidth
 import app.bilume.core.ui.VideoCardLayout
 import app.bilume.core.ui.VideoCover
 import app.bilume.core.ui.toBilumeState
@@ -117,6 +127,13 @@ private const val ContentTypeContinueCard = "home:continue-card"
 
 /** 首页 Feed 区当前展示的结构状态，用于在骨架、错误、空态与内容之间淡入淡出。 */
 private enum class FeedContentState { Loading, Error, Empty, Content }
+
+/** 首页预取输入：最后可见项、列表项数量与当前封面条目。 */
+private data class HomePrefetchInput(
+    val lastVisibleIndex: Int,
+    val itemCount: Int,
+    val entries: List<CoverPrefetchEntry>,
+)
 
 /** 固定列数：Compact 1、Medium 2、Expanded 3、Large 4、XL 5，不使用自适应列数。 */
 internal fun homeFeedColumns(widthClass: BilumeWidthClass): Int = when (widthClass) {
@@ -171,17 +188,22 @@ fun HomeScreen(
     onContinueWatchingClick: (String, Long?, Int) -> Unit = { bvid, _, _ -> onVideoClick(bvid) },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val onTabSelected = remember(viewModel) { viewModel::onTabSelected }
+    val onRefresh = remember(viewModel) { viewModel::onRefresh }
+    val onRetryRefresh = remember(viewModel) { viewModel::onRetryRefresh }
+    val onRetryLoadMore = remember(viewModel) { viewModel::onRetryLoadMore }
+    val onVisibleItemChanged = remember(viewModel) { viewModel::onVisibleItemChanged }
     HomeScreenContent(
         state = state,
         onVideoClick = onVideoClick,
         onContinueWatchingClick = onContinueWatchingClick,
         onSearch = onSearch,
         onProfile = onProfile,
-        onTabSelected = viewModel::onTabSelected,
-        onRefresh = viewModel::onRefresh,
-        onRetryRefresh = viewModel::onRetryRefresh,
-        onRetryLoadMore = viewModel::onRetryLoadMore,
-        onVisibleItemChanged = viewModel::onVisibleItemChanged,
+        onTabSelected = onTabSelected,
+        onRefresh = onRefresh,
+        onRetryRefresh = onRetryRefresh,
+        onRetryLoadMore = onRetryLoadMore,
+        onVisibleItemChanged = onVisibleItemChanged,
         modifier = modifier,
     )
 }
@@ -282,15 +304,19 @@ internal fun HomeScreenContent(
                 label = "HomeTabContent",
             ) { tab ->
                 saveableStateHolder.SaveableStateProvider(tab.key) {
+                    val refresh = remember(tab, onRefresh) { { onRefresh(tab) } }
+                    val retryRefresh = remember(tab, onRetryRefresh) { { onRetryRefresh(tab) } }
+                    val retryLoadMore = remember(tab, onRetryLoadMore) { { onRetryLoadMore(tab) } }
+                    val visibleItemChanged = remember(tab, onVisibleItemChanged) {
+                        { lastVisibleIndex: Int -> onVisibleItemChanged(tab, lastVisibleIndex) }
+                    }
                     TabFeed(
                         feed = state.feed(tab),
                         continueWatching = state.continueWatching,
-                        onRefresh = { onRefresh(tab) },
-                        onRetryRefresh = { onRetryRefresh(tab) },
-                        onRetryLoadMore = { onRetryLoadMore(tab) },
-                        onVisibleItemChanged = { lastVisibleIndex ->
-                            onVisibleItemChanged(tab, lastVisibleIndex)
-                        },
+                        onRefresh = refresh,
+                        onRetryRefresh = retryRefresh,
+                        onRetryLoadMore = retryLoadMore,
+                        onVisibleItemChanged = visibleItemChanged,
                         onVideoClick = onVideoClick,
                         onContinueWatchingClick = onContinueWatchingClick,
                         modifier = Modifier.fillMaxSize(),
@@ -585,6 +611,7 @@ private fun FeedGrid(
 ) {
     val gridState = rememberLazyGridState()
     val compact = columns == 1
+    val cardLayout = if (compact) VideoCardLayout.List else VideoCardLayout.Grid
     val inlineError = feed.inlineError
     val loadMoreError = feed.loadMoreError
     val showContinueWatching = continueWatching.isNotEmpty()
@@ -605,6 +632,53 @@ private fun FeedGrid(
         }
             .distinctUntilChanged()
             .collect { index -> if (index >= 0) onVisibleItemChanged(index) }
+    }
+
+    val density = LocalDensity.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coverTargetWidthPx = with(density) {
+        videoCardCoverWidth(cardLayout).roundToPx()
+    }.coerceAtLeast(1)
+    val coverEntries = remember(feed.items, coverTargetWidthPx) {
+        feed.items.mapIndexedNotNull { index, card ->
+            coverPrefetchEntry(index, card.coverUrl, coverTargetWidthPx)
+        }
+    }
+    val latestCoverEntries by rememberUpdatedState(coverEntries)
+    val latestFeedItemCount by rememberUpdatedState(feed.items.size)
+    val requestedPrefetchKeys = remember { mutableSetOf<String>() }
+
+    LaunchedEffect(gridState, lifecycleOwner) {
+        var previousItemCount = -1
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow {
+                val visible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val leading = latestLeadingCount
+                val count = latestFeedItemCount
+                val index = if (visible < leading || count == 0) {
+                    -1
+                } else {
+                    (visible - leading).coerceAtMost(count - 1)
+                }
+                HomePrefetchInput(index, count, latestCoverEntries)
+            }.collect { input ->
+                val previous = if (previousItemCount < 0) input.itemCount else previousItemCount
+                if (input.itemCount < previous) requestedPrefetchKeys.clear()
+                val plan = planCoverPrefetch(
+                    entries = input.entries,
+                    itemCount = input.itemCount,
+                    lastVisibleIndex = input.lastVisibleIndex,
+                    previousItemCount = previous,
+                    requestedKeys = requestedPrefetchKeys,
+                )
+                previousItemCount = input.itemCount
+                if (plan.isNotEmpty()) {
+                    plan.forEach { requestedPrefetchKeys += it.key }
+                    enqueueCoverPrefetch(context, plan)
+                }
+            }
+        }
     }
 
     Box(modifier = modifier, contentAlignment = Alignment.TopCenter) {
@@ -649,11 +723,12 @@ private fun FeedGrid(
                 key = { index, card -> card.id.ifBlank { "$KeyVideoPrefix$index" } },
                 contentType = { _, _ -> ContentTypeVideo },
             ) { _, card ->
+                val boundsKey = remember(card.id) { videoCardBoundsKey(card.id) }
                 VideoCard(
                     data = card,
                     onClick = onVideoClick,
-                    layout = if (compact) VideoCardLayout.List else VideoCardLayout.Grid,
-                    sharedBoundsKey = videoCardBoundsKey(card.id),
+                    layout = cardLayout,
+                    sharedBoundsKey = boundsKey,
                 )
             }
             if (showFooter) {
@@ -721,8 +796,11 @@ private fun ContinueWatchingCard(
     onClick: (String, Long?, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val handleClick: () -> Unit = remember(item.bvid, item.cid, onClick) {
+        { onClick(item.bvid, item.cid.takeIf { it > 0L }, 1) }
+    }
     BilumeCard(
-        onClick = { onClick(item.bvid, item.cid.takeIf { it > 0L }, 1) },
+        onClick = handleClick,
         modifier = modifier,
         shape = MaterialTheme.shapes.large,
         contentPadding = PaddingValues(BilumeSpacing.CardPadding),

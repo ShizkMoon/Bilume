@@ -39,24 +39,27 @@ fun Modifier.bilumeFocusBorder(
     width: Dp = 2.dp,
 ): Modifier {
     val focused = remember { mutableStateOf(false) }
-    return this
-        .onFocusChanged { focused.value = it.isFocused }
-        .drawWithContent {
-            drawContent()
-            if (focused.value) {
-                val stroke = width.toPx()
-                if (stroke > 0f) {
-                    val outlineSize = Size(
-                        width = (size.width - stroke).coerceAtLeast(0f),
-                        height = (size.height - stroke).coerceAtLeast(0f),
-                    )
-                    val outline = shape.createOutline(outlineSize, layoutDirection, this)
-                    translate(left = stroke / 2f, top = stroke / 2f) {
-                        drawOutline(outline = outline, color = color, style = Stroke(width = stroke))
+    val decoration = remember(shape, color, width, focused) {
+        Modifier
+            .onFocusChanged { focused.value = it.isFocused }
+            .drawWithContent {
+                drawContent()
+                if (focused.value) {
+                    val stroke = width.toPx()
+                    if (stroke > 0f) {
+                        val outlineSize = Size(
+                            width = (size.width - stroke).coerceAtLeast(0f),
+                            height = (size.height - stroke).coerceAtLeast(0f),
+                        )
+                        val outline = shape.createOutline(outlineSize, layoutDirection, this)
+                        translate(left = stroke / 2f, top = stroke / 2f) {
+                            drawOutline(outline = outline, color = color, style = Stroke(width = stroke))
+                        }
                     }
                 }
             }
-        }
+    }
+    return this.then(decoration)
 }
 
 /**
