@@ -456,6 +456,7 @@ class FakeCommentPort : VideoCommentPort {
     val replyPagers = mutableListOf<Triple<Long, Long, FakeReplyPager>>()
     val sendCalls = mutableListOf<SendCall>()
     val likeCalls = mutableListOf<Triple<Long, Long, Boolean>>()
+    val likeDislikedCalls = mutableListOf<Boolean>()
     val dislikeCalls = mutableListOf<Pair<Long, Boolean>>()
     var pageState: (Long, VideoCommentSort) -> PagingState<Comment> = { _, _ ->
         PagingState(items = listOf(testComment()), initialized = true, end = true)
@@ -464,14 +465,17 @@ class FakeCommentPort : VideoCommentPort {
         PagingState(initialized = true, end = true)
     }
     var replyTotal: Int = 0
-    var toggleLikeHandler: suspend (Long, Long, Boolean, Int) -> AppResult<CommentInteraction> = { _, _, liked, count ->
-        AppResult.Success(
-            CommentInteraction(
-                liked = !liked,
-                likeCount = (count + if (liked) -1 else 1).coerceAtLeast(0),
-            ),
-        )
-    }
+    var toggleLikeHandler: suspend (Long, Long, Boolean, Int, Boolean) -> AppResult<CommentInteraction> =
+        { _, _, liked, count, disliked ->
+            val nextLiked = !liked
+            AppResult.Success(
+                CommentInteraction(
+                    liked = nextLiked,
+                    likeCount = (count + if (nextLiked) 1 else -1).coerceAtLeast(0),
+                    disliked = if (nextLiked) false else disliked,
+                ),
+            )
+        }
     var toggleDislikeHandler: suspend (Long, Long, Boolean, Int, Boolean) -> AppResult<CommentInteraction> = { _, _, liked, count, disliked ->
         val nextDisliked = !disliked
         AppResult.Success(
@@ -521,7 +525,33 @@ class FakeCommentPort : VideoCommentPort {
         currentLikeCount: Int,
     ): AppResult<CommentInteraction> {
         likeCalls += Triple(oid, rpid, !currentLiked)
-        return toggleLikeHandler(oid, rpid, currentLiked, currentLikeCount)
+        likeDislikedCalls += false
+        return toggleLikeHandler(oid, rpid, currentLiked, currentLikeCount, false)
+    }
+
+    override suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+    ): AppResult<CommentInteraction> {
+        likeCalls += Triple(oid, rpid, !currentLiked)
+        likeDislikedCalls += currentDisliked
+        return toggleLikeHandler(oid, rpid, currentLiked, currentLikeCount, currentDisliked)
+    }
+
+    override suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+        type: Int,
+    ): AppResult<CommentInteraction> {
+        likeCalls += Triple(oid, rpid, !currentLiked)
+        likeDislikedCalls += currentDisliked
+        return toggleLikeHandler(oid, rpid, currentLiked, currentLikeCount, currentDisliked)
     }
 
     override suspend fun toggleDislike(

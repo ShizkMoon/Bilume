@@ -295,6 +295,27 @@ class OfflineDownloadRepositoryTest {
     }
 
     @Test
+    fun `remove fails and keeps metadata manifest when record store write fails`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+        repository.enqueue(downloadRequest())
+        val stored = store.read().single()
+        val manifest = File(stored.manifestPath!!)
+        val blocker = File(tempDir, "downloads.json.tmp")
+        assertTrue(blocker.mkdirs())
+
+        val failed = repository.remove(stored.id)
+
+        assertTrue(failed is AppResult.Failure)
+        assertEquals(stored.id, store.read().single().id)
+        assertTrue(manifest.exists())
+
+        assertTrue(blocker.delete())
+        assertTrue(repository.remove(stored.id).isSuccess)
+        assertTrue(store.read().isEmpty())
+        assertFalse(manifest.exists())
+    }
+
+    @Test
     fun `find completed requires dash manifest and prefers requested quality`() = runTest(UnconfinedTestDispatcher()) {
         val repository = repository()
         repository.enqueue(downloadRequest(qn = 80))

@@ -203,6 +203,7 @@ fun OfflineDownloadsScreen(
                     }
                     val visible = state.records.filter(filter::matches)
                     when {
+                        state.records.isEmpty() && !state.loadError.isNullOrBlank() -> Unit
                         state.loading && state.records.isEmpty() -> {
                             BilumeStateMessage(
                                 state = BilumeState.Loading,

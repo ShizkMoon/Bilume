@@ -325,8 +325,13 @@ class OfflineDownloadRepository(
                         AppError.Unknown(IllegalStateException(exception.message ?: "删除失败")),
                     )
                 }
-                val meta = metadata.remove(id) ?: recordStore.read().firstOrNull { it.id == id }
-                recordStore.remove(id)
+                val meta = metadata[id] ?: recordStore.read().firstOrNull { it.id == id }
+                if (!recordStore.remove(id)) {
+                    return@withLock AppResult.Failure(
+                        AppError.Unknown(IllegalStateException("无法保存下载记录，请检查存储空间")),
+                    )
+                }
+                metadata.remove(id)
                 meta?.let(::cleanupManifest)
                 applyBackendState()
                 AppResult.Success(Unit)

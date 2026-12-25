@@ -854,7 +854,7 @@ class VideoViewModelTest {
         assertEquals(7, comment.likeCount)
 
         val gate = CompletableDeferred<AppResult<CommentInteraction>>()
-        h.comments.toggleLikeHandler = { _, _, _, _ -> gate.await() }
+        h.comments.toggleLikeHandler = { _, _, _, _, _ -> gate.await() }
         vm.toggleCommentLike(comment)
         runCurrent()
         assertTrue(vm.commentSheet.value.items.single().liked)
@@ -865,13 +865,45 @@ class VideoViewModelTest {
         assertFalse(vm.commentSheet.value.items.single().liked)
         assertEquals(7, vm.commentSheet.value.items.single().likeCount)
 
-        h.comments.toggleLikeHandler = { _, _, liked, count ->
+        h.comments.toggleLikeHandler = { _, _, liked, count, _ ->
             AppResult.Success(CommentInteraction(liked = !liked, likeCount = count + 1))
         }
         vm.toggleCommentLike(vm.commentSheet.value.items.single())
         advanceUntilIdle()
         assertTrue(vm.commentSheet.value.items.single().liked)
         assertEquals(8, vm.commentSheet.value.items.single().likeCount)
+    }
+
+    @Test
+    fun `comment like passes current disliked on cold cache`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        h.comments.pageState = { _, _ ->
+            PagingState(
+                items = listOf(testComment().copy(disliked = true)),
+                initialized = true,
+                end = true,
+            )
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        vm.ensureCommentsLoaded()
+        advanceUntilIdle()
+        val comment = vm.commentSheet.value.items.single()
+        assertTrue(comment.disliked)
+
+        h.comments.toggleLikeHandler = { _, _, liked, count, _ ->
+            AppResult.Success(
+                CommentInteraction(liked = !liked, likeCount = count + 1, disliked = false),
+            )
+        }
+        vm.toggleCommentLike(comment)
+        advanceUntilIdle()
+
+        assertEquals(listOf(true), h.comments.likeDislikedCalls)
+        val updated = vm.commentSheet.value.items.single()
+        assertTrue(updated.liked)
+        assertFalse(updated.disliked)
+        assertEquals(8, updated.likeCount)
     }
 
     @Test
@@ -1401,7 +1433,7 @@ class VideoViewModelTest {
         advanceUntilIdle()
 
         val likeGate = CompletableDeferred<AppResult<CommentInteraction>>()
-        h.comments.toggleLikeHandler = { _, _, _, _ -> likeGate.await() }
+        h.comments.toggleLikeHandler = { _, _, _, _, _ -> likeGate.await() }
         vm.toggleCommentLike(vm.commentSheet.value.items.single())
         runCurrent()
         assertTrue(vm.commentSheet.value.items.single().liked)
@@ -1448,7 +1480,7 @@ class VideoViewModelTest {
         assertTrue(vm.commentSheet.value.replyThread!!.replies.single().disliked)
         advanceUntilIdle()
         assertTrue(vm.commentSheet.value.replyThread!!.replies.single().disliked)
-        h.comments.toggleLikeHandler = { _, _, _, _ ->
+        h.comments.toggleLikeHandler = { _, _, _, _, _ ->
             AppResult.Success(CommentInteraction(liked = true, likeCount = 1, disliked = false))
         }
         vm.toggleReplyLike(vm.commentSheet.value.replyThread!!.replies.single())

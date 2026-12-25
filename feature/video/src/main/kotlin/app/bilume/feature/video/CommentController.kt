@@ -50,7 +50,12 @@ class CommentController(
     private var replyRootId: Long = 0L
     private val sentRepliesByRoot = HashMap<Long, List<Reply>>()
     private val serverReplyCounts = HashMap<Long, Int>()
-    private val localReplyBaselines = HashMap<Long, Int>()
+    private val sentReplyBaselineHistory = HashMap<Long, MutableList<SentReplyBaseline>>()
+
+    private data class SentReplyBaseline(
+        val rpid: Long,
+        val baseline: Int,
+    )
 
     private val localInteractions = HashMap<Long, CommentInteraction>()
     private val inFlight = HashSet<String>()
@@ -127,10 +132,12 @@ class CommentController(
         val serverRootCount = serverReplyCounts[effectiveRoot.rpid] ?: effectiveRoot.replyCount.coerceAtLeast(0)
         recordServerReplyCount(effectiveRoot.rpid, serverRootCount)
         baseRootReplyCount = serverRootCount
-        val serverIdsAtOpen = effectiveRoot.replies.mapTo(HashSet()) { it.rpid }
-        val unaccountedAtOpen = initialReplies.count { reply ->
-            isUnaccountedReply(reply, serverRootCount, serverIdsAtOpen)
-        }
+        val unaccountedAtOpen = countUnaccountedReplies(
+            rootId = effectiveRoot.rpid,
+            localReplies = initialReplies,
+            serverCount = serverRootCount,
+            serverReplies = effectiveRoot.replies,
+        )
         val pager = comments.createRepliesPager(scope, effectiveRoot.rpid, oid, type)
         replyPager = pager
         _state.update { state ->
@@ -415,7 +422,7 @@ class CommentController(
         scope.launch {
             try {
                 val result = if (like) {
-                    comments.toggleLike(oid, rpid, currentLiked, currentLikeCount, type)
+                    comments.toggleLike(oid, rpid, currentLiked, currentLikeCount, currentDisliked, type)
                 } else {
                     comments.toggleDislike(oid, rpid, currentLiked, currentLikeCount, currentDisliked, type)
                 }
@@ -535,7 +542,7 @@ class CommentController(
             val replies = (localReplies + serverReplies).distinctBy { it.rpid }
             val serverCount = effective.replyCount.coerceAtLeast(0)
             if (raw.rpid > 0L) recordServerReplyCount(raw.rpid, serverCount)
-            val added = countUnaccountedReplies(localReplies, serverCount, serverReplies)
+            val added = countUnaccountedReplies(effective.rpid, localReplies, serverCount, serverReplies)
             effective.copy(
                 replies = replies,
                 replyCount = (serverCount + added).coerceAtLeast(0),
@@ -558,7 +565,7 @@ class CommentController(
         }
         val replies = (localReplies + serverReplies).distinctBy { it.rpid }
         val serverCount = maxOf(replyTotal, baseRootReplyCount)
-        val added = countUnaccountedReplies(localReplies, serverCount, serverReplies)
+        val added = countUnaccountedReplies(rootId, localReplies, serverCount, serverReplies)
         val total = (serverCount + added).coerceAtLeast(replies.size)
         _state.update { state ->
             val current = state.replyThread ?: return@update state
@@ -596,7 +603,10 @@ class CommentController(
     }
 
     private fun recordLocalReplyBaseline(rootId: Long, reply: Reply) {
-        localReplyBaselines[reply.rpid] = serverReplyCounts[rootId] ?: currentServerReplyCount(rootId)
+        val baseline = serverReplyCounts[rootId] ?: currentServerReplyCount(rootId)
+        val history = sentReplyBaselineHistory.getOrPut(rootId) { ArrayList() }
+        history.removeAll { it.rpid == reply.rpid }
+        history.add(SentReplyBaseline(reply.rpid, baseline))
     }
 
     private fun currentServerReplyCount(rootId: Long): Int {
@@ -606,27 +616,39 @@ class CommentController(
         return 0
     }
 
+    /**
+     * 统计尚未被服务端总数计入的本地回复数。
+     *
+     * 待发送的负 ID 回复总是增量。已发送回复按发送时的服务端总数为基线分组；同一基线的
+     * 多条回复按发送顺序消费服务端总数的增量，只有排在前面的若干条视为已计入，其余继续
+     * 作为本地增量，避免刷新或分页结果到达后重复加一或漏加。
+     */
     private fun countUnaccountedReplies(
+        rootId: Long,
         localReplies: List<Reply>,
         serverCount: Int,
         serverReplies: List<Reply>,
     ): Int {
         if (localReplies.isEmpty()) return 0
         val serverIds = serverReplies.mapTo(HashSet()) { it.rpid }
-        return localReplies.count { reply -> isUnaccountedReply(reply, serverCount, serverIds) }
-    }
-
-    /**
-     * 本地回复是否尚未被服务端总数计入。
-     *
-     * 待发送的负 ID 回复总是增量；已发送回复以发送时的服务端总数为基线，当服务端总数超过基线
-     * 即视为已经计入，避免刷新或分页结果到达后重复加一。
-     */
-    private fun isUnaccountedReply(reply: Reply, serverCount: Int, serverIds: Set<Long>): Boolean {
-        if (reply.rpid in serverIds) return false
-        if (reply.rpid <= 0L) return true
-        val baseline = localReplyBaselines[reply.rpid] ?: return true
-        return serverCount <= baseline
+        val visibleSent = localReplies
+            .filter { it.rpid > 0L && it.rpid !in serverIds }
+            .mapTo(HashSet()) { it.rpid }
+        val historyIds = HashSet<Long>()
+        val grouped = LinkedHashMap<Int, MutableList<Long>>()
+        for (record in sentReplyBaselineHistory[rootId].orEmpty()) {
+            if (!historyIds.add(record.rpid)) continue
+            grouped.getOrPut(record.baseline) { ArrayList() }.add(record.rpid)
+        }
+        var added = localReplies.count { it.rpid <= 0L }
+        for ((baseline, rpids) in grouped) {
+            val accounted = (serverCount - baseline).coerceIn(0, rpids.size)
+            for (index in rpids.indices) {
+                if (index >= accounted && rpids[index] in visibleSent) added++
+            }
+        }
+        added += visibleSent.count { it !in historyIds }
+        return added
     }
 
     private fun effectiveComment(comment: Comment): Comment {

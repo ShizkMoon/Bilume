@@ -1,5 +1,6 @@
 package app.bilume.feature.video
 
+import app.bilume.core.common.AppResult
 import app.bilume.core.common.PagingState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -51,6 +52,49 @@ class CommentControllerReplyCountTest {
 
             assertEquals(6, controller.state.value.replyThread?.total)
             assertEquals(6, controller.state.value.items.single().replyCount)
+        }
+
+    @Test
+    fun `multiple replies sharing baseline only count server increment once in send order`() =
+        runTest(UnconfinedTestDispatcher()) {
+            var nextRpid = 601L
+            val port = FakeCommentPort().apply {
+                pageState = { _, _ -> rootPage(5) }
+                replyTotal = 5
+                replyPageState = { _, _, _ -> PagingState(initialized = true, end = true) }
+                typedSendHandler = { call ->
+                    AppResult.Success(testComment(rpid = nextRpid++, content = call.content))
+                }
+            }
+            val controller = controller(port, backgroundScope)
+            controller.open()
+            runCurrent()
+            controller.openReplies(controller.state.value.items.single())
+            controller.setReplyDraft("第一条")
+            controller.sendReply()
+            runCurrent()
+            controller.setReplyDraft("第二条")
+            controller.sendReply()
+            runCurrent()
+
+            assertEquals(7, controller.state.value.replyThread?.total)
+            assertEquals(7, controller.state.value.items.single().replyCount)
+
+            val replyPager = port.replyPagers.single().third
+            val sheetPager = port.pagers.single().third
+            replyPager.emit(PagingState(initialized = true, end = true), total = 6)
+            sheetPager.emit(rootPage(6))
+            runCurrent()
+
+            assertEquals(7, controller.state.value.replyThread?.total)
+            assertEquals(7, controller.state.value.items.single().replyCount)
+
+            replyPager.emit(PagingState(initialized = true, end = true), total = 7)
+            sheetPager.emit(rootPage(7))
+            runCurrent()
+
+            assertEquals(7, controller.state.value.replyThread?.total)
+            assertEquals(7, controller.state.value.items.single().replyCount)
         }
 
     @Test

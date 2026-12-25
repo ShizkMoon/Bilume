@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -438,7 +439,7 @@ internal fun SettingsSliderItem(
     }
 }
 
-/** Selectable multi-choice chip used by danmaku type and auto-skip category rows. */
+/** Selectable chip shared by multi-choice toggles and single-choice preset groups. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SettingsSelectableChip(
@@ -446,11 +447,15 @@ internal fun SettingsSelectableChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    role: Role = Role.Checkbox,
 ) {
     ToggleButton(
         checked = selected,
         onCheckedChange = { onClick() },
-        modifier = modifier.heightIn(min = BilumeSpacing.TouchTarget),
+        modifier = modifier
+            .heightIn(min = BilumeSpacing.TouchTarget)
+            .bilumeFocusBorder(MaterialTheme.shapes.medium)
+            .semantics { this.role = role },
         contentPadding = PaddingValues(horizontal = BilumeSpacing.CardPadding, vertical = 0.dp),
     ) {
         Text(

@@ -128,8 +128,25 @@ interface VideoCommentPort {
         rpid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentDisliked: Boolean,
+    ): AppResult<CommentInteraction> = toggleLike(oid, rpid, currentLiked, currentLikeCount, currentDisliked, type = 1)
+
+    suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
         type: Int,
-    ): AppResult<CommentInteraction> = toggleLike(oid, rpid, currentLiked, currentLikeCount)
+    ): AppResult<CommentInteraction> = toggleLike(oid, rpid, currentLiked, currentLikeCount, currentDisliked = false, type = type)
+
+    suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+        type: Int,
+    ): AppResult<CommentInteraction> = toggleLike(oid, rpid, currentLiked, currentLikeCount, type)
 
     suspend fun toggleDislike(
         oid: Long,
@@ -238,8 +255,17 @@ class RepositoryVideoCommentPort(
         rpid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentDisliked: Boolean,
+    ): AppResult<CommentInteraction> = repo.toggleLike(oid, rpid, currentLiked, currentLikeCount, currentDisliked, type = 1)
+
+    override suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
         type: Int,
-    ): AppResult<CommentInteraction> = repo.toggleLike(oid, rpid, currentLiked, currentLikeCount, type)
+    ): AppResult<CommentInteraction> = repo.toggleLike(oid, rpid, currentLiked, currentLikeCount, currentDisliked, type)
 
     override suspend fun toggleDislike(
         oid: Long,

@@ -159,6 +159,32 @@ class CommentRepositoryTest {
     }
 
     @Test
+    fun toggleLike_coldCacheWithCurrentDisliked_cancelsDislikeFirst() = runTest {
+        val writeApi = RecordingCommentWriteApi(
+            likeHandler = { _, _, _ -> AppResult.Success(Unit) },
+            dislikeHandler = { _, _, _ -> AppResult.Success(Unit) },
+        )
+        val repository = repository(writeApi)
+
+        val result = repository.toggleLike(
+            oid = 1L,
+            rpid = 10L,
+            currentLiked = false,
+            currentLikeCount = 5,
+            currentDisliked = true,
+            type = 1,
+        )
+
+        val target = (result as AppResult.Success).value
+        assertTrue(target.liked)
+        assertFalse(target.disliked)
+        assertEquals(6, target.likeCount)
+        assertEquals(listOf(Triple(1L, 10L, false)), writeApi.dislikeCalls)
+        assertEquals(listOf(Triple(1L, 10L, true)), writeApi.likeCalls)
+        assertEquals(target, repository.interactions.value[10L])
+    }
+
+    @Test
     fun toggleLike_fromDislike_secondStepFailureKeepsCancelledState() = runTest {
         val writeApi = RecordingCommentWriteApi(
             likeHandler = { _, _, _ -> AppResult.Failure(AppError.NetworkUnavailable) },

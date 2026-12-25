@@ -616,6 +616,113 @@ class MessageThreadViewModelTest {
     }
 
     @Test
+    fun `consecutive identical successful sends stay visible when newer fetch is empty`() = runTest(dispatcher) {
+        endpoint.messagesHandler = { _, _ -> AppResult.Success(MessagePage()) }
+        var sendCount = 0
+        endpoint.sendHandler = { _, _ ->
+            sendCount++
+            AppResult.Success(MessageSendAck(msgId = "m$sendCount", serverTimeSec = TEST_NOW_SEC + sendCount))
+        }
+        var fetchCount = 0
+        endpoint.messagesAfterHandler = { _, _ ->
+            if (fetchCount++ == 0) {
+                AppResult.Success(
+                    MessagePage(
+                        messages = listOf(
+                            Message(
+                                msgId = "m1",
+                                sessionId = "s1",
+                                senderUid = 7L,
+                                timestampSec = TEST_NOW_SEC + 1L,
+                                kind = MessageKind.Text,
+                                content = "重复",
+                                state = MessageState.Sent,
+                                seqno = 1L,
+                            ),
+                        ),
+                        end = true,
+                        oldestSeqno = 1L,
+                        newestSeqno = 1L,
+                    ),
+                )
+            } else {
+                AppResult.Success(MessagePage(end = true))
+            }
+        }
+        val viewModel = createViewModel(repository())
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("重复")
+        viewModel.onSend()
+        advanceUntilIdle()
+        assertEquals(1, assertIs<MessageThreadContent.Loaded>(viewModel.uiState.value.content).bubbles.size)
+
+        viewModel.onDraftChange("重复")
+        viewModel.onSend()
+        advanceUntilIdle()
+
+        val bubbles = assertIs<MessageThreadContent.Loaded>(viewModel.uiState.value.content).bubbles
+        assertEquals(2, endpoint.sendCalls)
+        assertEquals(2, endpoint.messagesAfterCalls)
+        assertEquals(2, bubbles.size)
+        assertTrue(bubbles.all { it.isOwn })
+        assertEquals(listOf(MessageState.Sent, MessageState.Sent), bubbles.map { it.state })
+    }
+
+    @Test
+    fun `identical message failure stays visible next to earlier success echo`() = runTest(dispatcher) {
+        endpoint.messagesHandler = { _, _ -> AppResult.Success(MessagePage()) }
+        var sendCount = 0
+        endpoint.sendHandler = { _, _ ->
+            sendCount++
+            if (sendCount == 1) {
+                AppResult.Success(MessageSendAck(msgId = "m1", serverTimeSec = TEST_NOW_SEC + 1L))
+            } else {
+                AppResult.Failure(AppError.NetworkUnavailable)
+            }
+        }
+        endpoint.messagesAfterHandler = { _, _ ->
+            AppResult.Success(
+                MessagePage(
+                    messages = listOf(
+                        Message(
+                            msgId = "m1",
+                            sessionId = "s1",
+                            senderUid = 7L,
+                            timestampSec = TEST_NOW_SEC + 1L,
+                            kind = MessageKind.Text,
+                            content = "重复",
+                            state = MessageState.Sent,
+                            seqno = 1L,
+                        ),
+                    ),
+                    end = true,
+                    oldestSeqno = 1L,
+                    newestSeqno = 1L,
+                ),
+            )
+        }
+        val viewModel = createViewModel(repository())
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("重复")
+        viewModel.onSend()
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("重复")
+        viewModel.onSend()
+        advanceUntilIdle()
+
+        val bubbles = assertIs<MessageThreadContent.Loaded>(viewModel.uiState.value.content).bubbles
+        assertEquals(2, endpoint.sendCalls)
+        assertEquals(2, bubbles.size)
+        assertEquals(1, bubbles.count { it.state == MessageState.Sent })
+        assertEquals(1, bubbles.count { it.state == MessageState.Failed })
+        assertTrue(bubbles.all { it.isOwn })
+        assertNotNull(bubbles.first { it.state == MessageState.Failed }.localId)
+    }
+
+    @Test
     fun `rich message fields map into loaded bubble model`() = runTest(dispatcher) {
         endpoint.messagesHandler = { _, _ ->
             AppResult.Success(

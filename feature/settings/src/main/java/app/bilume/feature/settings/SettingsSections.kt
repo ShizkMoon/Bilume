@@ -3,6 +3,7 @@ package app.bilume.feature.settings
 import android.os.Build
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.bilume.core.data.CacheUsage
@@ -924,6 +926,7 @@ private fun SettingsCacheLimitItem(
             )
         }
         FlowRow(
+            modifier = Modifier.selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -932,6 +935,7 @@ private fun SettingsCacheLimitItem(
                     label = cacheLimitLabel(option),
                     selected = option == valueMb,
                     onClick = { if (option != valueMb) onSelect(option) },
+                    role = Role.RadioButton,
                 )
             }
         }

@@ -322,4 +322,111 @@ class MessagesFormattingTest {
 
         assertEquals(listOf("m2"), merged.map { it.msgId })
     }
+
+    @Test
+    fun `one server echo consumes only one duplicate optimistic message`() {
+        val first = optimisticMessage(localId = "local-1", content = "重复")
+        val second = optimisticMessage(localId = "local-2", content = "重复")
+        val echo = serverEcho(msgId = "m1", content = "重复", timestampSec = 101L)
+
+        val merged = mergeThreadMessages(emptyList(), listOf(first, second, echo), myMid = 7L)
+
+        assertEquals(2, merged.size)
+        assertEquals(listOf("local-2"), merged.mapNotNull { it.localId })
+        assertEquals(listOf("m1"), merged.map { it.msgId }.filter { it.isNotBlank() })
+    }
+
+    @Test
+    fun `optimistic message with different server id is not consumed by payload`() {
+        val local = optimisticMessage(
+            localId = "local-2",
+            content = "重复",
+            msgId = "m2",
+            state = MessageState.Sent,
+            timestampSec = 102L,
+        )
+        val echo = serverEcho(msgId = "m1", content = "重复", timestampSec = 101L)
+
+        val merged = mergeThreadMessages(emptyList(), listOf(local, echo), myMid = 7L)
+
+        assertEquals(2, merged.size)
+        assertEquals(listOf("m1"), merged.filter { it.localId == null }.map { it.msgId })
+        assertEquals(listOf("local-2"), merged.mapNotNull { it.localId })
+    }
+
+    @Test
+    fun `failed optimistic message stays visible next to same payload echo`() {
+        val failed = optimisticMessage(
+            localId = "local-2",
+            content = "重复",
+            state = MessageState.Failed,
+            timestampSec = 101L,
+        )
+        val echo = serverEcho(msgId = "m1", content = "重复", timestampSec = 101L)
+
+        val merged = mergeThreadMessages(emptyList(), listOf(failed, echo), myMid = 7L)
+
+        assertEquals(2, merged.size)
+        assertEquals(listOf("local-2"), merged.mapNotNull { it.localId })
+    }
+
+    @Test
+    fun `optimistic message is not consumed by echo before send window`() {
+        val local = optimisticMessage(localId = "local-1", content = "重复", timestampSec = 100L)
+        val echo = serverEcho(msgId = "m1", content = "重复", timestampSec = 96L)
+
+        val merged = mergeThreadMessages(emptyList(), listOf(local, echo), myMid = 7L)
+
+        assertEquals(2, merged.size)
+        assertEquals(listOf("local-1"), merged.mapNotNull { it.localId })
+    }
+
+    @Test
+    fun `nearest echo pairing leaves later echo for next duplicate local message`() {
+        val first = optimisticMessage(localId = "local-1", content = "重复", timestampSec = 100L)
+        val second = optimisticMessage(localId = "local-2", content = "重复", timestampSec = 104L)
+        val nearFirst = serverEcho(msgId = "m1", content = "重复", timestampSec = 101L)
+        val nearSecond = serverEcho(msgId = "m2", content = "重复", timestampSec = 103L)
+
+        val merged = mergeThreadMessages(
+            emptyList(),
+            listOf(first, second, nearFirst, nearSecond),
+            myMid = 7L,
+        )
+
+        assertEquals(listOf("m1", "m2"), merged.map { it.msgId })
+        assertEquals(emptyList(), merged.mapNotNull { it.localId })
+    }
+
+    private fun optimisticMessage(
+        localId: String,
+        content: String,
+        timestampSec: Long = 100L,
+        msgId: String = "",
+        state: MessageState = MessageState.Sending,
+    ): Message = Message(
+        msgId = msgId,
+        sessionId = "s1",
+        senderUid = 7L,
+        timestampSec = timestampSec,
+        kind = MessageKind.Text,
+        content = content,
+        state = state,
+        localId = localId,
+    )
+
+    private fun serverEcho(
+        msgId: String,
+        content: String,
+        timestampSec: Long,
+    ): Message = Message(
+        msgId = msgId,
+        sessionId = "s1",
+        senderUid = 7L,
+        timestampSec = timestampSec,
+        kind = MessageKind.Text,
+        content = content,
+        state = MessageState.Sent,
+        seqno = 1L,
+    )
 }

@@ -261,7 +261,14 @@ class CommentRepository(
         rpid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
-    ): AppResult<CommentInteraction> = toggleLike(oid, rpid, currentLiked, currentLikeCount, type = 1)
+    ): AppResult<CommentInteraction> = toggleLike(
+        oid = oid,
+        rpid = rpid,
+        currentLiked = currentLiked,
+        currentLikeCount = currentLikeCount,
+        currentDisliked = false,
+        type = 1,
+    )
 
     suspend fun toggleLike(
         oid: Long,
@@ -269,12 +276,43 @@ class CommentRepository(
         currentLiked: Boolean,
         currentLikeCount: Int,
         type: Int,
-    ): AppResult<CommentInteraction> = toggleReaction(
+    ): AppResult<CommentInteraction> = toggleLike(
         oid = oid,
         rpid = rpid,
         currentLiked = currentLiked,
         currentLikeCount = currentLikeCount,
         currentDisliked = false,
+        type = type,
+    )
+
+    suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+    ): AppResult<CommentInteraction> = toggleLike(
+        oid = oid,
+        rpid = rpid,
+        currentLiked = currentLiked,
+        currentLikeCount = currentLikeCount,
+        currentDisliked = currentDisliked,
+        type = 1,
+    )
+
+    suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+        type: Int,
+    ): AppResult<CommentInteraction> = toggleReaction(
+        oid = oid,
+        rpid = rpid,
+        currentLiked = currentLiked,
+        currentLikeCount = currentLikeCount,
+        currentDisliked = currentDisliked,
         type = type,
         target = ReactionTarget.Like,
     )
