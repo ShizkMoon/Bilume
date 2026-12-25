@@ -13,4 +13,5 @@ dependencies {
     implementation(project(":core:offline"))
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.androidx.activity.compose)
 }

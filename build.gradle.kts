@@ -9,7 +9,6 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
-    alias(libs.plugins.hilt) apply false
     alias(libs.plugins.androidx.baselineprofile) apply false
 }
 
@@ -42,73 +41,97 @@ tasks.register("architectureCheck") {
     group = "verification"
     description = "Checks the module dependency rules from docs/technical-design.md §4.1."
 
-    doLast {
-        val violations = mutableListOf<String>()
-        val featurePaths = subprojects
-            .map { it.path }
-            .filter { it.startsWith(":feature:") }
-            .toSet()
-
-        subprojects.forEach { module ->
-            val projectDependencies = mutableSetOf<String>()
-            val externalDependencies = mutableSetOf<String>()
-            module.configurations
-                .filterNot { it.name.contains("test", ignoreCase = true) }
-                .forEach { configuration ->
-                    configuration.dependencies.forEach { dependency ->
-                        when (dependency) {
-                            is ProjectDependency -> projectDependencies += dependency.path
-                            is ExternalModuleDependency ->
-                                externalDependencies += "${dependency.group}:${dependency.name}"
-                        }
+    // 在配置阶段捕获纯数据快照，避免任务动作引用 Project/subprojects 导致 configuration cache 失效。
+    val rootDirectory = rootDir
+    val pureJvmCoreSet = pureJvmCores.toSet()
+    val dataOrModelCoreSet = dataOrModelCores.toSet()
+    val featureForbiddenCoreSet = featureForbiddenCores.toSet()
+    val forbiddenImports = forbiddenAndroidImports.toList()
+    val modulePaths = subprojects.map { it.path }
+    val androidModulePaths = subprojects
+        .filter { it.plugins.hasPlugin("com.android.library") || it.plugins.hasPlugin("com.android.application") }
+        .map { it.path }
+        .toSet()
+    val projectDependenciesByModule = subprojects.associate { module ->
+        val dependencies = mutableSetOf<String>()
+        module.configurations
+            .filterNot { it.name.contains("test", ignoreCase = true) }
+            .forEach { configuration ->
+                configuration.dependencies.forEach { dependency ->
+                    if (dependency is ProjectDependency) dependencies += dependency.path
+                }
+            }
+        module.path to dependencies.toSet()
+    }
+    val externalDependenciesByModule = subprojects.associate { module ->
+        val dependencies = mutableSetOf<String>()
+        module.configurations
+            .filterNot { it.name.contains("test", ignoreCase = true) }
+            .forEach { configuration ->
+                configuration.dependencies.forEach { dependency ->
+                    if (dependency is ExternalModuleDependency) {
+                        dependencies += "${dependency.group}:${dependency.name}"
                     }
                 }
+            }
+        module.path to dependencies.toSet()
+    }
+    val sourceDirectoriesByModule = subprojects.associate { module ->
+        module.path to module.file("src/main")
+    }
+    inputs.files(sourceDirectoriesByModule.values)
 
-            if (module.path in pureJvmCores) {
-                if (module.plugins.hasPlugin("com.android.library") ||
-                    module.plugins.hasPlugin("com.android.application")
-                ) {
-                    violations += "${module.path}: pure JVM core module must not apply an Android plugin"
+    doLast {
+        val violations = mutableListOf<String>()
+        val featurePaths = modulePaths.filter { it.startsWith(":feature:") }.toSet()
+
+        modulePaths.forEach { modulePath ->
+            val projectDependencies = projectDependenciesByModule[modulePath].orEmpty()
+            val externalDependencies = externalDependenciesByModule[modulePath].orEmpty()
+
+            if (modulePath in pureJvmCoreSet) {
+                if (modulePath in androidModulePaths) {
+                    violations += "$modulePath: pure JVM core module must not apply an Android plugin"
                 }
-                module.file("src/main").walkTopDown()
-                    .filter { it.isFile && it.extension in setOf("kt", "java") }
-                    .forEach { source ->
+                sourceDirectoriesByModule[modulePath]?.walkTopDown()
+                    ?.filter { it.isFile && it.extension in setOf("kt", "java") }
+                    ?.forEach { source ->
                         source.readLines().forEach { line ->
                             val trimmed = line.trim()
                             if (trimmed.startsWith("import ")) {
-                                forbiddenAndroidImports
+                                forbiddenImports
                                     .firstOrNull { trimmed.startsWith("import $it") }
                                     ?.let {
-                                        violations += "${module.path}: ${source.relativeTo(rootDir)} imports forbidden Android API ($trimmed)"
+                                        violations += "$modulePath: ${source.relativeTo(rootDirectory)} imports forbidden Android API ($trimmed)"
                                     }
                             }
                         }
                     }
             }
 
-            if (module.path == ":core:designsystem") {
-                (projectDependencies intersect dataOrModelCores).forEach {
+            if (modulePath == ":core:designsystem") {
+                (projectDependencies intersect dataOrModelCoreSet).forEach {
                     violations += ":core:designsystem must not depend on $it"
                 }
             }
 
-            if (module.path in featurePaths) {
-                (projectDependencies intersect featureForbiddenCores).forEach {
-                    violations += "${module.path} must not depend on $it"
+            if (modulePath in featurePaths) {
+                (projectDependencies intersect featureForbiddenCoreSet).forEach {
+                    violations += "$modulePath must not depend on $it"
                 }
-                (projectDependencies intersect (featurePaths - module.path)).forEach {
-                    violations += "${module.path} must not depend on another feature ($it)"
+                (projectDependencies intersect (featurePaths - modulePath)).forEach {
+                    violations += "$modulePath must not depend on another feature ($it)"
                 }
             }
 
-            if (module.path == ":core:player" && ":core:data" in projectDependencies) {
+            if (modulePath == ":core:player" && ":core:data" in projectDependencies) {
                 violations += ":core:player must not depend on :core:data"
             }
 
-            if (module.path != ":feature:login" &&
+            if (modulePath != ":feature:login" &&
                 externalDependencies.any { it.startsWith("androidx.webkit:") }
             ) {
-                violations += "${module.path} must not depend on androidx.webkit (AUTH-09 fallback only, :feature:login only)"
+                violations += "$modulePath must not depend on androidx.webkit (AUTH-09 fallback only, :feature:login only)"
             }
         }
 
@@ -117,7 +140,7 @@ tasks.register("architectureCheck") {
                 "Architecture check failed:\n" + violations.joinToString("\n") { " - $it" },
             )
         }
-        logger.lifecycle("Architecture check passed (${subprojects.size} modules).")
+        logger.lifecycle("Architecture check passed (${modulePaths.size} modules).")
     }
 }
 

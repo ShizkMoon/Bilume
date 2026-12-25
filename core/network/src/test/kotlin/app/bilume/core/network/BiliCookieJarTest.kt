@@ -1,11 +1,15 @@
 package app.bilume.core.network
 
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class BiliCookieJarTest {
@@ -183,5 +187,111 @@ class BiliCookieJarTest {
             assertNull(jar.cookieValue("foo"))
         }
         assertTrue(jar.all().all { it.name == "SESSDATA" })
+    }
+
+    @Test
+    fun `loadForRequest caches stable result until cookies change`() {
+        val store = InMemoryCookieStore()
+        val jar = BiliCookieJar(store, nowMs = { now })
+        jar.saveFromResponse(apiUrl, listOf(cookie("SESSDATA", "sess", expiresAt = now + 60_000)))
+
+        val first = jar.loadForRequest(apiUrl)
+        val second = jar.loadForRequest(apiUrl)
+
+        assertSame(first, second)
+
+        jar.putCookie(StoredCookie(name = "buvid3", value = "v", domain = "bilibili.com"))
+        val afterMutation = jar.loadForRequest(apiUrl)
+        assertNotSame(first, afterMutation)
+        assertEquals(setOf("SESSDATA", "buvid3"), afterMutation.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `cached result is invalidated when cookie expires`() {
+        val store = InMemoryCookieStore()
+        val jar = BiliCookieJar(store, nowMs = { now })
+        jar.saveFromResponse(apiUrl, listOf(cookie("short", "v", expiresAt = now + 1_000)))
+        jar.saveFromResponse(apiUrl, listOf(cookie("session", "v")))
+        assertEquals(setOf("short", "session"), jar.loadForRequest(apiUrl).map { it.name }.toSet())
+
+        now += 2_000
+
+        assertEquals(listOf("session"), jar.loadForRequest(apiUrl).map { it.name })
+        assertEquals(listOf("session"), store.readAll().map { it.name })
+    }
+
+    @Test
+    fun `cookie mutations use deferred writes and flush delegates to store`() {
+        val store = RecordingCookieStore()
+        val jar = BiliCookieJar(store, nowMs = { now })
+
+        jar.saveFromResponse(apiUrl, listOf(cookie("SESSDATA", "v1")))
+        jar.saveFromResponse(apiUrl, listOf(cookie("SESSDATA", "v2")))
+        jar.putCookie(StoredCookie(name = "bili_jct", value = "csrf", domain = "bilibili.com"))
+        jar.flush()
+
+        assertEquals(0, store.syncWriteCalls)
+        assertEquals(3, store.deferredWriteCalls)
+        assertEquals(1, store.flushCalls)
+        assertEquals("v2", store.readAll().first { it.name == "SESSDATA" }.value)
+    }
+
+    @Test
+    fun `concurrent saves and reads keep jar and store consistent`() {
+        val store = InMemoryCookieStore()
+        val jar = BiliCookieJar(store, nowMs = { now })
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val tasks = (0 until 80).map { index ->
+                Callable {
+                    if (index % 2 == 0) {
+                        jar.saveFromResponse(
+                            apiUrl,
+                            listOf(cookie("c$index", "v$index", expiresAt = now + 60_000)),
+                        )
+                    } else {
+                        jar.putCookie(
+                            StoredCookie(
+                                name = "c$index",
+                                value = "v$index",
+                                domain = "bilibili.com",
+                                expiresAtEpochMs = now + 60_000,
+                            ),
+                        )
+                    }
+                    jar.loadForRequest(apiUrl).size
+                }
+            }
+            pool.invokeAll(tasks).forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        assertEquals(80, jar.all().size)
+        assertEquals(jar.all().map { it.name }.toSet(), store.readAll().map { it.name }.toSet())
+        assertEquals(80, jar.loadForRequest(apiUrl).size)
+    }
+
+    private class RecordingCookieStore : CookieStore {
+        private val delegate = InMemoryCookieStore()
+        var syncWriteCalls = 0
+        var deferredWriteCalls = 0
+        var flushCalls = 0
+
+        override fun readAll(): List<StoredCookie> = delegate.readAll()
+
+        override fun writeAll(cookies: List<StoredCookie>) {
+            syncWriteCalls++
+            delegate.writeAll(cookies)
+        }
+
+        override fun writeAllDeferred(cookies: List<StoredCookie>) {
+            deferredWriteCalls++
+            delegate.writeAll(cookies)
+        }
+
+        override fun flush() {
+            flushCalls++
+        }
     }
 }

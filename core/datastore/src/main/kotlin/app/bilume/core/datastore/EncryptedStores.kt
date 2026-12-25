@@ -1,12 +1,19 @@
 package app.bilume.core.datastore
 
+import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import app.bilume.core.network.CookieStore
 import app.bilume.core.network.ProtocolConfig
 import app.bilume.core.network.StoredCookie
 import app.bilume.core.network.WbiKeyStore
 import app.bilume.core.network.WbiKeys
 import java.io.File
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -23,32 +30,65 @@ import kotlinx.serialization.json.put
 /**
  * 加密持久化的 [CookieStore]（SEC-01、AUTH-02）。
  *
- * 同步 API：首次读取时从加密文件加载一次，之后只访问内存快照；写入先更新内存再原子写盘。
+ * 首次读取时从加密文件加载一次，之后只访问内存快照。[writeAll] 同步更新内存并原子写盘，
+ * 供登出、恢复等关键路径使用；[writeAllDeferred] 立即更新内存，在短窗口内合并后台写盘，
+ * 避免 OkHttp 请求线程同步执行 Keystore 加解密与 fsync。[flush] 立即写盘待写入快照。
  * 解密或解析失败时删除损坏文件并降级为空；写盘失败时保留内存状态，不抛出异常。
  */
 class EncryptedCookieStore(
     file: File,
     cipher: SecretCipher,
+    private val writeDebounceMs: Long = DEFAULT_WRITE_DEBOUNCE_MS,
+    scheduler: ScheduledExecutorService? = null,
 ) : CookieStore {
     private val blobStore = EncryptedBlobStore(file, cipher)
-    private val lock = Any()
+    private val scheduler = scheduler ?: sharedCookieScheduler
+    private val stateLock = Any()
+    private val ioLock = Any()
     private var loaded = false
     private var cache: List<StoredCookie> = emptyList()
+    private var dirty = false
+    private var scheduled = false
 
-    override fun readAll(): List<StoredCookie> = synchronized(lock) {
-        ensureLoaded()
+    override fun readAll(): List<StoredCookie> = synchronized(stateLock) {
+        ensureLoadedLocked()
         cache.toList()
     }
 
     override fun writeAll(cookies: List<StoredCookie>) {
-        synchronized(lock) {
+        synchronized(ioLock) {
             val snapshot = cookies.toList()
+            synchronized(stateLock) {
+                loaded = true
+                cache = snapshot
+                dirty = false
+            }
+            val persisted = persist(snapshot)
+            if (!persisted) {
+                synchronized(stateLock) { dirty = true }
+            }
+        }
+    }
+
+    override fun writeAllDeferred(cookies: List<StoredCookie>) {
+        synchronized(stateLock) {
             loaded = true
-            cache = snapshot
-            if (snapshot.isEmpty()) {
-                blobStore.clear()
-            } else {
-                blobStore.write(CookieSnapshotCodec.encode(snapshot).toByteArray(Charsets.UTF_8))
+            cache = cookies.toList()
+            dirty = true
+            scheduleLocked()
+        }
+    }
+
+    override fun flush() {
+        synchronized(ioLock) {
+            val snapshot = synchronized(stateLock) {
+                if (!dirty) return
+                dirty = false
+                cache
+            }
+            val persisted = persist(snapshot)
+            if (!persisted) {
+                synchronized(stateLock) { dirty = true }
             }
         }
     }
@@ -57,7 +97,40 @@ class EncryptedCookieStore(
         writeAll(emptyList())
     }
 
-    private fun ensureLoaded() {
+    private fun scheduleLocked() {
+        if (scheduled) return
+        scheduled = true
+        try {
+            scheduler.schedule(::runScheduledPersist, writeDebounceMs, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            scheduled = false
+        }
+    }
+
+    private fun runScheduledPersist() {
+        synchronized(ioLock) {
+            val snapshot = synchronized(stateLock) {
+                scheduled = false
+                if (!dirty) return
+                dirty = false
+                cache
+            }
+            val persisted = persist(snapshot)
+            if (!persisted) {
+                synchronized(stateLock) { dirty = true }
+            }
+        }
+    }
+
+    private fun persist(snapshot: List<StoredCookie>): Boolean {
+        if (snapshot.isEmpty()) {
+            blobStore.clear()
+            return true
+        }
+        return blobStore.write(CookieSnapshotCodec.encode(snapshot).toByteArray(Charsets.UTF_8))
+    }
+
+    private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true
         val bytes = blobStore.read() ?: return
@@ -72,14 +145,38 @@ class EncryptedCookieStore(
 
     companion object {
         const val FILE_NAME = KeystoreAesGcmCipher.FILE_COOKIES
+        const val DEFAULT_WRITE_DEBOUNCE_MS = 250L
 
         fun create(
             context: Context,
             cipher: SecretCipher = KeystoreAesGcmCipher(),
         ): EncryptedCookieStore {
             val file = File(context.applicationContext.noBackupFilesDir, FILE_NAME)
-            return EncryptedCookieStore(file, cipher)
+            val store = EncryptedCookieStore(file, cipher)
+            val application = context.applicationContext as? Application
+            if (application != null) {
+                application.registerComponentCallbacks(store.backgroundFlushCallbacks)
+            }
+            return store
         }
+
+        private val sharedCookieScheduler: ScheduledExecutorService by lazy {
+            ScheduledThreadPoolExecutor(1) { runnable ->
+                Thread(runnable, "bilume-cookie-writer").apply { isDaemon = true }
+            }.apply { removeOnCancelPolicy = true }
+        }
+    }
+
+    private val backgroundFlushCallbacks = object : ComponentCallbacks2 {
+        override fun onTrimMemory(level: Int) {
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) flush()
+        }
+
+        override fun onLowMemory() {
+            flush()
+        }
+
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
     }
 }
 

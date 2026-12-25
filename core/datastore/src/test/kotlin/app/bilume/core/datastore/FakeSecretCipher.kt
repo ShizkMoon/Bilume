@@ -6,19 +6,25 @@ package app.bilume.core.datastore
 internal class FakeSecretCipher(
     private val mask: Int = 0x5A,
 ) : SecretCipher {
+    @Volatile
     var failEncrypt: Boolean = false
+    @Volatile
     var failDecrypt: Boolean = false
+    @Volatile
     var encryptCalls: Int = 0
         private set
+    @Volatile
     var decryptCalls: Int = 0
         private set
 
+    @Synchronized
     override fun encrypt(plaintext: ByteArray): ByteArray {
         if (failEncrypt) throw IllegalStateException("encrypt failed")
         encryptCalls++
         return ByteArray(plaintext.size) { index -> (plaintext[index].toInt() xor mask).toByte() }
     }
 
+    @Synchronized
     override fun decrypt(ciphertext: ByteArray): ByteArray {
         if (failDecrypt) throw IllegalStateException("decrypt failed")
         decryptCalls++

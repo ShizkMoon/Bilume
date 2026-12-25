@@ -8,8 +8,9 @@ import okhttp3.HttpUrl
  * 仅处理 `bilibili.com` 及其子域的 CookieJar（docs/technical-design.md §5.1）。
  *
  * - 只接受 `.bilibili.com` 域的 Set-Cookie；域名匹配区分 host-only 与域后缀。
- * - 每次变更（Set-Cookie、删除、清除）立即写回 [CookieStore]，由 core:datastore 加密持久化。
- * - 过期 Cookie 在读取时清理并回写。
+ * - 内存快照立即生效；变更通过 [CookieStore.writeAllDeferred] 交给存储层合并写盘，不在请求线程同步加密。
+ * - 过期 Cookie 在读取时清理并回写；请求结果按 URL 缓存，Cookie 变更或过期时失效。
+ * - 退出、销毁前调用 [flush] 落盘待写入快照。
  * - 只用于 ApiClient；CdnClient 使用 `CookieJar.NO_COOKIES`，绝不携带 Cookie。
  */
 class BiliCookieJar(
@@ -18,13 +19,20 @@ class BiliCookieJar(
     private val allowedDomain: String = ProtocolConfig.COOKIE_DOMAIN,
 ) : CookieJar {
     private val lock = Any()
+    private val normalizedAllowedDomain = normalizeDomain(allowedDomain)
+    private val requestCache = object : LinkedHashMap<RequestKey, List<Cookie>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RequestKey, List<Cookie>>?): Boolean =
+            size > MAX_CACHED_REQUESTS
+    }
     private var cookies: List<StoredCookie>
+    private var nextExpiryMs: Long = Long.MAX_VALUE
 
     init {
         val loaded = store.readAll()
         val sanitized = sanitize(loaded)
         cookies = sanitized
-        if (sanitized != loaded) store.writeAll(sanitized)
+        nextExpiryMs = nextExpiry(sanitized)
+        if (sanitized != loaded) store.writeAllDeferred(sanitized)
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -49,13 +57,16 @@ class BiliCookieJar(
                     secure = cookie.secure,
                     httpOnly = cookie.httpOnly,
                 )
-                merged.removeAll { sameIdentity(it, stored) }
+                val existing = merged.firstOrNull { sameIdentity(it, stored) }
+                if (existing != null) merged.removeAll { sameIdentity(it, stored) }
                 if (!stored.isExpired(now)) {
                     merged.add(stored)
+                    if (existing != stored) changed = true
+                } else if (existing != null) {
+                    changed = true
                 }
-                changed = true
             }
-            if (changed) commit(merged, now)
+            if (changed) commitLocked(merged, now)
         }
     }
 
@@ -63,17 +74,21 @@ class BiliCookieJar(
         if (!isAllowedHost(url.host)) return emptyList()
         synchronized(lock) {
             val now = nowMs()
-            val valid = cookies.filterNot { it.isExpired(now) }
-            if (valid.size != cookies.size) {
-                cookies = valid
-                store.writeAll(valid)
-            }
-            return valid
+            if (now >= nextExpiryMs) purgeExpiredLocked(now)
+            val key = RequestKey(
+                host = normalizeHost(url.host),
+                https = url.isHttps,
+                path = url.encodedPath.ifEmpty { "/" },
+            )
+            requestCache[key]?.let { return it }
+            val built = cookies
                 .asSequence()
                 .filter { matches(url, it) }
                 .sortedByDescending { it.path.length }
                 .mapNotNull { it.toOkHttpCookie() }
                 .toList()
+            requestCache[key] = built
+            return built
         }
     }
 
@@ -90,9 +105,13 @@ class BiliCookieJar(
         synchronized(lock) {
             val now = nowMs()
             val merged = cookies.toMutableList()
+            val existing = merged.firstOrNull { sameIdentity(it, normalized) }
             merged.removeAll { sameIdentity(it, normalized) }
-            if (!normalized.isExpired(now)) merged.add(normalized)
-            commit(merged, now)
+            if (!normalized.isExpired(now)) {
+                merged.add(normalized)
+            }
+            val changed = existing != normalized && (existing != null || !normalized.isExpired(now))
+            if (changed) commitLocked(merged, now)
         }
     }
 
@@ -102,36 +121,49 @@ class BiliCookieJar(
     fun cookieValue(name: String): String? {
         synchronized(lock) {
             val now = nowMs()
-            val valid = cookies.filterNot { it.isExpired(now) }
-            if (valid.size != cookies.size) {
-                cookies = valid
-                store.writeAll(valid)
-            }
-            return valid.lastOrNull { it.name == name }?.value
+            if (now >= nextExpiryMs) purgeExpiredLocked(now)
+            return cookies.lastOrNull { it.name == name }?.value
         }
     }
 
     fun all(): List<StoredCookie> = synchronized(lock) {
         val now = nowMs()
-        val valid = cookies.filterNot { it.isExpired(now) }
-        if (valid.size != cookies.size) {
-            cookies = valid
-            store.writeAll(valid)
-        }
-        valid.toList()
+        if (now >= nextExpiryMs) purgeExpiredLocked(now)
+        cookies.toList()
     }
 
     fun clear() {
         synchronized(lock) {
             cookies = emptyList()
-            store.writeAll(emptyList())
+            nextExpiryMs = Long.MAX_VALUE
+            requestCache.clear()
+            store.writeAllDeferred(emptyList())
         }
     }
 
-    private fun commit(merged: List<StoredCookie>, now: Long) {
+    /** 立即落盘待写入的 Cookie 快照；在应用退出、进入后台或销毁前调用。 */
+    fun flush() {
+        store.flush()
+    }
+
+    private fun purgeExpiredLocked(now: Long) {
+        val valid = cookies.filterNot { it.isExpired(now) }
+        if (valid.size == cookies.size) {
+            nextExpiryMs = nextExpiry(cookies)
+            return
+        }
+        cookies = valid
+        nextExpiryMs = nextExpiry(valid)
+        requestCache.clear()
+        store.writeAllDeferred(valid)
+    }
+
+    private fun commitLocked(merged: List<StoredCookie>, now: Long) {
         val valid = merged.filterNot { it.isExpired(now) }
         cookies = valid
-        store.writeAll(valid)
+        nextExpiryMs = nextExpiry(valid)
+        requestCache.clear()
+        store.writeAllDeferred(valid)
     }
 
     private fun sanitize(loaded: List<StoredCookie>): List<StoredCookie> {
@@ -146,19 +178,24 @@ class BiliCookieJar(
         }
     }
 
+    private fun nextExpiry(cookies: List<StoredCookie>): Long =
+        cookies.minOfOrNull { it.expiresAtEpochMs ?: Long.MAX_VALUE } ?: Long.MAX_VALUE
+
     private fun sameIdentity(a: StoredCookie, b: StoredCookie): Boolean =
         a.name == b.name && a.domain == b.domain && a.path == b.path
 
     private fun isAllowedHost(host: String): Boolean {
-        val normalizedHost = host.lowercase().trimEnd('.')
-        val normalizedAllowed = allowedDomain.lowercase().trimStart('.').trimEnd('.')
-        return normalizedHost == normalizedAllowed || normalizedHost.endsWith(".$normalizedAllowed")
+        val normalizedHost = normalizeHost(host)
+        return normalizedHost == normalizedAllowedDomain ||
+            normalizedHost.endsWith(".$normalizedAllowedDomain")
     }
+
+    private fun normalizeHost(host: String): String = host.lowercase().trimEnd('.')
 
     private fun normalizeDomain(domain: String): String = domain.lowercase().trim().trimStart('.').trimEnd('.')
 
     private fun domainMatches(host: String, domain: String, hostOnly: Boolean): Boolean {
-        val normalizedHost = host.lowercase().trimEnd('.')
+        val normalizedHost = normalizeHost(host)
         return if (hostOnly) {
             normalizedHost == domain
         } else {
@@ -192,5 +229,15 @@ class BiliCookieJar(
         builder.build()
     } catch (_: IllegalArgumentException) {
         null
+    }
+
+    private data class RequestKey(
+        val host: String,
+        val https: Boolean,
+        val path: String,
+    )
+
+    private companion object {
+        const val MAX_CACHED_REQUESTS = 32
     }
 }

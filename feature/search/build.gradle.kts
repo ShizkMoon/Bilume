@@ -9,4 +9,5 @@ dependencies {
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
     implementation(project(":core:navigation"))
+    implementation(libs.androidx.activity.compose)
 }

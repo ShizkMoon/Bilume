@@ -151,4 +151,83 @@ class EncryptedCookieStoreTest {
         store.writeAll(updated)
         assertEquals(updated, EncryptedCookieStore(file, FakeSecretCipher()).readAll())
     }
+
+    @Test
+    fun deferredWriteUpdatesMemoryImmediatelyAndCoalescesDiskWrites() {
+        val file = newFile()
+        val cipher = FakeSecretCipher()
+        val store = EncryptedCookieStore(file, cipher, writeDebounceMs = 200L)
+
+        repeat(20) { index ->
+            store.writeAllDeferred(sampleCookies + sampleCookies.first().copy(name = "c$index"))
+        }
+
+        assertEquals("c19", store.readAll().last().name)
+        assertFalse(file.exists())
+        assertTrue(awaitUntil { file.exists() })
+        assertEquals(1, cipher.encryptCalls)
+        assertEquals(store.readAll(), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
+    @Test
+    fun flushPersistsPendingDeferredSnapshotImmediately() {
+        val file = newFile()
+        val cipher = FakeSecretCipher()
+        val store = EncryptedCookieStore(file, cipher, writeDebounceMs = 60_000L)
+        store.writeAllDeferred(sampleCookies)
+
+        assertFalse(file.exists())
+        store.flush()
+
+        assertTrue(file.exists())
+        assertEquals(1, cipher.encryptCalls)
+        assertEquals(sampleCookies, EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+        // 已落盘后定时任务再次运行不应重复加密写盘。
+        store.flush()
+        assertEquals(1, cipher.encryptCalls)
+    }
+
+    @Test
+    fun deferredClearDeletesPersistedFileOnFlush() {
+        val file = newFile()
+        val store = EncryptedCookieStore(file, FakeSecretCipher(), writeDebounceMs = 60_000L)
+        store.writeAll(sampleCookies)
+        assertTrue(file.exists())
+
+        store.writeAllDeferred(emptyList())
+        assertTrue(file.exists())
+        store.flush()
+
+        assertFalse(file.exists())
+        assertEquals(emptyList<StoredCookie>(), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
+    @Test
+    fun failedDeferredWriteKeepsMemoryAndRetriesOnFlush() {
+        val file = newFile()
+        val cipher = FakeSecretCipher()
+        val store = EncryptedCookieStore(file, cipher, writeDebounceMs = 60_000L)
+        store.writeAll(sampleCookies)
+        val updated = sampleCookies.take(1)
+
+        cipher.failEncrypt = true
+        store.writeAllDeferred(updated)
+        store.flush()
+
+        assertEquals(updated, store.readAll())
+        assertEquals(sampleCookies, EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+
+        cipher.failEncrypt = false
+        store.flush()
+        assertEquals(updated, EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
+    private fun awaitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(10L)
+        }
+        return condition()
+    }
 }

@@ -6,7 +6,6 @@ import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -20,7 +19,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
 import io.ktor.http.parameters
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import okhttp3.ConnectionPool
@@ -272,7 +270,6 @@ object ApiClientFactory {
         cookieJar: CookieJar,
         engine: HttpClientEngine? = null,
         timeouts: HttpTimeouts = HttpTimeouts(),
-        json: kotlinx.serialization.json.Json = BiliJson,
         resources: NetworkResources? = null,
         dns: Dns? = null,
         dispatcher: Dispatcher? = null,
@@ -293,11 +290,11 @@ object ApiClientFactory {
                 // Ktor 会对 preconfigured 再 newBuilder()，共享资源按引用保留；HttpTimeout 仍由 Ktor 每请求应用。
                 this.preconfigured = okHttpClient
             }
-            installCommon(timeouts, json)
+            installCommon(timeouts)
         }
     } else {
         HttpClient(engine) {
-            installCommon(timeouts, json)
+            installCommon(timeouts)
         }
     }
 
@@ -328,11 +325,8 @@ object ApiClientFactory {
             .build()
     }
 
-    private fun HttpClientConfig<*>.installCommon(timeouts: HttpTimeouts, json: kotlinx.serialization.json.Json) {
+    private fun HttpClientConfig<*>.installCommon(timeouts: HttpTimeouts) {
         expectSuccess = false
-        install(ContentNegotiation) {
-            json(json)
-        }
         install(HttpTimeout) {
             connectTimeoutMillis = timeouts.connectTimeoutMs
             requestTimeoutMillis = timeouts.requestTimeoutMs

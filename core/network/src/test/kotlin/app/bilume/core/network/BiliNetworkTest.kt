@@ -9,7 +9,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -53,6 +55,41 @@ class BiliNetworkTest {
         } finally {
             network.close()
         }
+    }
+
+    @Test
+    fun `close flushes cookie store`() {
+        val store = object : CookieStore {
+            private val delegate = InMemoryCookieStore()
+            var flushes = 0
+
+            override fun readAll(): List<StoredCookie> = delegate.readAll()
+
+            override fun writeAll(cookies: List<StoredCookie>) = delegate.writeAll(cookies)
+
+            override fun flush() {
+                flushes++
+            }
+        }
+        val network = BiliNetwork.create(
+            cookieStore = store,
+            engine = MockEngine { respond("ok", HttpStatusCode.OK) },
+        )
+        network.cookieJar.saveFromResponse(
+            "https://api.bilibili.com/".toHttpUrl(),
+            listOf(
+                Cookie.Builder()
+                    .name("SESSDATA")
+                    .value("v")
+                    .domain("bilibili.com")
+                    .path("/")
+                    .build(),
+            ),
+        )
+
+        network.close()
+
+        assertEquals(1, store.flushes)
     }
 
     @Test

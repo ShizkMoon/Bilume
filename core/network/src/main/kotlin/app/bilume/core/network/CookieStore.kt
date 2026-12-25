@@ -20,12 +20,23 @@ data class StoredCookie(
 }
 
 /**
- * Cookie 存储契约。core:datastore 用加密 SessionStore 实现，BiliCookieJar 每次变更立即写回。
+ * Cookie 存储契约。core:datastore 用加密 SessionStore 实现，BiliCookieJar 变更时先更新内存，
+ * 再通过 [writeAllDeferred] 合并落盘；退出或销毁前调用 [flush] 确保待写入快照落盘。
  */
 interface CookieStore {
     fun readAll(): List<StoredCookie>
 
     fun writeAll(cookies: List<StoredCookie>)
+
+    /**
+     * 立即更新内存快照，持久化允许在短窗口内合并。默认实现退化为同步 [writeAll]。
+     */
+    fun writeAllDeferred(cookies: List<StoredCookie>) {
+        writeAll(cookies)
+    }
+
+    /** 立即持久化所有待写入快照；默认无操作。 */
+    fun flush() {}
 }
 
 /**

@@ -15,4 +15,5 @@ dependencies {
     implementation(project(":core:common"))
     implementation(libs.coil.compose)
     implementation(project(":core:offline"))
+    implementation(libs.androidx.activity.compose)
 }

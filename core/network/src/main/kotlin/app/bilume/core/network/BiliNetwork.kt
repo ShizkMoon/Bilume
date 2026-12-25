@@ -49,6 +49,7 @@ class BiliNetwork private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        cookieJar.flush()
         apiClient.close()
         cdnClient.close()
         if (ownsShortLinkClient) {
