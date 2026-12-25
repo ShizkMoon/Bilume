@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.bilume.core.data.CacheUsage
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CacheClearTarget
 import app.bilume.core.datastore.CodecPreference
@@ -102,6 +103,7 @@ internal fun SettingsSectionContent(
     section: SettingsSection,
     preferences: AppPreferences,
     revision: Long,
+    cacheUsage: CacheUsage?,
     onEvent: (SettingsEvent) -> Unit,
     onToggle: (SettingsEvent.Toggle) -> Unit,
     modifier: Modifier = Modifier,
@@ -111,7 +113,7 @@ internal fun SettingsSectionContent(
         SettingsSection.Playback -> PlaybackSection(preferences, revision, onEvent, onToggle, modifier)
         SettingsSection.Danmaku -> DanmakuSection(preferences, revision, onEvent, onToggle, modifier)
         SettingsSection.Content -> ContentPrivacySection(preferences, onEvent, onToggle, modifier)
-        SettingsSection.Storage -> StorageSection(preferences, revision, onEvent, modifier)
+        SettingsSection.Storage -> StorageSection(preferences, revision, cacheUsage, onEvent, modifier)
         SettingsSection.About -> AboutSection(modifier)
     }
 }
@@ -459,6 +461,17 @@ private fun ContentPrivacySection(
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
+            SettingsGroupLabel("离线下载")
+            SettingsGroup {
+                SettingsSwitchItem(
+                    label = "仅 Wi-Fi 下载",
+                    checked = preferences.download.wifiOnly,
+                    onCheckedChange = { onToggle(SettingsEvent.SetDownloadWifiOnly(it)) },
+                    supporting = DOWNLOAD_WIFI_ONLY_SUPPORTING,
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
             SettingsGroupLabel("空降助手与 CDN")
             SettingsGroup {
                 SettingsSwitchItem(
@@ -608,10 +621,17 @@ private fun SponsorBlockNodeDialog(
 private fun StorageSection(
     preferences: AppPreferences,
     revision: Long,
+    cacheUsage: CacheUsage?,
     onEvent: (SettingsEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val storage = preferences.storage
+    val usageSummary = if (cacheUsage == null) {
+        "正在统计实际占用…"
+    } else {
+        "图片缓存 ${formatCacheBytes(cacheUsage.imageCacheBytes)} · " +
+            "视频缓存 ${formatCacheBytes(cacheUsage.videoCacheBytes)}"
+    }
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var pendingClear by remember { mutableStateOf<CacheClearTarget?>(null) }
     Column(
@@ -638,6 +658,10 @@ private fun StorageSection(
                 formatValue = { "${it.roundToInt()} MB" },
                 onValueChangeFinished = { onEvent(SettingsEvent.SetVideoCacheLimitMb(it.roundToInt())) },
                 supporting = VIDEO_CACHE_LIMIT_SUPPORTING,
+            )
+            SettingsInfoItem(
+                label = "当前缓存占用",
+                supporting = usageSummary,
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
@@ -883,11 +907,13 @@ private fun SkipCategory.label(): String = when (this) {
 }
 
 internal const val CDN_OPTIMIZATION_SUPPORTING =
-    "保存 CDN 优选偏好；蜂窝网络下不会主动探测 CDN"
+    "开启后在 Wi-Fi 与以太网下测速并优先连接较快的 CDN 节点；关闭后按接口返回顺序连接，蜂窝网络不主动探测"
+internal const val DOWNLOAD_WIFI_ONLY_SUPPORTING =
+    "开启后只在 Wi-Fi 网络下载；关闭后允许使用移动数据下载"
 internal const val IMAGE_CACHE_LIMIT_SUPPORTING =
-    "仅保存图片缓存上限偏好，尚未接入实际缓存控制"
+    "调整后立即应用到全局图片缓存，磁盘上限与内存缓存同步更新"
 internal const val VIDEO_CACHE_LIMIT_SUPPORTING =
-    "仅保存视频缓存上限偏好；应用不提供离线视频下载"
+    "调整后立即作用于在线播放临时缓存；离线下载内容单独保存，不受此上限影响"
 
 internal fun CacheClearTarget.label(): String = when (this) {
     CacheClearTarget.ImageCache -> "清除图片缓存"
@@ -900,7 +926,7 @@ internal fun CacheClearTarget.label(): String = when (this) {
 
 internal fun CacheClearTarget.supporting(): String? = when (this) {
     CacheClearTarget.ImageCache -> "封面与头像等图片缓存，再次浏览时重新下载"
-    CacheClearTarget.VideoCache -> "清除播放过程中产生的临时缓存；应用不提供离线视频下载"
+    CacheClearTarget.VideoCache -> "清除在线播放产生的临时缓存；已下载的离线视频不受影响"
     CacheClearTarget.TimelineMarks -> "缓存的空降标记与分段信息"
     CacheClearTarget.SearchHistory -> "本机保存的全部搜索记录"
     CacheClearTarget.PlaybackHistory -> "本机保存的全部播放进度与记录"
@@ -908,11 +934,23 @@ internal fun CacheClearTarget.supporting(): String? = when (this) {
 }
 
 internal fun CacheClearTarget.confirmText(): String = when (this) {
-    CacheClearTarget.VideoCache -> "将清除视频播放产生的临时缓存，应用不提供离线视频下载。"
+    CacheClearTarget.VideoCache -> "将清除在线播放产生的临时缓存，已下载的离线视频不受影响。"
     CacheClearTarget.SearchHistory -> "将清空本机保存的全部搜索记录，且无法恢复。"
     CacheClearTarget.PlaybackHistory -> "将清空本机保存的全部播放记录与进度，且无法恢复。"
     CacheClearTarget.LocalData -> "将清除本机保存的本地数据，且无法恢复。"
     else -> "确定要清除吗？"
+}
+
+private fun formatCacheBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val units = arrayOf("B", "KB", "MB", "GB")
+    var value = bytes.toDouble()
+    var index = 0
+    while (value >= 1024.0 && index < units.lastIndex) {
+        value /= 1024.0
+        index++
+    }
+    return if (index == 0) "$bytes B" else String.format(java.util.Locale.US, "%.1f %s", value, units[index])
 }
 
 private const val LICENSE_TEXT =

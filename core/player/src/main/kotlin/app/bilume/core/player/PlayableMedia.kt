@@ -43,6 +43,16 @@ sealed interface PlayableMedia {
 
     data class Unavailable(val error: AppError) : PlayableMedia
 
+    /**
+     * 离线下载内容：使用下载时落盘的本地清单（DASH）或原资源地址（渐进流），
+     * 由离线缓存直接提供媒体数据，不依赖在线 playurl。
+     */
+    data class Offline(
+        val downloadId: String,
+        val uri: String,
+        val mimeType: String,
+    ) : PlayableMedia
+
     companion object {
         const val DASH_MIME_TYPE: String = "application/dash+xml"
     }

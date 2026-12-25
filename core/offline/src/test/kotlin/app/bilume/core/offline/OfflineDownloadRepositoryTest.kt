@@ -1,0 +1,440 @@
+package app.bilume.core.offline
+
+import android.net.Uri
+import androidx.media3.exoplayer.offline.Download
+import app.bilume.core.common.AppError
+import app.bilume.core.common.AppResult
+import app.bilume.core.common.isSuccess
+import app.bilume.core.data.playback.DecoderCapabilities
+import app.bilume.core.datastore.AppPreferences
+import app.bilume.core.datastore.CacheClearTarget
+import app.bilume.core.datastore.SettingsRepository
+import app.bilume.core.network.DashInfo
+import app.bilume.core.network.DashMediaTrack
+import app.bilume.core.network.DurlInfo
+import app.bilume.core.network.PlayUrl
+import app.bilume.core.network.SegmentBaseInfo
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class OfflineDownloadRepositoryTest {
+
+    private val tempDir: File = Files.createTempDirectory("offline-repo").toFile()
+    private val manifestDir = File(tempDir, "manifests")
+    private val offlineDir = File(tempDir, "offline")
+    private val store = DownloadRecordStore(File(tempDir, "downloads.json"))
+    private val backend = FakeDownloadBackend()
+    private val settings = FakeSettingsRepository()
+    private var now = 1_000L
+    private var freeBytes = 2L * 1024 * 1024 * 1024
+    private lateinit var scope: CoroutineScope
+
+    private fun repository(playUrl: AppResult<PlayUrl> = AppResult.Success(dashPlayUrl())): OfflineDownloadRepository {
+        scope = CoroutineScope(UnconfinedTestDispatcher() + SupervisorJob())
+        return OfflineDownloadRepository(
+            backend = backend,
+            recordStore = store,
+            manifestDir = manifestDir,
+            offlineDir = offlineDir,
+            settingsRepository = settings,
+            playUrlResolver = { _, _, _ -> playUrl },
+            scope = scope,
+            dispatcher = UnconfinedTestDispatcher(),
+            clockMs = { now },
+            availableBytes = { freeBytes },
+            capabilitiesProvider = { DecoderCapabilities() },
+        )
+    }
+
+    @After
+    fun tearDown() {
+        if (::scope.isInitialized) scope.cancel()
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun `enqueue dash writes manifest persists metadata and adds backend transfer`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+
+        val outcome = repository.enqueue(downloadRequest())
+
+        assertEquals(EnqueueOutcome.Enqueued, outcome)
+        val request = backend.added.single()
+        val expectedId = OfflineDownloadRepository.downloadId("BV1xx411c7mD", 1001L, 80)
+        assertEquals(expectedId, request.id)
+        assertEquals("application/dash+xml", request.mimeType)
+        assertTrue(request.uri.startsWith("file://"))
+        val manifest = File(Uri.parse(request.uri).path!!)
+        assertTrue(manifest.exists())
+        assertTrue(manifest.readText().contains("Representation"))
+        val stored = store.read().single()
+        assertEquals(manifest.absolutePath, stored.manifestPath)
+        assertEquals("测试视频", stored.title)
+        assertEquals(1, backend.initializeCount)
+    }
+
+    @Test
+    fun `enqueue progressive uses durl url`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository(
+            AppResult.Success(
+                PlayUrl(
+                    quality = 64,
+                    timelengthMs = 60_000L,
+                    durl = listOf(DurlInfo(url = "https://upos.example/video.mp4", lengthMs = 60_000L)),
+                ),
+            ),
+        )
+
+        assertEquals(EnqueueOutcome.Enqueued, repository.enqueue(downloadRequest(qn = 64)))
+        val request = backend.added.single()
+        assertEquals("https://upos.example/video.mp4", request.uri)
+        assertEquals("video/mp4", request.mimeType)
+        assertNull(store.read().single().manifestPath)
+    }
+
+    @Test
+    fun `duplicate enqueue returns already exists without second backend add`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+
+        assertEquals(EnqueueOutcome.Enqueued, repository.enqueue(downloadRequest()))
+        assertEquals(EnqueueOutcome.AlreadyExists(backend.added.single().id), repository.enqueue(downloadRequest()))
+        assertEquals(1, backend.added.size)
+    }
+
+    @Test
+    fun `insufficient storage returns readable chinese message and does not add`() = runTest(UnconfinedTestDispatcher()) {
+        freeBytes = 1024L
+        val repository = repository()
+
+        val outcome = repository.enqueue(downloadRequest())
+
+        assertTrue(outcome is EnqueueOutcome.InsufficientStorage)
+        assertTrue((outcome as EnqueueOutcome.InsufficientStorage).message.contains("存储空间不足"))
+        assertTrue(backend.added.isEmpty())
+        assertTrue(store.read().isEmpty())
+    }
+
+    @Test
+    fun `play url failure surfaces readable failure`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository(AppResult.Failure(AppError.NetworkUnavailable))
+        val outcome = repository.enqueue(downloadRequest())
+        assertTrue(outcome is EnqueueOutcome.Failed)
+        assertTrue((outcome as EnqueueOutcome.Failed).message.isNotBlank())
+    }
+
+    @Test
+    fun `state mapping computes progress speed pause resume and completed`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+        repository.enqueue(downloadRequest())
+        val id = backend.added.single().id
+        backend.setDownload(
+            BackendDownload(
+                id = id,
+                state = Download.STATE_DOWNLOADING,
+                stopReason = Download.STOP_REASON_NONE,
+                failureReason = Download.FAILURE_REASON_NONE,
+                downloadedBytes = 1_000_000L,
+                contentLength = 4_000_000L,
+                percent = 25f,
+                updateTimeMs = now,
+            ),
+        )
+        repository.refresh()
+        var record = repository.state.value.records.single()
+        assertEquals(DownloadStatus.Downloading, record.status)
+        assertEquals(25, record.percent)
+        assertEquals(4_000_000L, record.totalBytes)
+
+        now += 1_000L
+        backend.setDownload(
+            backend.currentDownload(id)!!.copy(
+                downloadedBytes = 2_000_000L,
+                percent = 50f,
+                updateTimeMs = now,
+            ),
+        )
+        repository.refresh()
+        record = repository.state.value.records.single()
+        assertEquals(1_000_000L, record.speedBytesPerSec)
+
+        assertTrue(repository.pause(id).isSuccess)
+        assertEquals(DownloadStatus.Paused, repository.state.value.records.single().status)
+        assertEquals(0L, repository.state.value.records.single().speedBytesPerSec)
+
+        assertTrue(repository.resume(id).isSuccess)
+        assertEquals(DownloadStatus.Queued, repository.state.value.records.single().status)
+
+        backend.setDownload(backend.currentDownload(id)!!.copy(state = Download.STATE_COMPLETED, percent = 100f))
+        repository.refresh()
+        record = repository.state.value.records.single()
+        assertEquals(DownloadStatus.Completed, record.status)
+        assertEquals(100, record.percent)
+    }
+
+    @Test
+    fun `failed download maps failure reason and retry re-adds backend request`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+        repository.enqueue(downloadRequest())
+        val id = backend.added.single().id
+        backend.setDownload(
+            BackendDownload(
+                id = id,
+                state = Download.STATE_FAILED,
+                stopReason = Download.STOP_REASON_NONE,
+                failureReason = 2,
+                downloadedBytes = 0L,
+                contentLength = 4_000_000L,
+                percent = 0f,
+                updateTimeMs = now,
+            ),
+        )
+        repository.refresh()
+        val failed = repository.state.value.records.single()
+        assertEquals(DownloadStatus.Failed, failed.status)
+        assertEquals("存储空间不足，请清理空间后重试", failed.errorMessage)
+
+        assertTrue(repository.retry(id).isSuccess)
+        assertEquals(2, backend.added.size)
+        assertEquals(id, backend.added.last().id)
+        assertTrue(backend.removedIds.contains(id))
+    }
+
+    @Test
+    fun `orphan metadata after index loss becomes failed and retry recovers queue`() = runTest(UnconfinedTestDispatcher()) {
+        store.upsert(
+            DownloadMetadata(
+                id = "BV1xx411c7mD_1001_64",
+                bvid = "BV1xx411c7mD",
+                cid = 1001L,
+                qn = 64,
+                title = "测试视频",
+                coverUrl = "",
+                upName = "",
+                page = 1,
+                pageTitle = "",
+                durationMs = 60_000L,
+                estimatedBytes = 1_000L,
+                requestUri = "https://upos.example/video.mp4",
+                mimeType = "video/mp4",
+                manifestPath = null,
+                createdAtMs = now,
+            ),
+        )
+        val repository = repository()
+        repository.refresh()
+
+        val record = repository.state.value.records.single()
+        assertEquals(DownloadStatus.Failed, record.status)
+        assertTrue(record.errorMessage.orEmpty().contains("下载索引已丢失"))
+
+        assertTrue(repository.retry(record.id).isSuccess)
+        assertEquals(1, backend.added.size)
+        assertEquals(record.id, backend.added.single().id)
+    }
+
+    @Test
+    fun `wifi only setting syncs backend requirements and waiting state`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+        repository.refresh()
+        assertEquals(true, backend.lastWifiOnly)
+
+        settings.state.value = settings.state.value.copy(download = app.bilume.core.datastore.DownloadPreferences(wifiOnly = false))
+        runCurrent()
+        assertEquals(false, backend.lastWifiOnly)
+
+        backend.waiting = true
+        repository.refresh()
+        assertTrue(repository.state.value.waitingForRequirements)
+    }
+
+    @Test
+    fun `remove deletes metadata manifest and backend download`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+        repository.enqueue(downloadRequest())
+        val manifest = File(store.read().single().manifestPath!!)
+        val id = backend.added.single().id
+
+        assertTrue(repository.remove(id).isSuccess)
+
+        assertTrue(store.read().isEmpty())
+        assertFalse(manifest.exists())
+        assertTrue(backend.currentDownload(id) == null)
+        assertTrue(repository.state.value.records.isEmpty())
+    }
+
+    @Test
+    fun `find completed requires dash manifest and prefers requested quality`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+        repository.enqueue(downloadRequest(qn = 80))
+        val id = backend.added.single().id
+        backend.setDownload(
+            backend.currentDownload(id)!!.copy(state = Download.STATE_COMPLETED, percent = 100f),
+        )
+        repository.refresh()
+
+        val entry = repository.findCompleted("BV1xx411c7mD", 1001L, 80)
+        assertNotNull(entry)
+        assertEquals(id, entry!!.id)
+        assertTrue(File(Uri.parse(entry.uri).path!!).exists())
+        assertEquals(id, repository.findCompleted("BV1xx411c7mD", 1001L, 16)?.id)
+        assertNull(repository.findCompleted("BV1xx411c7mD", 9999L, 80))
+
+        File(store.read().single().manifestPath!!).delete()
+        assertNull(repository.findCompleted("BV1xx411c7mD", 1001L, 80))
+    }
+
+    private fun downloadRequest(qn: Int = 80) = OfflineDownloadRequest(
+        bvid = "BV1xx411c7mD",
+        cid = 1001L,
+        qn = qn,
+        title = "测试视频",
+        coverUrl = "https://i.example/cover.jpg",
+        upName = "测试UP",
+        page = 1,
+        pageTitle = "第一P",
+        durationMs = 120_000L,
+    )
+
+    private fun dashPlayUrl(): PlayUrl = PlayUrl(
+        quality = 80,
+        timelengthMs = 120_000L,
+        dash = DashInfo(
+            durationMs = 120_000L,
+            video = listOf(
+                DashMediaTrack(
+                    id = 1,
+                    baseUrl = "https://upos.example/video.m4s?sign=1",
+                    backupUrls = listOf("https://backup.example/video.m4s?sign=2"),
+                    bandwidth = 2_000_000L,
+                    mimeType = "video/mp4",
+                    codecs = "avc1.64001f",
+                    width = 1920,
+                    height = 1080,
+                    frameRate = "30",
+                    codecid = 7,
+                    segmentBase = SegmentBaseInfo("0-999", "1000-1999"),
+                ),
+            ),
+            audio = listOf(
+                DashMediaTrack(
+                    id = 2,
+                    baseUrl = "https://upos.example/audio.m4s?sign=3",
+                    bandwidth = 128_000L,
+                    mimeType = "audio/mp4",
+                    codecs = "mp4a.40.2",
+                    codecid = 30280,
+                    segmentBase = SegmentBaseInfo("0-999", "1000-1999"),
+                ),
+            ),
+        ),
+    )
+}
+
+private class FakeDownloadBackend : DownloadBackend {
+    private val mutableEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
+    override val events: Flow<Unit> = mutableEvents
+    val added = mutableListOf<DownloadTransferRequest>()
+    val removedIds = mutableListOf<String>()
+    private val downloads = LinkedHashMap<String, BackendDownload>()
+    var waiting: Boolean = false
+    var lastWifiOnly: Boolean? = null
+    var initializeCount: Int = 0
+
+    override suspend fun initialize() {
+        initializeCount++
+    }
+
+    override suspend fun snapshot(): BackendSnapshot =
+        BackendSnapshot(downloads.values.toList(), waiting)
+
+    override suspend fun add(request: DownloadTransferRequest) {
+        added += request
+        downloads[request.id] = BackendDownload(
+            id = request.id,
+            state = Download.STATE_QUEUED,
+            stopReason = Download.STOP_REASON_NONE,
+            failureReason = Download.FAILURE_REASON_NONE,
+            downloadedBytes = 0L,
+            contentLength = 0L,
+            percent = 0f,
+            updateTimeMs = 0L,
+        )
+        mutableEvents.tryEmit(Unit)
+    }
+
+    override suspend fun remove(id: String) {
+        removedIds += id
+        downloads.remove(id)
+        mutableEvents.tryEmit(Unit)
+    }
+
+    override suspend fun setStopReason(id: String, reason: Int) {
+        val current = downloads[id] ?: return
+        downloads[id] = if (reason == Download.STOP_REASON_NONE) {
+            current.copy(state = Download.STATE_QUEUED, stopReason = reason)
+        } else {
+            current.copy(state = Download.STATE_STOPPED, stopReason = reason)
+        }
+        mutableEvents.tryEmit(Unit)
+    }
+
+    override suspend fun resumeAll() {
+        downloads.keys.forEach { id ->
+            val current = downloads[id] ?: return@forEach
+            if (current.state == Download.STATE_STOPPED) {
+                downloads[id] = current.copy(state = Download.STATE_QUEUED, stopReason = Download.STOP_REASON_NONE)
+            }
+        }
+        mutableEvents.tryEmit(Unit)
+    }
+
+    override suspend fun setWifiOnly(wifiOnly: Boolean) {
+        lastWifiOnly = wifiOnly
+        mutableEvents.tryEmit(Unit)
+    }
+
+    fun setDownload(download: BackendDownload) {
+        downloads[download.id] = download
+        mutableEvents.tryEmit(Unit)
+    }
+
+    fun currentDownload(id: String): BackendDownload? = downloads[id]
+}
+
+private class FakeSettingsRepository : SettingsRepository {
+    val state = MutableStateFlow(AppPreferences())
+    private val clears = MutableSharedFlow<CacheClearTarget>(extraBufferCapacity = 4)
+    override val preferences: Flow<AppPreferences> = state
+    override val clearRequests: SharedFlow<CacheClearTarget> = clears
+
+    override suspend fun update(transform: (AppPreferences) -> AppPreferences) {
+        state.value = transform(state.value)
+    }
+
+    override suspend fun requestCacheClear(target: CacheClearTarget) = Unit
+}

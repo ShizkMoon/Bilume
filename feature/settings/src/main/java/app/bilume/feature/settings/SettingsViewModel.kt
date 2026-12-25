@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.bilume.core.common.AppResult
+import app.bilume.core.data.CacheUsage
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CacheClearTarget
 import app.bilume.core.datastore.DanmakuPreferences
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
 class SettingsViewModel(
     private val repository: SettingsRepository,
     private val clearCache: (suspend (CacheClearTarget) -> AppResult<Unit>)? = null,
+    private val cacheUsageProvider: (suspend () -> CacheUsage)? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -41,6 +43,22 @@ class SettingsViewModel(
 
     init {
         observePreferences()
+        refreshCacheUsage()
+    }
+
+    /** 读取图片缓存与视频流缓存的真实占用。 */
+    fun refreshCacheUsage() {
+        val provider = cacheUsageProvider ?: return
+        viewModelScope.launch {
+            val usage = try {
+                provider()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                return@launch
+            }
+            _uiState.value = _uiState.value.copy(cacheUsage = usage)
+        }
     }
 
     /**
@@ -247,6 +265,10 @@ class SettingsViewModel(
                 prefs.copy(privacy = prefs.privacy.copy(cdnOptimizationEnabled = event.enabled))
             }
 
+            is SettingsEvent.SetDownloadWifiOnly -> onUpdate { prefs ->
+                prefs.copy(download = prefs.download.copy(wifiOnly = event.enabled))
+            }
+
             is SettingsEvent.SetMarksEnabled -> onUpdate { prefs ->
                 prefs.copy(timeline = prefs.timeline.copy(marksEnabled = event.enabled))
             }
@@ -271,6 +293,8 @@ class SettingsViewModel(
 
             is SettingsEvent.ClearCache -> onClearCache(event.target)
 
+            SettingsEvent.RefreshCacheUsage -> refreshCacheUsage()
+
             SettingsEvent.ResetToDefaults -> resetToDefaults()
 
             SettingsEvent.RetryLoad -> observePreferences()
@@ -284,6 +308,7 @@ class SettingsViewModel(
                 try {
                     repository.requestCacheClear(target)
                     _effects.send(SettingsEffect.CacheCleared(target))
+                    refreshCacheUsage()
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (_: Exception) {
@@ -302,6 +327,7 @@ class SettingsViewModel(
                 SettingsEffect.CacheClearFailed(target)
             }
             _effects.send(effect)
+            if (effect is SettingsEffect.CacheCleared) refreshCacheUsage()
         }
     }
 
@@ -329,11 +355,12 @@ class SettingsViewModel(
                     _uiState.value = _uiState.value.copy(loadError = true, revision = _uiState.value.revision + 1)
                 }
                 .collect { preferences ->
-                    val previousRevision = _uiState.value.revision
+                    val previous = _uiState.value
                     _uiState.value = SettingsUiState(
                         preferences = preferences,
                         loadError = false,
-                        revision = previousRevision + 1,
+                        revision = previous.revision + 1,
+                        cacheUsage = previous.cacheUsage,
                     )
                 }
         }
@@ -349,8 +376,9 @@ class SettingsViewModel(
         fun factory(
             repository: SettingsRepository,
             clearCache: (suspend (CacheClearTarget) -> AppResult<Unit>)? = null,
+            cacheUsageProvider: (suspend () -> CacheUsage)? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { SettingsViewModel(repository, clearCache) }
+            initializer { SettingsViewModel(repository, clearCache, cacheUsageProvider) }
         }
     }
 }

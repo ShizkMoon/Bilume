@@ -139,4 +139,44 @@ internal object Media3CacheRegistry {
     } catch (_: IOException) {
         directory.absoluteFile.normalize().path
     }
+
+    /** 把一个新上限同步到所有活跃/等待中的缓存槽位。 */
+    internal fun updateMaxBytes(maxBytes: Long) {
+        val slots = synchronized(lock) {
+            states.values
+                .flatMap { state -> listOfNotNull(state.active, state.pending) }
+                .map { it.slot }
+                .distinct()
+        }
+        slots.forEach { slot -> slot.updateMaxBytes(maxBytes) }
+    }
+
+    /**
+     * 在没有任何活跃/等待槽位时删除缓存目录。
+     * 有缓存正在初始化、使用或关闭时返回 false，避免破坏活跃读取。
+     */
+    internal fun clearDirectory(directory: File): Boolean {
+        val key = canonicalPath(directory)
+        synchronized(lock) {
+            val state = states[key]
+            if (state != null && (state.active != null || state.pending != null || state.closing)) {
+                return false
+            }
+            states.remove(key)
+            return deleteRecursively(directory)
+        }
+    }
+
+    private fun deleteRecursively(directory: File): Boolean {
+        if (!directory.exists()) return true
+        var ok = true
+        directory.walkBottomUp().forEach { entry ->
+            if (entry.isFile) {
+                if (!entry.delete()) ok = false
+            } else if (entry.isDirectory) {
+                if (!entry.delete()) ok = false
+            }
+        }
+        return ok || !directory.exists()
+    }
 }

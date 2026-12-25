@@ -40,6 +40,7 @@ import app.bilume.core.navigation.MessageThreadRoute
 import app.bilume.core.navigation.MessagesRoute
 import app.bilume.core.navigation.ProfileRoute
 import app.bilume.core.navigation.SearchRoute
+import app.bilume.core.navigation.DownloadsRoute
 import app.bilume.core.navigation.SettingsRoute
 import app.bilume.core.navigation.UserSpaceRoute
 import app.bilume.core.navigation.VideoRoute
@@ -57,6 +58,7 @@ import app.bilume.feature.login.LoginScreen
 import app.bilume.feature.messages.MessageThreadScreen
 import app.bilume.feature.search.SearchScreen
 import app.bilume.feature.search.SearchViewModel
+import app.bilume.feature.profile.OfflineDownloadsScreen
 import app.bilume.feature.settings.SettingsScreen
 import app.bilume.feature.settings.SettingsViewModel
 import app.bilume.feature.video.CommentThreadScreen
@@ -309,6 +311,7 @@ fun SecondaryScreen(
                     factory = SettingsViewModel.factory(
                         repository = container.settingsRepository,
                         clearCache = { target -> container.repositories.clear(target) },
+                        cacheUsageProvider = { container.repositories.cacheUsage() },
                     ),
                 )
                 SettingsScreen(
@@ -317,6 +320,15 @@ fun SecondaryScreen(
                     modifier = modifier,
                 )
             }
+
+            is DownloadsRoute -> OfflineDownloadsScreen(
+                offlineDownloads = container.offlineDownloads,
+                onBack = onBack,
+                onPlayVideo = { bvid, cid ->
+                    safeVideoRoute(bvid, cid = cid)?.let(onOpenRoute)
+                },
+                modifier = modifier,
+            )
 
             is LoginRoute -> LoginScreen(
                 authRepository = container.authRepository,

@@ -1,6 +1,7 @@
 package app.bilume.feature.settings
 
 import androidx.compose.runtime.Immutable
+import app.bilume.core.data.CacheUsage
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CacheClearTarget
 import app.bilume.core.datastore.CodecPreference
@@ -24,6 +25,7 @@ data class SettingsUiState(
     val preferences: AppPreferences? = null,
     val loadError: Boolean = false,
     val revision: Long = 0L,
+    val cacheUsage: CacheUsage? = null,
 ) {
     /** True until the first repository emission arrives. */
     val isLoading: Boolean get() = preferences == null && !loadError
@@ -85,6 +87,7 @@ sealed interface SettingsEvent {
     data class SetSearchHistoryEnabled(val enabled: Boolean) : Toggle
     data class SetPlaybackHistoryEnabled(val enabled: Boolean) : Toggle
     data class SetCdnOptimizationEnabled(val enabled: Boolean) : Toggle
+    data class SetDownloadWifiOnly(val enabled: Boolean) : Toggle
     data class SetMarksEnabled(val enabled: Boolean) : Toggle
     data class SetSponsorBlockNodeUrl(val url: String) : SettingsEvent
     data class SetAutoSkipCategory(val category: SkipCategory, val enabled: Boolean) : Toggle
@@ -93,6 +96,7 @@ sealed interface SettingsEvent {
     data class SetImageCacheLimitMb(val limitMb: Int) : SettingsEvent
     data class SetVideoCacheLimitMb(val limitMb: Int) : SettingsEvent
     data class ClearCache(val target: CacheClearTarget) : SettingsEvent
+    data object RefreshCacheUsage : SettingsEvent
     data object ResetToDefaults : SettingsEvent
     data object RetryLoad : SettingsEvent
 }

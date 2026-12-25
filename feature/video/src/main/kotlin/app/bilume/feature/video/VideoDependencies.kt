@@ -1,5 +1,6 @@
 package app.bilume.feature.video
 
+import app.bilume.core.offline.OfflineDownloads
 import android.content.Context
 import app.bilume.core.common.AppResult
 import app.bilume.core.common.PagingState
@@ -380,6 +381,7 @@ class VideoDependencies(
     val clockSec: () -> Long = { System.currentTimeMillis() / 1000L },
     val controllerConfig: PlaybackControllerConfig = PlaybackControllerConfig(),
     val registerVideo: ((bvid: String, aid: Long, title: String, coverUrl: String, upName: String) -> Unit)? = null,
+    val offlineDownloads: OfflineDownloads? = null,
 )
 
 /** 用具体仓库装配默认依赖；[commentPagerFactory] 由 app 把排序枚举映射到 API。 */
@@ -400,6 +402,7 @@ fun createVideoDependencies(
     clockSec: () -> Long = { System.currentTimeMillis() / 1000L },
     controllerConfig: PlaybackControllerConfig = PlaybackControllerConfig(),
     registerVideo: ((bvid: String, aid: Long, title: String, coverUrl: String, upName: String) -> Unit)? = libraryRepository::registerVideo,
+    offlineDownloads: OfflineDownloads? = null,
 ): VideoDependencies = VideoDependencies(
     detailSource = RepositoryVideoDetailSource(videoRepository),
     playbackResolver = playbackRepository,
@@ -417,4 +420,5 @@ fun createVideoDependencies(
     clockSec = clockSec,
     controllerConfig = controllerConfig,
     registerVideo = registerVideo,
+    offlineDownloads = offlineDownloads,
 )

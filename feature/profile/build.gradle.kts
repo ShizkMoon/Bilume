@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
     implementation(project(":core:navigation"))
+    implementation(project(":core:offline"))
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
 }

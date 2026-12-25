@@ -667,6 +667,7 @@ class VideoTestHarness(
     val isLoggedIn: MutableStateFlow<Boolean> = MutableStateFlow(true),
     var nowMs: Long = 0L,
     val playerFactoryOverride: VideoPlayerFactory? = null,
+    val offlineDownloads: app.bilume.core.offline.OfflineDownloads? = null,
 ) {
     val dependencies = VideoDependencies(
         detailSource = detailSource,
@@ -683,5 +684,6 @@ class VideoTestHarness(
         subtitleLoader = subtitleLoader,
         clockMs = { nowMs },
         clockSec = { nowMs / 1000L },
+        offlineDownloads = offlineDownloads,
     )
 }

@@ -32,18 +32,19 @@ class SettingsSectionTest {
     }
 
     @Test
-    fun `clear video cache copy does not claim offline download cache`() {
+    fun `clear video cache copy preserves offline downloads`() {
         val supporting = CacheClearTarget.VideoCache.supporting().orEmpty()
-        assertFalse(supporting.contains("已下载"))
-        assertTrue(supporting.contains("不提供离线视频下载"))
-        assertTrue(CacheClearTarget.VideoCache.confirmText().contains("不提供离线视频下载"))
+        assertTrue(supporting.contains("离线视频不受影响"))
+        assertTrue(CacheClearTarget.VideoCache.confirmText().contains("离线视频不受影响"))
     }
 
     @Test
-    fun `storage and cdn copy state unsupported behavior honestly`() {
-        assertTrue(CDN_OPTIMIZATION_SUPPORTING.contains("不会主动探测 CDN"))
-        assertTrue(IMAGE_CACHE_LIMIT_SUPPORTING.contains("尚未接入实际缓存控制"))
-        assertTrue(VIDEO_CACHE_LIMIT_SUPPORTING.contains("仅保存"))
-        assertTrue(VIDEO_CACHE_LIMIT_SUPPORTING.contains("不提供离线视频下载"))
+    fun `storage and cdn copy describe real cache controls`() {
+        assertTrue(CDN_OPTIMIZATION_SUPPORTING.contains("测速"))
+        assertTrue(CDN_OPTIMIZATION_SUPPORTING.contains("蜂窝网络不主动探测"))
+        assertTrue(IMAGE_CACHE_LIMIT_SUPPORTING.contains("全局图片缓存"))
+        assertTrue(VIDEO_CACHE_LIMIT_SUPPORTING.contains("在线播放临时缓存"))
+        assertTrue(VIDEO_CACHE_LIMIT_SUPPORTING.contains("离线下载内容单独保存"))
+        assertTrue(DOWNLOAD_WIFI_ONLY_SUPPORTING.contains("Wi-Fi"))
     }
 }

@@ -12,6 +12,7 @@ import app.bilume.AppContainer
 import app.bilume.core.designsystem.LocalSharedElementVisibilityScope
 import app.bilume.core.navigation.AnimeRulesRoute
 import app.bilume.core.navigation.BilumeRoute
+import app.bilume.core.navigation.DownloadsRoute
 import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.SearchRoute
 import app.bilume.core.navigation.SettingsRoute
@@ -133,6 +134,7 @@ fun RootScreen(
                     viewModel = viewModel,
                     onVideoClick = openVideoAt,
                     onOpenSettings = { onOpenRoute(SettingsRoute) },
+                    onOpenDownloads = { onOpenRoute(DownloadsRoute) },
                     onLogin = onOpenLogin,
                     modifier = modifier,
                 )

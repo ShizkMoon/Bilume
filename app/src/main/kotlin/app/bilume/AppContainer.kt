@@ -1,13 +1,18 @@
 package app.bilume
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import app.bilume.core.auth.AuthRepository
 import app.bilume.core.auth.AuthState
 import app.bilume.core.auth.DefaultAuthRepository
 import app.bilume.core.auth.NativeGeetestSolver
 import app.bilume.core.common.AppError
 import app.bilume.core.data.DataRepositories
+import app.bilume.core.data.CacheUsage
 import app.bilume.core.data.DataRepositoryFactory
+import app.bilume.core.data.playback.DecoderCapabilities
+import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.database.BilumeDatabase
 import app.bilume.core.database.BilumeDatabaseFactory
 import app.bilume.core.datastore.DataStoreSettingsRepository
@@ -17,8 +22,18 @@ import app.bilume.core.datastore.EncryptedWbiKeyStore
 import app.bilume.core.datastore.SessionManager
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.network.BiliNetwork
+import app.bilume.core.network.CdnSpeedTester
 import app.bilume.core.network.CommentSort
+import app.bilume.core.offline.Media3DownloadBackend
+import app.bilume.core.offline.OfflineDownloadRepository
+import app.bilume.core.offline.OfflineDownloads
+import app.bilume.core.offline.OfflineMediaSources
+import app.bilume.core.player.CdnProbeCache
+import app.bilume.core.player.NetworkClass
+import app.bilume.core.player.OfflinePlaybackSource
+import app.bilume.core.player.media3.Media3CacheAdmin
 import app.bilume.core.player.media3.Media3CdnClientProvider
+import app.bilume.core.player.media3.Media3OfflineMediaSourceProvider
 import app.bilume.core.player.media3.Media3PlayerConfig
 import app.bilume.feature.video.CursorVideoCommentPager
 import app.bilume.feature.video.SessionVideoPlayerFactory
@@ -29,9 +44,6 @@ import app.bilume.feature.video.VideoPlayerFactory
 import app.bilume.feature.video.createVideoDependencies
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
-import coil3.disk.DiskCache
-import coil3.memory.MemoryCache
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -41,6 +53,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -49,8 +62,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okio.Path.Companion.toOkioPath
 
 private const val WARM_UP_MAX_ATTEMPTS = 2
 private const val AUTH_RESTORE_READY_TIMEOUT_MS = 3_000L
@@ -122,11 +133,18 @@ class AppContainer(context: Context) {
     }
     val media3PlayerFactory: VideoPlayerFactory by media3PlayerFactoryDelegate
 
+    private val latestPreferences = MutableStateFlow(AppPreferences())
+    private val videoCacheDirectory: File
+        get() = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_DIRECTORY_NAME)
+    private val cdnProbeCache = CdnProbeCache()
+
     // Coil reuses the no-cookie CDN OkHttp client instead of allocating a fourth client.
-    private val imageLoaderDelegate = lazy {
-        createImageLoader(appContext, network.cdnClient.okHttpClient)
+    private val imageLoaderProviderDelegate = lazy {
+        ImageLoaderProvider(appContext, network.cdnClient.okHttpClient, applicationScope)
     }
-    private val imageLoader: ImageLoader by imageLoaderDelegate
+    private val imageLoaderProvider: ImageLoaderProvider by imageLoaderProviderDelegate
+    private val imageLoader: ImageLoader
+        get() = imageLoaderProvider.get()
 
     private val authRepositoryDelegate = lazy {
         DefaultAuthRepository(
@@ -155,34 +173,53 @@ class AppContainer(context: Context) {
             manifestDirectory = File(appContext.cacheDir, Media3PlayerConfig.DEFAULT_MANIFEST_DIRECTORY_NAME),
             isLoggedIn = { authState.value is AuthState.LoggedIn },
             onClearImageCache = {
+                withContext(Dispatchers.IO) { imageLoaderProvider.clearCache() }
+            },
+            onClearVideoCache = {
+                withContext(Dispatchers.IO) { Media3CacheAdmin.clearStreamingCache(videoCacheDirectory) }
+            },
+            cacheUsage = {
                 withContext(Dispatchers.IO) {
-                    if (imageLoaderDelegate.isInitialized()) {
-                        imageLoader.memoryCache?.clear()
-                        imageLoader.diskCache?.clear()
-                    }
+                    CacheUsage(
+                        imageCacheBytes = imageLoaderProvider.usageBytes(),
+                        videoCacheBytes = Media3CacheAdmin.sizeBytes(videoCacheDirectory),
+                    )
                 }
             },
-            capabilitiesProvider = {
-                val capabilities = app.bilume.core.player.media3.DevicePlaybackCapabilities.resolve(appContext)
-                app.bilume.core.data.playback.DecoderCapabilities(
-                    avcHardware = capabilities.avcHardware,
-                    hevcHardware = capabilities.hevcHardware,
-                    av1Hardware = capabilities.av1Hardware,
-                    vp9Hardware = capabilities.vp9Hardware,
-                    avcDecodeSupported = capabilities.avcDecodeSupported,
-                    hevcDecodeSupported = capabilities.hevcDecodeSupported,
-                    vp9DecodeSupported = capabilities.vp9DecodeSupported,
-                    av1DecodeSupported = capabilities.av1DecodeSupported,
-                    maxVideoWidth = capabilities.maxVideoWidth,
-                    maxVideoHeight = capabilities.maxVideoHeight,
-                    maxVideoBitrate = capabilities.maxVideoBitrate,
-                    maxVideoFrameRate = capabilities.maxVideoFrameRate,
-                    hdrSupported = capabilities.hdrSupported,
-                )
+            offlineLookup = { bvid, cid, qn ->
+                offlineDownloadsDelegate.value.findCompleted(bvid, cid, qn)?.let { source ->
+                    OfflinePlaybackSource(
+                        downloadId = source.id,
+                        uri = source.uri,
+                        mimeType = source.mimeType,
+                        durationMs = source.durationMs,
+                    )
+                }
             },
+            networkClassProvider = ::currentNetworkClass,
+            cdnProbeRunner = { candidates, context ->
+                CdnSpeedTester(network.cdnClient).probeAll(candidates, context)
+            },
+            cdnProbeCache = cdnProbeCache,
+            capabilitiesProvider = ::decoderCapabilities,
         ).also { created -> created.observeClearRequests(applicationScope) }
     }
     val repositories: DataRepositories by repositoriesDelegate
+
+    private val offlineBackendDelegate = lazy {
+        Media3DownloadBackend(appContext) { network.cdnClient }
+    }
+    private val offlineDownloadsDelegate = lazy {
+        OfflineDownloadRepository.construct(
+            context = appContext,
+            backend = offlineBackendDelegate.value,
+            settingsRepository = settingsRepository,
+            playUrlResolver = { bvid, cid, qn -> repositories.playback.downloadPlayUrl(bvid, cid, qn) },
+            scope = applicationScope,
+            capabilitiesProvider = ::decoderCapabilities,
+        )
+    }
+    val offlineDownloads: OfflineDownloads by offlineDownloadsDelegate
 
     private val videoDependenciesDelegate = lazy {
         createVideoDependencies(
@@ -208,6 +245,7 @@ class AppContainer(context: Context) {
             playerFactory = media3PlayerFactory,
             isLoggedIn = isLoggedIn,
             timelineMarkRepository = repositories.timeline,
+            offlineDownloads = offlineDownloads,
         )
     }
     val videoDependencies: VideoDependencies by videoDependenciesDelegate
@@ -277,8 +315,65 @@ class AppContainer(context: Context) {
     private var closed = false
 
     init {
-        SingletonImageLoader.setSafe { imageLoader }
+        SingletonImageLoader.setSafe { imageLoaderProvider.get() }
         Media3CdnClientProvider.install { network.cdnClient }
+        Media3OfflineMediaSourceProvider.install { media ->
+            OfflineMediaSources.create(appContext, media)
+        }
+        applicationScope.launch {
+            try {
+                settingsRepository.preferences.collect { preferences ->
+                    latestPreferences.value = preferences
+                    applyRuntimePreferences(preferences)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // 设置读取失败时保留默认缓存策略。
+            }
+        }
+        applicationScope.launch {
+            runCatching { offlineDownloadsDelegate.value.start() }
+        }
+    }
+
+    private fun applyRuntimePreferences(preferences: AppPreferences) {
+        Media3CacheAdmin.applyStreamingLimit(
+            preferences.storage.videoCacheLimitMb.toLong() * ImageLoaderProvider.BYTES_PER_MB,
+        )
+        imageLoaderProvider.setLimitMb(preferences.storage.imageCacheLimitMb)
+    }
+
+    private fun decoderCapabilities(): DecoderCapabilities {
+        val capabilities = app.bilume.core.player.media3.DevicePlaybackCapabilities.resolve(appContext)
+        return DecoderCapabilities(
+            avcHardware = capabilities.avcHardware,
+            hevcHardware = capabilities.hevcHardware,
+            av1Hardware = capabilities.av1Hardware,
+            vp9Hardware = capabilities.vp9Hardware,
+            avcDecodeSupported = capabilities.avcDecodeSupported,
+            hevcDecodeSupported = capabilities.hevcDecodeSupported,
+            vp9DecodeSupported = capabilities.vp9DecodeSupported,
+            av1DecodeSupported = capabilities.av1DecodeSupported,
+            maxVideoWidth = capabilities.maxVideoWidth,
+            maxVideoHeight = capabilities.maxVideoHeight,
+            maxVideoBitrate = capabilities.maxVideoBitrate,
+            maxVideoFrameRate = capabilities.maxVideoFrameRate,
+            hdrSupported = capabilities.hdrSupported,
+        )
+    }
+
+    private fun currentNetworkClass(): NetworkClass {
+        val manager = appContext.getSystemService(ConnectivityManager::class.java)
+            ?: return NetworkClass.Unknown
+        val network = manager.activeNetwork ?: return NetworkClass.Unknown
+        val capabilities = manager.getNetworkCapabilities(network) ?: return NetworkClass.Unknown
+        return when {
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkClass.Wifi
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkClass.Cellular
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkClass.Ethernet
+            else -> NetworkClass.Unknown
+        }
     }
 
     /** Starts heavy subsystem warm-up once; safe to call from the main thread. */
@@ -327,21 +422,6 @@ class AppContainer(context: Context) {
         }
     }
 
-    private fun createImageLoader(context: Context, okHttpClient: OkHttpClient): ImageLoader {
-        val memoryCache = MemoryCache.Builder()
-            .maxSizeBytes(24L * 1024L * 1024L)
-            .build()
-        val diskCache = DiskCache.Builder()
-            .directory(File(context.cacheDir, "image_cache").toOkioPath())
-            .maxSizeBytes(96L * 1024L * 1024L)
-            .build()
-        return ImageLoader.Builder(context)
-            .memoryCache(memoryCache)
-            .diskCache(diskCache)
-            .components { add(OkHttpNetworkFetcherFactory(okHttpClient)) }
-            .build()
-    }
-
     /** Releases process-scoped resources; safe to call more than once. */
     fun close() {
         synchronized(this) {
@@ -350,6 +430,8 @@ class AppContainer(context: Context) {
         }
         applicationScope.cancel()
         Media3CdnClientProvider.install(null)
+        Media3OfflineMediaSourceProvider.install(null)
+        if (imageLoaderProviderDelegate.isInitialized()) imageLoaderProviderDelegate.value.shutdown()
         if (repositoriesDelegate.isInitialized()) repositoriesDelegate.value.close()
         if (networkDelegate.isInitialized()) networkDelegate.value.close()
         if (databaseDelegate.isInitialized()) databaseDelegate.value.close()

@@ -109,13 +109,15 @@ fun ProfileScreen(
     onOpenSettings: () -> Unit,
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDownloads: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val actions = remember(viewModel, onVideoClick, onOpenSettings, onLogin) {
+    val actions = remember(viewModel, onVideoClick, onOpenSettings, onLogin, onOpenDownloads) {
         ProfileActions(
             onVideoClick = onVideoClick,
             onOpenSettings = onOpenSettings,
+            onOpenDownloads = onOpenDownloads,
             onLogin = onLogin,
             onGuestTabClick = { tab ->
                 viewModel.onGuestTabRequest(tab)
@@ -175,6 +177,7 @@ fun ProfileScreen(
 internal class ProfileActions(
     val onVideoClick: (bvid: String, cid: Long?, page: Int) -> Unit = { _, _, _ -> },
     val onOpenSettings: () -> Unit = {},
+    val onOpenDownloads: () -> Unit = {},
     val onLogin: () -> Unit = {},
     val onGuestTabClick: (ProfileTab) -> Unit = {},
     val onRefresh: () -> Unit = {},
@@ -262,6 +265,11 @@ private fun ProfileTopAppBar(
         actions = {
             if (showActions) {
                 BilumeIconButton(
+                    icon = BilumeIcons.Download,
+                    contentDescription = "离线下载",
+                    onClick = actions.onOpenDownloads,
+                )
+                BilumeIconButton(
                     icon = BilumeIcons.Settings,
                     contentDescription = "设置",
                     onClick = actions.onOpenSettings,
@@ -334,7 +342,10 @@ private fun GuestContent(
                         .fillMaxWidth(),
                 )
             }
-            GuestServices(onGuestTabClick = actions.onGuestTabClick)
+            GuestServices(
+                onGuestTabClick = actions.onGuestTabClick,
+                onOpenDownloads = actions.onOpenDownloads,
+            )
             Text(
                 text = "登录会话加密保存在本机；Bilume 不集成分析或广告 SDK。",
                 style = MaterialTheme.typography.bodySmall,
@@ -411,6 +422,7 @@ private fun GuestAccountCard(
 @Composable
 private fun GuestServices(
     onGuestTabClick: (ProfileTab) -> Unit,
+    onOpenDownloads: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
         Text(
@@ -426,6 +438,11 @@ private fun GuestServices(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
         ) {
+            GuestServiceRow(
+                label = "离线下载",
+                icon = BilumeIcons.Download,
+                onClick = onOpenDownloads,
+            )
             GuestServiceRow(
                 label = "观看历史",
                 icon = BilumeIcons.History,
@@ -606,6 +623,25 @@ private fun ExpandedLoggedInContent(
                     onTabSelected = actions.onTabSelected,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    ListItem(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = BilumeSpacing.TouchTarget)
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable(onClick = actions.onOpenDownloads),
+                        leadingContent = {
+                            BilumeIcon(
+                                icon = BilumeIcons.Download,
+                                contentDescription = null,
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                text = "离线下载",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        },
+                    )
                     ListItem(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -168,6 +168,7 @@ fun VideoScreen(
     val skippableMark by viewModel.skippableMark.collectAsStateWithLifecycle()
     val danmakuPrefs by viewModel.danmakuPreferences.collectAsStateWithLifecycle()
     val commentSheet by viewModel.commentSheet.collectAsStateWithLifecycle()
+    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -184,6 +185,7 @@ fun VideoScreen(
     var pipEntering by remember { mutableStateOf(false) }
     var showDanmakuSettings by rememberSaveable { mutableStateOf(false) }
     var showTimeline by rememberSaveable { mutableStateOf(false) }
+    var showDownloadSheet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(route) { viewModel.syncRoute(route) }
     val currentOnTwoPaneChange by rememberUpdatedState(onTwoPaneChange)
@@ -488,6 +490,10 @@ fun VideoScreen(
                             onOpenVideo = openVideoAction,
                             onLogin = onLogin,
                             onUserClick = onUserClick,
+                            onOpenDownload = {
+                                viewModel.refreshDownloads()
+                                showDownloadSheet = true
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -584,6 +590,25 @@ fun VideoScreen(
                 onLogin = onLogin,
                 upAuthorMid = uiState.detail?.up?.mid,
                 isWide = false,
+            )
+        }
+        if (showDownloadSheet) {
+            val pages = uiState.detail?.pages.orEmpty()
+            val currentPage = pages.firstOrNull { it.cid == uiState.selectedCid }
+                ?: pages.firstOrNull()
+            VideoDownloadSheet(
+                isWide = twoPane,
+                detail = uiState.detail,
+                initialPage = currentPage,
+                initialQuality = uiState.selectedQuality,
+                isLoggedIn = uiState.isLoggedIn,
+                downloadState = downloadState,
+                onDismiss = { showDownloadSheet = false },
+                onDownload = { page, quality -> viewModel.downloadPage(page, quality) },
+                onPause = viewModel::pauseDownload,
+                onResume = viewModel::resumeDownload,
+                onRetry = viewModel::retryDownload,
+                onRemove = viewModel::removeDownload,
             )
         }
     }
@@ -801,6 +826,7 @@ private fun VideoTabbedPanel(
     onOpenVideo: (String) -> Unit,
     onLogin: () -> Unit,
     onUserClick: (Long) -> Unit,
+    onOpenDownload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -952,6 +978,7 @@ private fun VideoTabbedPanel(
                             uiState = uiState,
                             onLogin = onLogin,
                             onUserClick = onUserClick,
+                            onOpenDownload = onOpenDownload,
                             scrollState = scrollController.infoScrollState,
                         )
                         VIDEO_TAB_COMMENTS -> VideoCommentsPage(
@@ -1032,6 +1059,7 @@ private fun VideoInfoPage(
     uiState: VideoUiState,
     onLogin: () -> Unit,
     onUserClick: (Long) -> Unit,
+    onOpenDownload: () -> Unit,
     scrollState: androidx.compose.foundation.ScrollState,
 ) {
     val context = LocalContext.current
@@ -1076,6 +1104,7 @@ private fun VideoInfoPage(
                     onForward = { viewModel.addToWatchLater() },
                     onShare = { shareVideo(context, detail) },
                     onToggleFollow = { viewModel.toggleFollow() },
+                    onDownload = onOpenDownload,
                 )
             }
         }

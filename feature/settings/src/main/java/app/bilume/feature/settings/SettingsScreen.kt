@@ -25,6 +25,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.bilume.core.data.CacheUsage
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMediumFlexibleTopAppBar
@@ -61,6 +62,9 @@ fun SettingsScreen(
         viewModel.effects.collect { effect ->
             snackbarHostState.showSnackbar(effect.message())
         }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.refreshCacheUsage()
     }
     SettingsScreenContent(
         state = state,
@@ -106,6 +110,7 @@ internal fun SettingsScreenContent(
                     else -> SettingsSingleColumn(
                         preferences = preferences,
                         revision = state.revision,
+                        cacheUsage = state.cacheUsage,
                         horizontalPadding = horizontalPadding,
                         onEvent = onEvent,
                         onToggle = onToggle,
@@ -126,6 +131,7 @@ internal fun SettingsScreenContent(
 private fun SettingsSingleColumn(
     preferences: AppPreferences,
     revision: Long,
+    cacheUsage: CacheUsage?,
     horizontalPadding: Dp,
     onEvent: (SettingsEvent) -> Unit,
     onToggle: (SettingsEvent.Toggle) -> Unit,
@@ -153,6 +159,7 @@ private fun SettingsSingleColumn(
                             section = section,
                             preferences = preferences,
                             revision = revision,
+                            cacheUsage = cacheUsage,
                             onEvent = onEvent,
                             onToggle = onToggle,
                         )

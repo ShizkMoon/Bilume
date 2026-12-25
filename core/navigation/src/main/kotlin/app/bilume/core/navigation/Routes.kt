@@ -27,6 +27,7 @@ object RouteKeys {
     const val FAVORITES = "favorites"
     const val WATCH_LATER = "watch_later"
     const val SETTINGS = "settings"
+    const val DOWNLOADS = "downloads"
     const val LOGIN = "login"
 
     const val ANIME_DETAIL = "anime_detail"
@@ -53,6 +54,7 @@ object RouteKeys {
         FAVORITES,
         WATCH_LATER,
         SETTINGS,
+        DOWNLOADS,
         LOGIN,
         ANIME_DETAIL,
         ANIME_UNIFIED_DETAIL,
@@ -241,6 +243,13 @@ data object SettingsRoute : BilumeRoute {
  * [returnTo] is restricted to [RouteKeys] values or a [RouteCodec]-encoded route (never an
  * external URL) so a crafted login request cannot redirect outside the app.
  */
+/** 离线下载管理目的地。 */
+@Serializable
+@SerialName(RouteKeys.DOWNLOADS)
+data object DownloadsRoute : BilumeRoute {
+    override val routeKey: String get() = RouteKeys.DOWNLOADS
+}
+
 @Serializable
 @SerialName(RouteKeys.LOGIN)
 data class LoginRoute(

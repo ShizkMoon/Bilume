@@ -40,6 +40,7 @@ import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.CommentRoute
+import app.bilume.core.navigation.DownloadsRoute
 import app.bilume.core.navigation.DynamicRoute
 import app.bilume.core.navigation.FavoritesRoute
 import app.bilume.core.navigation.HistoryRoute
@@ -355,6 +356,18 @@ fun BilumeNavDisplay(
                 )
             }
             entry<WatchLaterRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                )
+            }
+            entry<DownloadsRoute> { route ->
                 SecondaryScreen(
                     route = route,
                     container = container,

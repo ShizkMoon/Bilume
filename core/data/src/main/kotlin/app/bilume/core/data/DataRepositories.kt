@@ -59,6 +59,13 @@ import app.bilume.core.network.anime.HttpEmbyEndpoint
 import app.bilume.core.network.anime.HttpKazumiPageLoader
 import app.bilume.core.network.anime.KazumiPageLoader
 import app.bilume.core.network.anime.KazumiXPathEngine
+import app.bilume.core.player.CdnCandidate
+import app.bilume.core.player.CdnProbeCache
+import app.bilume.core.player.CdnProbeRecord
+import app.bilume.core.player.CdnSelectionContext
+import app.bilume.core.player.NetworkClass
+import app.bilume.core.player.OfflinePlaybackSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -73,6 +80,12 @@ private val defaultAnimeHttpClient: OkHttpClient by lazy {
         .callTimeout(30, TimeUnit.SECONDS)
         .build()
 }
+
+/** 设置页展示的缓存实际占用（字节）。 */
+data class CacheUsage(
+    val imageCacheBytes: Long = 0L,
+    val videoCacheBytes: Long = 0L,
+)
 
 /**
  * 数据层仓库聚合入口：统一构造全部仓库，并集中处理缓存清理与退出登录清理。
@@ -97,6 +110,8 @@ class DataRepositories(
     val anime: AnimeRepository,
     private val settingsRepository: SettingsRepository? = null,
     private val onClearImageCache: suspend () -> Unit = {},
+    private val onClearVideoCache: suspend () -> Boolean = { true },
+    private val cacheUsageProvider: suspend () -> CacheUsage = { CacheUsage() },
 ) {
     /**
      * 订阅设置层的缓存清理请求并执行对应清理；返回订阅任务，应用作用域取消时结束。
@@ -109,6 +124,15 @@ class DataRepositories(
         }
     }
 
+    /** 读取当前图片缓存与视频流缓存的真实占用；读取失败返回零值。 */
+    suspend fun cacheUsage(): CacheUsage = try {
+        cacheUsageProvider()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        CacheUsage()
+    }
+
     /** 按 [CacheClearTarget] 清理缓存/本地数据；单项失败不阻断其余清理，返回首个错误。 */
     suspend fun clear(target: CacheClearTarget): AppResult<Unit> = runCatchingApp {
         val failures = ArrayList<AppError>()
@@ -118,6 +142,16 @@ class DataRepositories(
         when (target) {
             CacheClearTarget.ImageCache -> record(runCatchingApp { onClearImageCache() })
             CacheClearTarget.VideoCache -> {
+                val cleared = runCatching { onClearVideoCache() }.getOrElse { false }
+                if (!cleared) {
+                    record(
+                        AppResult.Failure(
+                            AppError.Unknown(
+                                IllegalStateException("视频缓存正在播放，暂时无法清理"),
+                            ),
+                        ),
+                    )
+                }
                 record(feed.clearSnapshots())
                 video.clearMemory()
                 video.clearRoomCache()
@@ -128,6 +162,15 @@ class DataRepositories(
             CacheClearTarget.PlaybackHistory -> record(library.clearHistoryCache())
             CacheClearTarget.LocalData -> {
                 record(runCatchingApp { onClearImageCache() })
+                if (!runCatching { onClearVideoCache() }.getOrElse { false }) {
+                    record(
+                        AppResult.Failure(
+                            AppError.Unknown(
+                                IllegalStateException("视频缓存正在播放，暂时无法清理"),
+                            ),
+                        ),
+                    )
+                }
                 record(feed.clearSnapshots())
                 video.clearMemory()
                 video.clearRoomCache()
@@ -211,6 +254,13 @@ object DataRepositoryFactory {
             cookieStore?.readAll()?.any { cookie -> !cookie.isExpired(clockMs()) } == true
         },
         onClearImageCache: suspend () -> Unit = {},
+        onClearVideoCache: suspend () -> Boolean = { true },
+        cacheUsage: suspend () -> CacheUsage = { CacheUsage() },
+        offlineLookup: suspend (bvid: String, cid: Long, qn: Int) -> OfflinePlaybackSource? =
+            { _, _, _ -> null },
+        networkClassProvider: () -> NetworkClass = { NetworkClass.Unknown },
+        cdnProbeRunner: (suspend (List<CdnCandidate>, CdnSelectionContext) -> List<CdnProbeRecord>)? = null,
+        cdnProbeCache: CdnProbeCache? = null,
     ): DataRepositories {
         val clockSec: () -> Long = { clockMs() / 1000L }
         val timeline = TimelineMarkRepository(
@@ -258,6 +308,11 @@ object DataRepositoryFactory {
             capabilitiesProvider = capabilitiesProvider,
             manifestDirectory = manifestDirectory,
             clockMs = clockMs,
+            offlineLookup = offlineLookup,
+            networkClassProvider = networkClassProvider,
+            cdnProbeRunner = cdnProbeRunner,
+            cdnProbeCache = cdnProbeCache,
+            probeScope = scope,
         )
         val action = ActionRepository(api = actionApi)
         val library = LibraryRepository(
@@ -320,6 +375,8 @@ object DataRepositoryFactory {
             anime = anime,
             settingsRepository = settingsRepository,
             onClearImageCache = onClearImageCache,
+            onClearVideoCache = onClearVideoCache,
+            cacheUsageProvider = cacheUsage,
         )
     }
 }

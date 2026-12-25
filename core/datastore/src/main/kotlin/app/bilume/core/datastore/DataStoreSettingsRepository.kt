@@ -198,6 +198,9 @@ class DataStoreSettingsRepository(
         home = HomePreferences(
             tabOrder = decodeEnumList(prefs[SettingsKeys.HOME_TAB_ORDER]) ?: HomePreferences.DEFAULT_TAB_ORDER,
         ),
+        download = DownloadPreferences(
+            wifiOnly = prefs[SettingsKeys.DOWNLOAD_WIFI_ONLY] ?: true,
+        ),
     ).sanitized()
 
     private fun write(prefs: MutablePreferences, value: AppPreferences) {
@@ -241,6 +244,8 @@ class DataStoreSettingsRepository(
         prefs[SettingsKeys.DANMAKU_MIN_WEIGHT] = danmaku.minWeight
         prefs[SettingsKeys.DANMAKU_ALLOWED_POOLS] = encodeIntSet(danmaku.allowedPools)
         prefs[SettingsKeys.DANMAKU_SHADOW] = danmaku.shadow
+
+        prefs[SettingsKeys.DOWNLOAD_WIFI_ONLY] = value.download.wifiOnly
 
         val privacy = value.privacy
         prefs[SettingsKeys.SEARCH_HISTORY_ENABLED] = privacy.searchHistoryEnabled
@@ -336,6 +341,8 @@ internal object SettingsKeys {
     val SEARCH_HISTORY_ENABLED = booleanPreferencesKey("privacy.search_history_enabled")
     val PLAYBACK_HISTORY_ENABLED = booleanPreferencesKey("privacy.playback_history_enabled")
     val CDN_OPTIMIZATION_ENABLED = booleanPreferencesKey("privacy.cdn_optimization_enabled")
+
+    val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download.wifi_only")
 
     val IMAGE_CACHE_LIMIT_MB = intPreferencesKey("storage.image_cache_limit_mb")
     val VIDEO_CACHE_LIMIT_MB = intPreferencesKey("storage.video_cache_limit_mb")

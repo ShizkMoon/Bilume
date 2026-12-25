@@ -15,6 +15,10 @@ import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CodecPreference
 import app.bilume.core.datastore.DanmakuPreferences
 import app.bilume.core.datastore.VideoQuality
+import app.bilume.core.offline.DownloadStatus
+import app.bilume.core.offline.DownloadUiState
+import app.bilume.core.offline.EnqueueOutcome
+import app.bilume.core.offline.OfflineDownloadRequest
 import app.bilume.core.player.AutoSkipPolicy
 import app.bilume.core.player.AutoSkipState
 import app.bilume.core.danmaku.Danmaku
@@ -24,6 +28,7 @@ import app.bilume.core.model.Comment
 import app.bilume.core.model.Reply
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoPage
+import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoSummary
 import app.bilume.core.model.WatchLaterItem
 import app.bilume.core.navigation.VideoRoute
@@ -153,6 +158,10 @@ class VideoViewModel(
 
     private val _events = Channel<VideoEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
+
+    private val _emptyDownloadState = MutableStateFlow(DownloadUiState())
+    val downloadState: StateFlow<DownloadUiState> =
+        deps.offlineDownloads?.state ?: _emptyDownloadState
 
     private val resumePolicy = ResumePolicy()
     private var preferences = AppPreferences()
@@ -554,12 +563,73 @@ class VideoViewModel(
                     startPlayback(detail, selectedPage)
                 }
                 is AppResult.Failure -> {
-                    _uiState.update { state ->
-                        state.copy(detailLoading = false, detailError = result.error.toUiMessage())
+                    val offline = resolveOfflineDetail(bvid, cid, page)
+                    if (offline != null) {
+                        val (detail, selectedPage) = offline
+                        _uiState.update { state ->
+                            state.copy(
+                                bvid = detail.bvid,
+                                detail = detail,
+                                detailLoading = false,
+                                detailError = null,
+                                related = emptyList(),
+                                selectedCid = selectedPage.cid,
+                                selectedPage = selectedPage.page,
+                                actionState = videoDefaults(detail),
+                                upActionState = ActionState(),
+                            )
+                        }
+                        startPlayback(detail, selectedPage)
+                    } else {
+                        _uiState.update { state ->
+                            state.copy(detailLoading = false, detailError = result.error.toUiMessage())
+                        }
                     }
                 }
             }
         }
+    }
+
+    /** 断网时用已完成离线下载的本地元数据构造最小详情并直接播放，不依赖在线详情接口。 */
+    private suspend fun resolveOfflineDetail(
+        bvid: String,
+        cid: Long?,
+        page: Int,
+    ): Pair<VideoDetail, VideoPage>? {
+        val downloads = deps.offlineDownloads ?: return null
+        val completed = downloads.state.value.records.filter {
+            it.bvid == bvid && it.status == DownloadStatus.Completed
+        }
+        if (completed.isEmpty()) return null
+        val record = if (cid != null && cid > 0L) {
+            completed.firstOrNull { it.cid == cid } ?: completed.firstOrNull()
+        } else {
+            completed.firstOrNull()
+        } ?: return null
+        val entry = try {
+            downloads.findCompleted(bvid, record.cid, record.qn)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val durationSec = (record.durationMs.takeIf { it > 0L } ?: entry.durationMs) / 1000L
+        val videoPage = VideoPage(
+            cid = record.cid,
+            page = record.page.coerceAtLeast(1),
+            title = record.pageTitle.ifBlank { record.title },
+            durationSec = durationSec,
+        )
+        val detail = VideoDetail(
+            bvid = bvid,
+            cid = record.cid,
+            title = record.title,
+            coverUrl = record.coverUrl,
+            durationSec = durationSec,
+            up = UserSummary(name = record.upName),
+            pages = listOf(videoPage),
+        )
+        return detail to videoPage
     }
 
     private fun resolvePage(detail: VideoDetail, cid: Long?, page: Int): VideoPage {
@@ -964,6 +1034,109 @@ class VideoViewModel(
             deps.settings.updatePlayback { it.copy(codecPreference = codec) }
             reloadCurrentPreservingPosition()
         }
+    }
+
+    /** 刷新离线下载列表；每次打开下载面板时调用。 */
+    fun refreshDownloads() {
+        val downloads = deps.offlineDownloads ?: return
+        viewModelScope.launch {
+            try {
+                downloads.refresh()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // 刷新失败保留现有列表。
+            }
+        }
+    }
+
+    /** 把当前视频的指定分 P 与清晰度加入离线下载队列。 */
+    fun downloadPage(page: VideoPage, quality: VideoQuality) {
+        val downloads = deps.offlineDownloads
+        if (downloads == null) {
+            emitMessage("当前环境不支持离线下载")
+            return
+        }
+        val option = qualityOptions.firstOrNull { it.quality == quality } ?: return
+        if (option.requiresLogin && !deps.isLoggedIn.value) {
+            emitLoginRequest()
+            return
+        }
+        val detail = _uiState.value.detail
+        if (detail == null) {
+            emitMessage("视频信息尚未加载")
+            return
+        }
+        val durationSec = page.durationSec.takeIf { it > 0L } ?: detail.durationSec
+        val request = OfflineDownloadRequest(
+            bvid = detail.bvid,
+            cid = page.cid,
+            qn = quality.qn,
+            title = detail.title,
+            coverUrl = detail.coverUrl,
+            upName = detail.up.name,
+            page = page.page,
+            pageTitle = page.title,
+            durationMs = durationSec * 1000L,
+        )
+        viewModelScope.launch {
+            try {
+                val message = when (val outcome = downloads.enqueue(request)) {
+                    EnqueueOutcome.Enqueued -> "已加入下载队列"
+                    is EnqueueOutcome.AlreadyExists -> "该清晰度已在下载列表中"
+                    is EnqueueOutcome.InsufficientStorage -> outcome.message
+                    is EnqueueOutcome.Failed -> outcome.message
+                }
+                emitMessage(message)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                emitMessage("加入下载队列失败，请稍后重试")
+            }
+        }
+    }
+
+    fun pauseDownload(id: String) {
+        runDownloadAction(id, "已暂停下载") { downloads -> downloads.pause(id) }
+    }
+
+    fun resumeDownload(id: String) {
+        runDownloadAction(id, "已继续下载") { downloads -> downloads.resume(id) }
+    }
+
+    fun retryDownload(id: String) {
+        runDownloadAction(id, "已重新开始下载") { downloads -> downloads.retry(id) }
+    }
+
+    fun removeDownload(id: String) {
+        runDownloadAction(id, "已删除下载") { downloads -> downloads.remove(id) }
+    }
+
+    private fun runDownloadAction(
+        id: String,
+        successMessage: String,
+        action: suspend (app.bilume.core.offline.OfflineDownloads) -> AppResult<Unit>,
+    ) {
+        val downloads = deps.offlineDownloads ?: return
+        viewModelScope.launch {
+            try {
+                when (val result = action(downloads)) {
+                    is AppResult.Success -> emitMessage(successMessage)
+                    is AppResult.Failure -> emitMessage(downloadErrorMessage(result.error))
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                emitMessage("操作失败，请稍后重试")
+            }
+        }
+    }
+
+    private fun downloadErrorMessage(error: app.bilume.core.common.AppError): String = when (error) {
+        is app.bilume.core.common.AppError.Unknown -> {
+            error.cause?.message?.takeIf { it.isNotBlank() } ?: "操作失败，请稍后重试"
+        }
+        else -> "操作失败，请稍后重试"
     }
 
     fun selectPage(page: VideoPage) {

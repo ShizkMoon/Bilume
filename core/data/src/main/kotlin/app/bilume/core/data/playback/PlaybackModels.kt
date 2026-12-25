@@ -193,6 +193,23 @@ object PlaybackQualityPolicy {
     }
 }
 
+sealed interface DownloadMediaSpec {
+    val estimatedBytes: Long
+
+    data class Dash(
+        val manifestXml: String,
+        val mimeType: String = PlayableMedia.DASH_MIME_TYPE,
+        override val estimatedBytes: Long = 0L,
+    ) : DownloadMediaSpec
+
+    data class Progressive(
+        val url: String,
+        val backupUrls: List<String> = emptyList(),
+        val mimeType: String = "video/mp4",
+        override val estimatedBytes: Long = 0L,
+    ) : DownloadMediaSpec
+}
+
 /** 清单构建结果：成功时携带媒体与已映射轨，失败时携带媒体错误。 */
 sealed interface PlaybackMediaBuild {
     data class Ready(
@@ -263,6 +280,51 @@ object PlaybackMediaFactory {
                 fallbackOrFailure(result.fallback ?: fallback, durationMs, selectedVideos, mappedAudios)
             }
         }
+    }
+
+    /**
+     * 为离线下载生成可持久化的媒体描述：优先单视频轨 + 单音频轨的 DASH 本地清单，
+     * 无法构建清单时退回渐进流首个 HTTPS 地址。
+     */
+    fun buildDownload(
+        playUrl: PlayUrl,
+        codecPreference: CodecPreference = CodecPreference.Auto,
+        capabilities: DecoderCapabilities = DecoderCapabilities(),
+    ): DownloadMediaSpec? {
+        val dash = playUrl.dash
+        val durationMs = dash?.durationMs?.takeIf { it > 0L }
+            ?: playUrl.timelengthMs.takeIf { it > 0L }
+            ?: 0L
+        val mappedVideos = dash?.video.orEmpty().mapNotNull(::mapVideoTrack)
+        val mappedAudios = dash?.audio.orEmpty().mapNotNull(::mapAudioTrack)
+        val selectedVideo = CodecPolicy.filterVideoTracks(mappedVideos, codecPreference, capabilities)
+            .firstOrNull()
+            ?: mappedVideos.firstOrNull()
+        val selectedAudio = mappedAudios.firstOrNull()
+        if (dash != null && selectedVideo != null && durationMs > 0L) {
+            val videoBitrate = selectedVideo.bandwidth
+            val audioBitrate = selectedAudio?.bandwidth ?: 0L
+            val estimated = ((videoBitrate + audioBitrate) * durationMs / 8000L).coerceAtLeast(0L)
+            // 离线清单只保留单一 BaseURL：下载与离线播放必须命中同一个缓存键，不能切换备用节点。
+            val input = DashManifestInput(
+                durationMs = durationMs,
+                videoTracks = listOf(selectedVideo.copy(backupUrls = emptyList())),
+                audioTracks = listOfNotNull(selectedAudio?.copy(backupUrls = emptyList())),
+            )
+            val result = DashManifestBuilder.build(input, fallback = null)
+            if (result.status == app.bilume.core.player.DashBuildStatus.Ready) {
+                val xml = result.manifestXml
+                if (xml != null) return DownloadMediaSpec.Dash(manifestXml = xml, estimatedBytes = estimated)
+            }
+        }
+        val durl = playUrl.durl.firstOrNull { it.url.startsWith("https://", ignoreCase = true) }
+        if (durl != null) {
+            return DownloadMediaSpec.Progressive(
+                url = durl.url,
+                backupUrls = durl.backupUrls.filter { it.startsWith("https://", ignoreCase = true) },
+            )
+        }
+        return null
     }
 
     fun writeManifestAtomic(directory: File, cacheKey: String, xml: String): Boolean {

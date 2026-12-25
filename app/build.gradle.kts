@@ -24,6 +24,8 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:player"))
     implementation(project(":core:player-media3"))
+    implementation(project(":core:offline"))
+    implementation(libs.media3.exoplayer)
     implementation(project(":core:danmaku"))
     implementation(project(":core:danmaku-ui"))
     implementation(project(":core:designsystem"))
@@ -61,4 +63,6 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:${libs.versions.kotlin.get()}")
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

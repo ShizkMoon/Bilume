@@ -179,6 +179,7 @@ class Media3PlayerEngine internal constructor(
                 is PlayableMedia.Dash -> loadDash(media, start, playWhenReady, generation)
                 is PlayableMedia.Progressive -> loadImmediate(media, start, playWhenReady)
                 is PlayableMedia.Hls -> loadImmediate(media, start, playWhenReady)
+                is PlayableMedia.Offline -> loadImmediate(media, start, playWhenReady)
             }
         }
     }
@@ -414,6 +415,7 @@ class Media3PlayerEngine internal constructor(
             when (media) {
                 is PlayableMedia.Progressive -> createProgressiveSource(media)
                 is PlayableMedia.Hls -> createHlsSource(media)
+                is PlayableMedia.Offline -> Media3OfflineMediaSourceProvider.create(media)
                 is PlayableMedia.Dash -> null
                 is PlayableMedia.Unavailable -> null
             }

@@ -2,6 +2,7 @@ package app.bilume.feature.settings
 
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.data.CacheUsage
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CacheClearTarget
 import app.bilume.core.datastore.CodecPreference
@@ -339,6 +340,38 @@ class SettingsViewModelTest {
             assertEquals(SettingsEffect.CacheClearFailed(CacheClearTarget.LocalData), awaitItem())
             expectNoEvents()
         }
+    }
+
+    @Test
+    fun `download wifi only toggles and persists`() = runTest(dispatcher) {
+        advanceUntilIdle()
+        assertTrue(assertNotNull(viewModel.uiState.value.preferences).download.wifiOnly)
+
+        viewModel.onToggle(SettingsEvent.SetDownloadWifiOnly(false))
+        advanceUntilIdle()
+
+        assertFalse(assertNotNull(viewModel.uiState.value.preferences).download.wifiOnly)
+        assertEquals(1, repository.updateCount)
+    }
+
+    @Test
+    fun `cache usage refreshes after clear`() = runTest(dispatcher) {
+        var usage = CacheUsage(imageCacheBytes = 2048, videoCacheBytes = 4096)
+        val usageViewModel = SettingsViewModel(
+            repository = repository,
+            clearCache = { AppResult.Success(Unit) },
+            cacheUsageProvider = { usage },
+        )
+        advanceUntilIdle()
+
+        usageViewModel.onEvent(SettingsEvent.RefreshCacheUsage)
+        advanceUntilIdle()
+        assertEquals(CacheUsage(2048, 4096), usageViewModel.uiState.value.cacheUsage)
+
+        usage = CacheUsage(imageCacheBytes = 0, videoCacheBytes = 512)
+        usageViewModel.onEvent(SettingsEvent.ClearCache(CacheClearTarget.ImageCache))
+        advanceUntilIdle()
+        assertEquals(CacheUsage(0, 512), usageViewModel.uiState.value.cacheUsage)
     }
 
     @Test

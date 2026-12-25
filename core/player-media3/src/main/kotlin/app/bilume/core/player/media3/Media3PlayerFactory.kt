@@ -11,7 +11,6 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -111,7 +110,12 @@ internal object Media3PlayerComponents {
 internal class Media3CacheHandle private constructor(
     val cache: SimpleCache,
     private val databaseProvider: StandaloneDatabaseProvider,
+    private val evictor: ReloadableLruCacheEvictor,
 ) : Closeable {
+    fun updateMaxBytes(maxBytes: Long) {
+        evictor.updateMaxBytes(cache, maxBytes)
+    }
+
     override fun close() {
         try {
             cache.release()
@@ -140,14 +144,15 @@ internal class Media3CacheHandle private constructor(
                 }
                 val provider = StandaloneDatabaseProvider(context)
                 databaseProvider = provider
+                val evictor = ReloadableLruCacheEvictor(maxBytes)
                 val created = SimpleCache(
                     directory,
-                    LeastRecentlyUsedCacheEvictor(maxBytes),
+                    evictor,
                     provider,
                 )
                 cache = created
                 created.checkInitialization()
-                Media3CacheHandle(created, provider)
+                Media3CacheHandle(created, provider, evictor)
             } catch (exception: Exception) {
                 try {
                     cache?.release()
@@ -190,6 +195,7 @@ internal class Media3CacheSlot(
 
     @Volatile
     private var handle: Media3CacheHandle? = null
+    private var pendingMaxBytes: Long? = null
     private var initializing = false
     private var closeRequested = false
     private var closed = false
@@ -228,6 +234,7 @@ internal class Media3CacheSlot(
         }
         var releaseNow: Media3CacheHandle? = null
         var callback: (() -> Unit)? = null
+        var updateLimit: Long? = null
         synchronized(lock) {
             initializing = false
             when {
@@ -247,14 +254,29 @@ internal class Media3CacheSlot(
                 }
                 else -> {
                     handle = created
+                    updateLimit = pendingMaxBytes
+                    pendingMaxBytes = null
                 }
             }
+        }
+        if (created != null && updateLimit != null) {
+            created.updateMaxBytes(updateLimit)
         }
         releaseNow?.close()
         callback?.invoke()
     }
 
     fun cacheOrNull(): SimpleCache? = handle?.cache
+
+    /** 把新的上限应用到当前槽位；初始化尚未完成时记下待应用上限。 */
+    fun updateMaxBytes(maxBytes: Long) {
+        val current: Media3CacheHandle?
+        synchronized(lock) {
+            current = handle
+            if (current == null) pendingMaxBytes = maxBytes
+        }
+        current?.updateMaxBytes(maxBytes)
+    }
 
     /**
      * 释放缓存；若初始化仍在进行，等初始化线程完成后释放并回调 [onClosed]。
@@ -422,7 +444,11 @@ internal object Media3PlayerFactory {
             directory = cacheDirectory,
             io = io,
             createHandle = {
-                Media3CacheHandle.create(appContext, cacheDirectory, config.cacheMaxBytes)
+                Media3CacheHandle.create(
+                    context = appContext,
+                    directory = cacheDirectory,
+                    maxBytes = Media3StreamingCacheLimits.resolve(config.cacheMaxBytes),
+                )
             },
         )
         return Media3PlaybackRuntime(

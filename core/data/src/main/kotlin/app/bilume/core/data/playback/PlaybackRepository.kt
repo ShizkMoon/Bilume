@@ -11,20 +11,32 @@ import app.bilume.core.data.support.currentOrDefault
 import app.bilume.core.data.timeline.TimelineChapter
 import app.bilume.core.data.timeline.TimelineMarkRepository
 import app.bilume.core.data.timeline.TimelineMarkRequest
+import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.network.BiliApi
 import app.bilume.core.network.CookieStore
 import app.bilume.core.network.PlayUrl
+import app.bilume.core.player.CdnCandidate
+import app.bilume.core.player.CdnProbeCache
+import app.bilume.core.player.CdnProbePolicy
+import app.bilume.core.player.CdnProbeRecord
+import app.bilume.core.player.CdnSelectionContext
+import app.bilume.core.player.DefaultCdnCandidateSelector
+import app.bilume.core.player.NetworkClass
+import app.bilume.core.player.OfflinePlaybackSource
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlaybackMediaResolver
 import app.bilume.core.player.PlaybackRequest
 import app.bilume.core.player.ResolvedPlayback
 import app.bilume.core.player.SubtitleParser
 import app.bilume.core.player.SubtitleTrack
+import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -48,6 +60,12 @@ class PlaybackRepository(
     private val manifestDirectory: File? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val playUrlCacheTtlMs: Long = SIGNED_URL_CACHE_TTL_MS,
+    private val offlineLookup: suspend (bvid: String, cid: Long, qn: Int) -> OfflinePlaybackSource? =
+        { _, _, _ -> null },
+    private val networkClassProvider: () -> NetworkClass = { NetworkClass.Unknown },
+    private val cdnProbeRunner: (suspend (List<CdnCandidate>, CdnSelectionContext) -> List<CdnProbeRecord>)? = null,
+    private val cdnProbeCache: CdnProbeCache? = null,
+    private val probeScope: CoroutineScope? = null,
 ) : PlaybackMediaResolver {
 
     private data class CacheKey(val bvid: String, val cid: Long, val qn: Int)
@@ -70,11 +88,26 @@ class PlaybackRepository(
 
     private val playUrlFlight = SingleFlight<CacheKey, AppResult<PlayUrl>>()
     private val playerInfoFlight = SingleFlight<CachePlayerKey, Box<app.bilume.core.network.PlayerV2Info?>>()
+    private val cdnSelector = DefaultCdnCandidateSelector()
+    private val probingHosts = HashSet<String>()
 
     override suspend fun resolve(request: PlaybackRequest): AppResult<ResolvedPlayback> {
         if (request.bvid.isBlank()) {
             return AppResult.Failure(
                 AppError.Media(code = 0, kind = MediaErrorKind.UnsupportedFormat),
+            )
+        }
+        val offline = offlineLookup(request.bvid, request.cid, request.qn)
+        if (offline != null) {
+            return AppResult.Success(
+                ResolvedPlayback(
+                    media = PlayableMedia.Offline(
+                        downloadId = offline.downloadId,
+                        uri = offline.uri,
+                        mimeType = offline.mimeType,
+                    ),
+                    durationMs = offline.durationMs,
+                ),
             )
         }
         return withContext(dispatcherProvider.io) {
@@ -89,7 +122,7 @@ class PlaybackRepository(
                     capabilities = capabilities,
                 )
                 val playUrl = when (val fetched = fetchPlayUrl(request.bvid, request.cid, qn)) {
-                    is AppResult.Success -> fetched.value
+                    is AppResult.Success -> applyCdnPolicy(fetched.value, prefs)
                     is AppResult.Failure -> throw app.bilume.core.common.AppException(fetched.error)
                 }
                 val build = PlaybackMediaFactory.build(
@@ -188,7 +221,100 @@ class PlaybackRepository(
             isLoggedIn = currentLoginState(),
             capabilities = capabilitiesProvider(),
         )
-        return fetchPlayUrl(request.bvid, request.cid, qn)
+        return fetchPlayUrl(request.bvid, request.cid, qn).let { fetched ->
+            when (fetched) {
+                is AppResult.Success -> AppResult.Success(applyCdnPolicy(fetched.value, prefs))
+                is AppResult.Failure -> fetched
+            }
+        }
+    }
+
+    /** 供离线下载解析目标清晰度 playurl，同样服从 CDN 优选开关。 */
+    suspend fun downloadPlayUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> =
+        resolvePlayUrl(PlaybackRequest(bvid = bvid, cid = cid, qn = qn))
+
+    private fun applyCdnPolicy(playUrl: PlayUrl, prefs: AppPreferences): PlayUrl {
+        val context = CdnSelectionContext(
+            enabled = prefs.privacy.cdnOptimizationEnabled,
+            network = networkClassProvider(),
+            nowMs = clockMs(),
+        )
+        if (!context.enabled) return playUrl
+        val candidates = CdnCandidates.fromPlayUrl(playUrl)
+        if (candidates.isEmpty()) return playUrl
+        val cached = cdnProbeCache?.snapshot(context.nowMs).orEmpty()
+        val ordered = cdnSelector.order(candidates, cached, context)
+        launchCdnProbe(candidates, cached, context)
+        return reorderPlayUrl(playUrl, ordered)
+    }
+
+    private fun launchCdnProbe(
+        candidates: List<CdnCandidate>,
+        cached: List<CdnProbeRecord>,
+        context: CdnSelectionContext,
+    ) {
+        val runner = cdnProbeRunner ?: return
+        val scope = probeScope ?: return
+        val cache = cdnProbeCache ?: return
+        if (!CdnProbePolicy.shouldProbe(context)) return
+        val plan = synchronized(probingHosts) {
+            CdnProbePolicy.planProbes(candidates, cached, context)
+                .filter { candidate -> probingHosts.add(candidate.host) }
+        }
+        if (plan.isEmpty()) return
+        scope.launch {
+            try {
+                val records = try {
+                    runner(plan, context)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                records.forEach(cache::put)
+            } finally {
+                synchronized(probingHosts) { probingHosts.removeAll(plan.map { it.host }.toSet()) }
+            }
+        }
+    }
+
+    private fun reorderPlayUrl(playUrl: PlayUrl, ordered: List<CdnCandidate>): PlayUrl {
+        val hostRank = HashMap<String, Int>()
+        ordered.forEachIndexed { index, candidate ->
+            hostRank.putIfAbsent(candidate.host, index)
+        }
+        fun sortUrls(urls: List<String>): List<String> = urls.withIndex()
+            .sortedWith(
+                compareBy(
+                    { (_, url) -> hostRank[hostOf(url)] ?: Int.MAX_VALUE },
+                    { (index, _) -> index },
+                ),
+            )
+            .map { it.value }
+
+        val dash = playUrl.dash?.let { info ->
+            info.copy(
+                video = info.video.map { track ->
+                    val urls = sortUrls(listOf(track.baseUrl) + track.backupUrls)
+                    track.copy(baseUrl = urls.firstOrNull().orEmpty(), backupUrls = urls.drop(1))
+                },
+                audio = info.audio.map { track ->
+                    val urls = sortUrls(listOf(track.baseUrl) + track.backupUrls)
+                    track.copy(baseUrl = urls.firstOrNull().orEmpty(), backupUrls = urls.drop(1))
+                },
+            )
+        }
+        val durl = playUrl.durl.map { item ->
+            val urls = sortUrls(listOf(item.url) + item.backupUrls)
+            item.copy(url = urls.firstOrNull().orEmpty(), backupUrls = urls.drop(1))
+        }
+        return playUrl.copy(dash = dash, durl = durl)
+    }
+
+    private fun hostOf(url: String): String? = try {
+        URI(url).host?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
     }
 
     private suspend fun fetchPlayUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> {

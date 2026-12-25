@@ -34,6 +34,14 @@ data class ResolvedPlayback(
     val timelineMarks: List<TimelineMark> = emptyList(),
 )
 
+/** 已下载条目定位结果：离线播放所需的最小信息。 */
+data class OfflinePlaybackSource(
+    val downloadId: String,
+    val uri: String,
+    val mimeType: String,
+    val durationMs: Long = 0L,
+)
+
 /**
  * 播放源解析接口，由 :core:data 的 `PlaybackRepository` 实现（docs/player-engine.md §2）。
  */

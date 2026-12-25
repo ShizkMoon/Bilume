@@ -14,6 +14,7 @@ data class AppPreferences(
     val storage: StoragePreferences = StoragePreferences(),
     val timeline: TimelinePreferences = TimelinePreferences(),
     val home: HomePreferences = HomePreferences(),
+    val download: DownloadPreferences = DownloadPreferences(),
 ) {
     fun sanitized(): AppPreferences = AppPreferences(
         appearance = appearance,
@@ -24,6 +25,7 @@ data class AppPreferences(
         storage = storage.sanitized(),
         timeline = timeline.sanitized(),
         home = home.sanitized(),
+        download = download,
     )
 }
 
@@ -231,6 +233,12 @@ data class DanmakuPreferences(
         val DEFAULT_ALLOWED_POOLS: Set<Int> = setOf(0)
     }
 }
+
+/** 离线下载行为设置。 */
+data class DownloadPreferences(
+    /** 仅在 Wi-Fi 等不计费网络下载；关闭后蜂窝网络也允许下载。 */
+    val wifiOnly: Boolean = true,
+)
 
 data class PrivacyPreferences(
     val searchHistoryEnabled: Boolean = true,

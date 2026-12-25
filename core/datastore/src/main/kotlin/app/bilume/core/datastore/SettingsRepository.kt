@@ -44,6 +44,10 @@ interface SettingsRepository {
         update { it.copy(storage = transform(it.storage)) }
     }
 
+    suspend fun updateDownload(transform: (DownloadPreferences) -> DownloadPreferences) {
+        update { it.copy(download = transform(it.download)) }
+    }
+
     suspend fun updateTimeline(transform: (TimelinePreferences) -> TimelinePreferences) {
         update { it.copy(timeline = transform(it.timeline)) }
     }

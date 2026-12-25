@@ -75,6 +75,7 @@ fun VideoInfoSection(
     onForward: () -> Unit,
     onShare: () -> Unit,
     onToggleFollow: () -> Unit,
+    onDownload: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val detail = uiState.detail ?: return
@@ -131,6 +132,7 @@ fun VideoInfoSection(
                 onToggleFavorite = onToggleFavorite,
                 onForward = onForward,
                 onShare = onShare,
+                onDownload = onDownload,
             )
             VideoDescriptionSection(description = detail.description)
         }
@@ -279,6 +281,7 @@ private fun VideoActionBar(
     onToggleFavorite: () -> Unit,
     onForward: () -> Unit,
     onShare: () -> Unit,
+    onDownload: () -> Unit,
 ) {
     val action = uiState.actionState
     BilumeCard(
@@ -331,6 +334,13 @@ private fun VideoActionBar(
                 label = "分享",
                 count = null,
                 onClick = onShare,
+                modifier = Modifier.weight(1f),
+            )
+            VideoActionItem(
+                icon = BilumeIcons.Download,
+                label = "下载",
+                count = null,
+                onClick = onDownload,
                 modifier = Modifier.weight(1f),
             )
         }
