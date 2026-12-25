@@ -161,6 +161,7 @@ class AppContainer(context: Context) {
             sessionManager = sessionManager,
             cookieStore = cookieStore,
             geetestSolver = NativeGeetestSolver(),
+            cookieGuard = network.authCookieGuard,
         ).also { repository ->
             authStateBridge.attach(repository.authState)
             observeLogoutCleanup(repository)

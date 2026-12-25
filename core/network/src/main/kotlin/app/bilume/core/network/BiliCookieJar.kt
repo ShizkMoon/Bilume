@@ -17,8 +17,10 @@ class BiliCookieJar(
     private val store: CookieStore,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val allowedDomain: String = ProtocolConfig.COOKIE_DOMAIN,
+    val authGuard: AuthCookieGuard = AuthCookieGuard(),
 ) : CookieJar {
     private val lock = Any()
+    private val requestEpoch = ThreadLocal<Long?>()
     private val normalizedAllowedDomain = normalizeDomain(allowedDomain)
     private val requestCache = object : LinkedHashMap<RequestKey, List<Cookie>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RequestKey, List<Cookie>>?): Boolean =
@@ -43,35 +45,51 @@ class BiliCookieJar(
         }
     }
 
+    /**
+     * 在请求发送时绑定 epoch：拦截器在调用 OkHttp Call 前调用，响应 Set-Cookie 落库前按该 epoch 原子校验。
+     */
+    fun <T> withRequestEpoch(epoch: Long, block: () -> T): T {
+        val previous = requestEpoch.get()
+        requestEpoch.set(epoch)
+        return try {
+            block()
+        } finally {
+            if (previous == null) requestEpoch.remove() else requestEpoch.set(previous)
+        }
+    }
+
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         if (cookies.isEmpty()) return
         if (!isAllowedHost(url.host)) return
-        synchronized(lock) {
-            syncFromStoreLocked()
-            val snapshot = store.updateDeferred { current ->
-                val now = nowMs()
-                val merged = sanitize(current, now).toMutableList()
-                for (cookie in cookies) {
-                    val domain = normalizeDomain(cookie.domain)
-                    if (!isAllowedHost(domain)) continue
-                    if (!domainMatches(url.host, domain, cookie.hostOnly)) continue
-                    val path = cookie.path.ifBlank { "/" }
-                    val stored = StoredCookie(
-                        name = cookie.name,
-                        value = cookie.value,
-                        domain = domain,
-                        path = path,
-                        expiresAtEpochMs = if (cookie.persistent) cookie.expiresAt else null,
-                        hostOnly = cookie.hostOnly,
-                        secure = cookie.secure,
-                        httpOnly = cookie.httpOnly,
-                    )
-                    merged.removeAll { sameIdentity(it, stored) }
-                    if (!stored.isExpired(now)) merged.add(stored)
+        val writeEpoch = requestEpoch.get() ?: authGuard.capture()
+        authGuard.writeIfCurrent(writeEpoch) {
+            synchronized(lock) {
+                syncFromStoreLocked()
+                val snapshot = store.updateDeferred { current ->
+                    val now = nowMs()
+                    val merged = sanitize(current, now).toMutableList()
+                    for (cookie in cookies) {
+                        val domain = normalizeDomain(cookie.domain)
+                        if (!isAllowedHost(domain)) continue
+                        if (!domainMatches(url.host, domain, cookie.hostOnly)) continue
+                        val path = cookie.path.ifBlank { "/" }
+                        val stored = StoredCookie(
+                            name = cookie.name,
+                            value = cookie.value,
+                            domain = domain,
+                            path = path,
+                            expiresAtEpochMs = if (cookie.persistent) cookie.expiresAt else null,
+                            hostOnly = cookie.hostOnly,
+                            secure = cookie.secure,
+                            httpOnly = cookie.httpOnly,
+                        )
+                        merged.removeAll { sameIdentity(it, stored) }
+                        if (!stored.isExpired(now)) merged.add(stored)
+                    }
+                    merged.filterNot { it.isExpired(now) }
                 }
-                merged.filterNot { it.isExpired(now) }
+                applySnapshotLocked(snapshot)
             }
-            applySnapshotLocked(snapshot)
         }
     }
 
@@ -103,24 +121,35 @@ class BiliCookieJar(
      * 域名不在允许范围内或已过期时忽略。
      */
     fun putCookie(cookie: StoredCookie) {
-        val normalized = cookie.copy(
-            domain = normalizeDomain(cookie.domain),
-            path = cookie.path.ifBlank { "/" },
-        )
-        if (!isAllowedHost(normalized.domain)) return
-        synchronized(lock) {
-            syncFromStoreLocked()
-            val snapshot = store.updateDeferred { current ->
-                val now = nowMs()
-                val merged = sanitize(current, now).toMutableList()
-                merged.removeAll { sameIdentity(it, normalized) }
-                if (!normalized.isExpired(now)) {
-                    merged.add(normalized)
+        putCookies(listOf(cookie), authGuard.capture())
+    }
+
+    /**
+     * 批量写入 Cookie；同一响应下发的多个 Cookie 作为一个原子组校验 epoch 并落库。
+     * 返回 false 表示该请求已失效，全部 Cookie 均被拒绝。
+     */
+    fun putCookies(cookies: List<StoredCookie>, expectedEpoch: Long): Boolean {
+        if (cookies.isEmpty()) return true
+        val normalized = cookies.map {
+            it.copy(domain = normalizeDomain(it.domain), path = it.path.ifBlank { "/" })
+        }.filter { isAllowedHost(it.domain) }
+        if (normalized.isEmpty()) return true
+        return authGuard.writeIfCurrent(expectedEpoch) {
+            synchronized(lock) {
+                syncFromStoreLocked()
+                val snapshot = store.updateDeferred { current ->
+                    val now = nowMs()
+                    val merged = sanitize(current, now).toMutableList()
+                    for (cookie in normalized) {
+                        merged.removeAll { sameIdentity(it, cookie) }
+                        if (!cookie.isExpired(now)) merged.add(cookie)
+                    }
+                    merged.filterNot { it.isExpired(now) }
                 }
-                merged.filterNot { it.isExpired(now) }
+                applySnapshotLocked(snapshot)
             }
-            applySnapshotLocked(snapshot)
-        }
+            true
+        } ?: false
     }
 
     /**

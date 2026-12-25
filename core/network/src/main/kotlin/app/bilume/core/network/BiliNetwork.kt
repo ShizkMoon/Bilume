@@ -38,6 +38,8 @@ class BiliNetwork private constructor(
     private val ownsShortLinkClient: Boolean,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
+    val authCookieGuard: AuthCookieGuard
+        get() = cookieJar.authGuard
     /**
      * 解析 `https://b23.tv/` 或 `https://www.b23.tv/` 短链为最终 B 站 URL。
      *
@@ -75,9 +77,10 @@ class BiliNetwork private constructor(
             shortLinkClient: OkHttpClient? = null,
             networkResources: NetworkResources? = null,
             dns: Dns? = null,
+            authCookieGuard: AuthCookieGuard = AuthCookieGuard(),
         ): BiliNetwork {
             val resources = networkResources ?: NetworkResources(dns = dns ?: CachingDns())
-            val cookieJar = BiliCookieJar(cookieStore, nowMs = clockMillis)
+            val cookieJar = BiliCookieJar(cookieStore, nowMs = clockMillis, authGuard = authCookieGuard)
             val httpClient = ApiClientFactory.createHttpClient(
                 cookieJar = cookieJar,
                 engine = engine,

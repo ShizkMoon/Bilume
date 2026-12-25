@@ -334,9 +334,13 @@ class DefaultAuthRepositoryQrTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         harness.api.qrPollHandler = {
+            val requestEpoch = harness.cookieJar.authGuard.capture()
             started.complete(Unit)
             release.await()
-            harness.cookieStore.writeAll(listOf(sessionCookie(value = "stale-qr")))
+            harness.cookieJar.putCookies(
+                listOf(sessionCookie(value = "stale-qr")),
+                requestEpoch,
+            )
             AppResult.Success(
                 QrPoll(
                     status = QrPollStatus.Success,

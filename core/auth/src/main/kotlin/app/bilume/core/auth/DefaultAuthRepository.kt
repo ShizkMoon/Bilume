@@ -6,6 +6,7 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.common.toAppError
 import app.bilume.core.datastore.SessionData
 import app.bilume.core.datastore.SessionManager
+import app.bilume.core.network.AuthCookieGuard
 import app.bilume.core.network.BiliApi
 import app.bilume.core.network.CaptchaInfo
 import app.bilume.core.network.CookieStore
@@ -23,12 +24,12 @@ import app.bilume.core.network.SmsCountries
 import app.bilume.core.network.SmsSendResult
 import app.bilume.core.network.StoredCookie
 import app.bilume.core.network.loginRequired
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -43,6 +44,7 @@ class DefaultAuthRepository(
     private val sessionManager: SessionManager,
     private val cookieStore: CookieStore,
     private val geetestSolver: GeetestSolver = NativeGeetestSolver(),
+    private val cookieGuard: AuthCookieGuard = AuthCookieGuard(),
 ) : AuthRepository {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Unknown)
     override val authState: StateFlow<AuthState> = _authState.asStateFlow()
@@ -53,21 +55,18 @@ class DefaultAuthRepository(
     // 启动后台校验与个人页的按需恢复可能并发，合并为一次 nav 校验，避免重复请求与状态抖动。
     private val restoreFlight = SingleFlight<Unit, Unit>()
 
-    // 登出递增 epoch，阻止更早启动的异步 restore/refresh/login 结果回写会话或状态。
+    // 认证 epoch 与 Cookie 写入边界共用同一守卫：登出、新尝试启动、会话提交均推进 epoch，
+    // 旧请求捕获的 epoch 在 Cookie 落库前被原子拒绝，阻止陈旧 Set-Cookie/JSON Cookie 回写。
     private val authLock = Any()
-    private val sessionEpoch = AtomicLong(0L)
-    private val activeLoginAttempts = mutableSetOf<Long>()
-    private var nextLoginAttemptId = 0L
 
     private data class LoginAttempt(
-        val id: Long,
         val epoch: Long,
     )
 
     // ---- 会话恢复与登出 ----
 
     override suspend fun restoreLocal() {
-        val epoch = sessionEpoch.get()
+        val epoch = cookieGuard.currentEpoch()
         when (val local = loadLocalRestore()) {
             LocalRestore.Empty -> publishIfCurrent(epoch, AuthState.Guest)
             LocalRestore.Cleared -> Unit
@@ -80,7 +79,7 @@ class DefaultAuthRepository(
     }
 
     private suspend fun performRestore() {
-        val epoch = sessionEpoch.get()
+        val epoch = cookieGuard.currentEpoch()
         val local = when (val loaded = loadLocalRestore()) {
             LocalRestore.Empty -> {
                 publishIfCurrent(epoch, AuthState.Guest)
@@ -90,7 +89,7 @@ class DefaultAuthRepository(
             LocalRestore.Cleared -> return
             is LocalRestore.Ready -> loaded
         }
-        val nav = callApi { api.nav() }
+        val nav = withContext(cookieGuard.epochContext(epoch)) { callApi { api.nav() } }
         when (nav) {
             is AppResult.Failure -> {
                 if (isLoginRequired(nav.error)) {
@@ -433,7 +432,7 @@ class DefaultAuthRepository(
         refreshFlight.run(Unit) { performCookieRefresh() }
 
     private suspend fun performCookieRefresh(): AppResult<Unit> {
-        val epoch = sessionEpoch.get()
+        val epoch = cookieGuard.currentEpoch()
         val previous = _authState.value
         if (previous !is AuthState.LoggedIn) {
             return AppResult.Failure(AppError.LoginRequired)
@@ -441,20 +440,27 @@ class DefaultAuthRepository(
         if (!publishIfCurrent(epoch, AuthState.Refreshing)) {
             return AppResult.Failure(AppError.LoginRequired)
         }
+        return withContext(cookieGuard.epochContext(epoch)) {
+            performBoundCookieRefresh(epoch, previous)
+        }
+    }
+
+    private suspend fun performBoundCookieRefresh(epoch: Long, previous: AuthState): AppResult<Unit> {
         try {
             val refreshed = when (val result = callApi { api.cookieRefresh() }) {
                 is AppResult.Failure -> {
                     if (isLoginRequired(result.error)) {
                         clearSessionIfCurrent(epoch)
-                    } else {
-                        publishIfCurrent(epoch, previous)
+                    } else if (!publishIfCurrent(epoch, previous)) {
+                        rollbackRefreshing(previous)
                     }
                     return result
                 }
 
                 is AppResult.Success -> result.value
             }
-            if (sessionEpoch.get() != epoch) {
+            if (cookieGuard.currentEpoch() != epoch) {
+                rollbackRefreshing(previous)
                 return AppResult.Failure(AppError.LoginRequired)
             }
             val nav = callApi { api.nav() }
@@ -462,13 +468,17 @@ class DefaultAuthRepository(
                 is AppResult.Failure -> {
                     if (isLoginRequired(nav.error)) {
                         clearSessionIfCurrent(epoch)
-                    } else {
-                        publishIfCurrent(epoch, previous)
+                    } else if (!publishIfCurrent(epoch, previous)) {
+                        rollbackRefreshing(previous)
                     }
                     nav
                 }
 
                 is AppResult.Success -> {
+                    if (cookieGuard.currentEpoch() != epoch) {
+                        rollbackRefreshing(previous)
+                        return AppResult.Failure(AppError.LoginRequired)
+                    }
                     val state = nav.value
                     if (!state.isLogin || state.mid <= 0) {
                         clearSessionIfCurrent(epoch)
@@ -486,6 +496,7 @@ class DefaultAuthRepository(
                         if (commitSessionIfCurrent(epoch, merged, state.toAuthState())) {
                             AppResult.Success(Unit)
                         } else {
+                            rollbackRefreshing(previous)
                             AppResult.Failure(AppError.LoginRequired)
                         }
                     }
@@ -493,7 +504,7 @@ class DefaultAuthRepository(
             }
         } catch (cancellation: CancellationException) {
             // leader 中途被取消时回退 Refreshing，接手的等待者按原登录态重新执行刷新链。
-            rollbackRefreshingIfCurrent(epoch, previous)
+            rollbackRefreshing(previous)
             throw cancellation
         }
     }
@@ -656,7 +667,7 @@ class DefaultAuthRepository(
         refreshToken: String?,
         accessToken: String? = null,
     ): AuthResult<AuthSession> {
-        if (sessionEpoch.get() != attempt.epoch) return staleLoginFailure(attempt)
+        if (cookieGuard.currentEpoch() != attempt.epoch) return staleLoginFailure()
         val cookies = cookieStore.readAll()
         if (cookies.isEmpty()) {
             return AuthResult.Failure(
@@ -669,16 +680,16 @@ class DefaultAuthRepository(
         }
         val nav = when (val result = callApi { api.nav() }) {
             is AppResult.Failure -> {
-                if (sessionEpoch.get() != attempt.epoch) return staleLoginFailure(attempt)
+                if (cookieGuard.currentEpoch() != attempt.epoch) return staleLoginFailure()
                 if (isLoginRequired(result.error)) clearSessionIfCurrent(attempt.epoch)
                 return AuthResult.Failure(result.error.toTypedAuthError())
             }
 
             is AppResult.Success -> result.value
         }
-        if (sessionEpoch.get() != attempt.epoch) return staleLoginFailure(attempt)
+        if (cookieGuard.currentEpoch() != attempt.epoch) return staleLoginFailure()
         if (!nav.isLogin || nav.mid <= 0) {
-            if (!clearSessionIfCurrent(attempt.epoch)) staleLoginFailure(attempt)
+            if (!clearSessionIfCurrent(attempt.epoch)) staleLoginFailure()
             return AuthResult.Failure(
                 AuthError.TypedError(
                     kind = AuthErrorKind.SessionInvalid,
@@ -698,7 +709,7 @@ class DefaultAuthRepository(
             cookies = currentCookies,
         )
         if (!commitSessionIfCurrent(attempt.epoch, session, nav.toAuthState())) {
-            return staleLoginFailure(attempt)
+            return staleLoginFailure()
         }
         return AuthResult.Success(
             AuthSession(
@@ -711,7 +722,7 @@ class DefaultAuthRepository(
 
     private fun clearSession() {
         synchronized(authLock) {
-            sessionEpoch.incrementAndGet()
+            cookieGuard.advance()
             sessionManager.logout()
             _authState.value = AuthState.Guest
         }
@@ -719,42 +730,30 @@ class DefaultAuthRepository(
 
     private suspend fun <T> runLoginAttempt(block: suspend (LoginAttempt) -> T): T {
         val attempt = synchronized(authLock) {
-            val id = ++nextLoginAttemptId
-            activeLoginAttempts += id
-            LoginAttempt(id = id, epoch = sessionEpoch.get())
+            val epoch = cookieGuard.advance()
+            val state = _authState.value
+            if (state !is AuthState.LoggedIn && state !is AuthState.Refreshing) {
+                cookieStore.writeAll(emptyList())
+            }
+            LoginAttempt(epoch = epoch)
         }
-        try {
-            return block(attempt)
-        } finally {
-            synchronized(authLock) { activeLoginAttempts -= attempt.id }
+        return withContext(cookieGuard.epochContext(attempt.epoch)) {
+            block(attempt)
         }
     }
 
-    private fun staleLoginFailure(attempt: LoginAttempt): AuthResult.Failure {
-        synchronized(authLock) {
-            if (sessionEpoch.get() != attempt.epoch) {
-                val newerAttemptActive = activeLoginAttempts.any { it > attempt.id }
-                val state = _authState.value
-                val newerSessionActive = state is AuthState.LoggedIn || state is AuthState.Refreshing
-                if (!newerAttemptActive && !newerSessionActive) {
-                    // 陈旧响应可能已经让 CookieJar 写入旧 Cookie；确认没有更新的登录会话后再清掉。
-                    cookieStore.writeAll(emptyList())
-                }
-            }
-        }
-        return AuthResult.Failure(
+    private fun staleLoginFailure(): AuthResult.Failure =
+        AuthResult.Failure(
             AuthError.TypedError(
                 kind = AuthErrorKind.SessionInvalid,
                 error = AppError.LoginRequired,
                 message = "登录态已失效",
             ),
         )
-    }
 
     private fun clearSessionIfCurrent(epoch: Long): Boolean {
         synchronized(authLock) {
-            if (sessionEpoch.get() != epoch) return false
-            sessionEpoch.incrementAndGet()
+            if (!cookieGuard.advanceIfCurrent(epoch)) return false
             sessionManager.logout()
             _authState.value = AuthState.Guest
             return true
@@ -762,23 +761,21 @@ class DefaultAuthRepository(
     }
 
     private fun publishIfCurrent(epoch: Long, state: AuthState): Boolean = synchronized(authLock) {
-        if (sessionEpoch.get() != epoch) return false
+        if (cookieGuard.currentEpoch() != epoch) return false
         _authState.value = state
         true
     }
 
     private fun commitSessionIfCurrent(epoch: Long, session: SessionData, state: AuthState): Boolean =
         synchronized(authLock) {
-            if (sessionEpoch.get() != epoch) return false
+            if (!cookieGuard.advanceIfCurrent(epoch)) return false
             sessionManager.save(session)
             _authState.value = state
-            sessionEpoch.incrementAndGet()
             true
         }
 
-    private fun rollbackRefreshingIfCurrent(epoch: Long, previous: AuthState) {
+    private fun rollbackRefreshing(previous: AuthState) {
         synchronized(authLock) {
-            if (sessionEpoch.get() != epoch) return
             if (_authState.value is AuthState.Refreshing) _authState.value = previous
         }
     }

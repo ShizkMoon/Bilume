@@ -318,6 +318,101 @@ class EncryptedCookieStoreTest {
         assertTrue(awaitUntil { EncryptedCookieStore(file, FakeSecretCipher()).readAll() == updated })
     }
 
+    @Test
+    fun clearWithPersistentDeleteFailureOverwritesCiphertextWithTombstoneForNewInstances() {
+        val file = newFile()
+        val store = EncryptedCookieStore(
+            file = file,
+            cipher = FakeSecretCipher(),
+            writeDebounceMs = 60_000L,
+            deleteFile = { false },
+        )
+        store.writeAll(sampleCookies)
+
+        store.clear()
+
+        assertTrue(file.exists())
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+        val restarted = EncryptedCookieStore(
+            file = file,
+            cipher = FakeSecretCipher(),
+            writeDebounceMs = 60_000L,
+            deleteFile = { false },
+        )
+        assertEquals(emptyList<StoredCookie>(), restarted.readAll())
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("SESSDATA"))
+    }
+
+    @Test
+    fun decryptFailureWithDeleteFailureCannotResurrectAfterCipherRecovery() {
+        val file = newFile()
+        EncryptedCookieStore(file, FakeSecretCipher()).writeAll(sampleCookies)
+        val broken = FakeSecretCipher().apply { failDecrypt = true }
+        val store = EncryptedCookieStore(
+            file = file,
+            cipher = broken,
+            writeDebounceMs = 60_000L,
+            deleteFile = { false },
+        )
+
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+
+        val recovered = EncryptedCookieStore(
+            file = file,
+            cipher = FakeSecretCipher(),
+            writeDebounceMs = 60_000L,
+            deleteFile = { false },
+        )
+        assertEquals(emptyList<StoredCookie>(), recovered.readAll())
+    }
+
+    @Test
+    fun decryptFailureWithDeleteAndOverwriteFailureKeepsInvalidationMarkerAcrossRestart() {
+        val file = newFile()
+        EncryptedCookieStore(file, FakeSecretCipher()).writeAll(sampleCookies)
+        val broken = FakeSecretCipher().apply {
+            failDecrypt = true
+            failEncrypt = true
+        }
+        val store = EncryptedCookieStore(
+            file = file,
+            cipher = broken,
+            writeDebounceMs = 60_000L,
+            deleteFile = { false },
+        )
+
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+
+        val recovered = EncryptedCookieStore(
+            file = file,
+            cipher = FakeSecretCipher(),
+            writeDebounceMs = 60_000L,
+            deleteFile = { false },
+        )
+        assertEquals(emptyList<StoredCookie>(), recovered.readAll())
+    }
+
+    @Test
+    fun failedDecryptDuringLoadSchedulesRetryUntilDeleteSucceeds() {
+        val file = newFile()
+        EncryptedCookieStore(file, FakeSecretCipher()).writeAll(sampleCookies)
+        deleteFails = true
+        val broken = FakeSecretCipher().apply { failDecrypt = true }
+        val store = EncryptedCookieStore(
+            file = file,
+            cipher = broken,
+            writeDebounceMs = 40L,
+            deleteFile = { target -> !deleteFails && target.delete() },
+        )
+
+        assertEquals(emptyList<StoredCookie>(), store.readAll())
+        assertTrue(file.exists())
+
+        deleteFails = false
+        assertTrue(awaitUntil { !file.exists() })
+        assertEquals(emptyList<StoredCookie>(), EncryptedCookieStore(file, FakeSecretCipher()).readAll())
+    }
+
     private var deleteFails: Boolean = false
 
     private fun awaitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean): Boolean {

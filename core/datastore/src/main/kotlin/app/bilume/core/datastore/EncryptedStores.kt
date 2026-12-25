@@ -169,10 +169,20 @@ class EncryptedCookieStore(
     private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true
-        val bytes = blobStore.read() ?: return
+        val bytes = blobStore.read()
+        if (bytes == null) {
+            if (blobStore.hasResidue()) {
+                dirty = true
+                scheduleLocked()
+            }
+            return
+        }
         val decoded = CookieSnapshotCodec.decode(bytes.toString(Charsets.UTF_8))
         if (decoded == null) {
-            blobStore.clear()
+            if (!blobStore.clear()) {
+                dirty = true
+                scheduleLocked()
+            }
             cache = emptyList()
         } else {
             cache = decoded

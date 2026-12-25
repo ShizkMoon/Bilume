@@ -20,6 +20,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
 import io.ktor.http.parameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
@@ -98,13 +99,17 @@ class ApiClient(
         url: String,
         params: List<Pair<String, String>> = emptyList(),
         headers: Map<String, String> = emptyMap(),
-    ): AppResult<RawResponse> = execute(retryable = true) {
-        httpClient.request {
-            method = HttpMethod.Get
-            url(url)
-            params.forEach { (key, value) -> parameter(key, value) }
-            mergedHeaders(headers, includeOrigin = false).forEach { (key, value) -> header(key, value) }
-        }.toRawResponse()
+    ): AppResult<RawResponse> {
+        val authEpoch = currentCoroutineContext()[AuthCookieGuard.EpochElement]?.epoch
+        return execute(retryable = true) {
+            httpClient.request {
+                method = HttpMethod.Get
+                url(url)
+                params.forEach { (key, value) -> parameter(key, value) }
+                mergedHeaders(headers, includeOrigin = false).forEach { (key, value) -> header(key, value) }
+                if (authEpoch != null) header(AUTH_EPOCH_HEADER, authEpoch.toString())
+            }.toRawResponse()
+        }
     }
 
     suspend fun postForm(
@@ -113,16 +118,20 @@ class ApiClient(
         query: List<Pair<String, String>> = emptyList(),
         headers: Map<String, String> = emptyMap(),
         includeOrigin: Boolean = true,
-    ): AppResult<RawResponse> = execute(retryable = false) {
-        httpClient.submitForm(
-            url = url,
-            formParameters = parameters {
-                form.forEach { (key, value) -> append(key, value) }
-            },
-        ) {
-            query.forEach { (key, value) -> parameter(key, value) }
-            mergedHeaders(headers, includeOrigin = includeOrigin).forEach { (key, value) -> header(key, value) }
-        }.toRawResponse()
+    ): AppResult<RawResponse> {
+        val authEpoch = currentCoroutineContext()[AuthCookieGuard.EpochElement]?.epoch
+        return execute(retryable = false) {
+            httpClient.submitForm(
+                url = url,
+                formParameters = parameters {
+                    form.forEach { (key, value) -> append(key, value) }
+                },
+            ) {
+                query.forEach { (key, value) -> parameter(key, value) }
+                mergedHeaders(headers, includeOrigin = includeOrigin).forEach { (key, value) -> header(key, value) }
+                if (authEpoch != null) header(AUTH_EPOCH_HEADER, authEpoch.toString())
+            }.toRawResponse()
+        }
     }
 
     /** JSON POST，用于动态点赞等要求 JSON 请求体的写端点；写操作不自动重试。 */
@@ -132,15 +141,19 @@ class ApiClient(
         query: List<Pair<String, String>> = emptyList(),
         headers: Map<String, String> = emptyMap(),
         includeOrigin: Boolean = true,
-    ): AppResult<RawResponse> = execute(retryable = false) {
-        httpClient.request {
-            method = HttpMethod.Post
-            url(url)
-            query.forEach { (key, value) -> parameter(key, value) }
-            mergedHeaders(headers, includeOrigin = includeOrigin).forEach { (key, value) -> header(key, value) }
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }.toRawResponse()
+    ): AppResult<RawResponse> {
+        val authEpoch = currentCoroutineContext()[AuthCookieGuard.EpochElement]?.epoch
+        return execute(retryable = false) {
+            httpClient.request {
+                method = HttpMethod.Post
+                url(url)
+                query.forEach { (key, value) -> parameter(key, value) }
+                mergedHeaders(headers, includeOrigin = includeOrigin).forEach { (key, value) -> header(key, value) }
+                if (authEpoch != null) header(AUTH_EPOCH_HEADER, authEpoch.toString())
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }.toRawResponse()
+        }
     }
 
     private suspend fun execute(
@@ -312,6 +325,7 @@ object ApiClientFactory {
         connectionPool: ConnectionPool? = null,
     ): OkHttpClient {
         val builder = resources?.okHttpClientBuilder() ?: OkHttpClient.Builder()
+        (cookieJar as? BiliCookieJar)?.let { builder.addInterceptor(AuthCookieEpochInterceptor(it)) }
         dns?.let { builder.dns(it) }
         dispatcher?.let { builder.dispatcher(it) }
         connectionPool?.let { builder.connectionPool(it) }

@@ -105,8 +105,8 @@ class KeystoreAesGcmCipher(
 /**
  * 单文件加密存储：同步、线程安全、原子替换写入。
  *
- * 读取时解密失败视为数据损坏，删除文件并返回 null（调用方降级为空）；写入失败返回 false，
- * 由调用方保留内存状态，不抛出异常。
+ * 读取时解密失败视为数据损坏，立即用加密 tombstone 覆盖（删除失败时仍覆盖旧密文），
+ * 并返回 null（调用方降级为空）；写入失败返回 false，由调用方保留内存状态，不抛出异常。
  */
 internal class EncryptedBlobStore(
     private val file: File,
@@ -114,20 +114,60 @@ internal class EncryptedBlobStore(
     private val deleteFile: (File) -> Boolean = { it.delete() },
 ) {
     private val lock = Any()
+    private val invalidMarker = File(file.parentFile, "${file.name}.invalid")
 
     fun read(): ByteArray? = synchronized(lock) {
+        if (isInvalidatedLocked()) {
+            clearLocked()
+            return null
+        }
         if (!file.exists()) return null
-        try {
+        val plaintext = try {
             cipher.decrypt(file.readBytes())
         } catch (_: Exception) {
-            deleteQuietly(file)
-            null
+            // 删除可能失败，必须立即用加密 tombstone 覆盖旧密文，避免密钥恢复后跨进程复活。
+            clearLocked()
+            return null
         }
+        if (plaintext.contentEquals(TOMBSTONE)) return null
+        return plaintext
     }
 
     fun write(plaintext: ByteArray): Boolean = synchronized(lock) {
+        val written = writeBlobLocked(plaintext)
+        if (written && !deactivateMarkerLocked()) return false
+        return written
+    }
+
+    /**
+     * 清理持久化内容。返回 false 表示旧文件未被真正删除，调用方需要保留 dirty 并稍后重试；
+     * 即使删除失败，也会尽力写入加密 tombstone 或持久失效标记，保证新实例读不到旧密文。
+     */
+    fun clear(): Boolean = synchronized(lock) {
+        clearLocked()
+    }
+
+    /** 文件或失效标记仍未清理，调用方可据此保留 dirty 并重试。 */
+    fun hasResidue(): Boolean = synchronized(lock) {
+        file.exists() || invalidMarker.exists()
+    }
+
+    private fun clearLocked(): Boolean {
+        deleteQuietly(File(file.parentFile, "${file.name}.tmp"))
+        if (deleteQuietly(file)) {
+            return deactivateMarkerLocked()
+        }
+        if (writeBlobLocked(TOMBSTONE)) {
+            deactivateMarkerLocked()
+            return false
+        }
+        writeInvalidMarkerLocked()
+        return false
+    }
+
+    private fun writeBlobLocked(plaintext: ByteArray): Boolean {
         val temp = File(file.parentFile, "${file.name}.tmp")
-        try {
+        return try {
             val encrypted = cipher.encrypt(plaintext)
             val parent = file.parentFile
             if (parent != null && !parent.exists()) {
@@ -155,16 +195,58 @@ internal class EncryptedBlobStore(
         }
     }
 
-    fun clear(): Boolean = synchronized(lock) {
-        deleteQuietly(File(file.parentFile, "${file.name}.tmp"))
-        deleteQuietly(file)
-        !file.exists()
+    private fun isInvalidatedLocked(): Boolean = try {
+        if (!invalidMarker.exists()) return false
+        val marker = invalidMarker.readText(Charsets.UTF_8)
+        marker == INVALID_MARKER
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun writeInvalidMarkerLocked(): Boolean = writeMarkerLocked(INVALID_MARKER)
+
+    private fun writeMarkerLocked(content: String): Boolean {
+        val temp = File(invalidMarker.parentFile, "${invalidMarker.name}.tmp")
+        return try {
+            val parent = invalidMarker.parentFile
+            if (parent != null && !parent.exists()) parent.mkdirs()
+            FileOutputStream(temp).use { output ->
+                output.write(content.toByteArray(Charsets.UTF_8))
+                output.flush()
+                output.fd.sync()
+            }
+            try {
+                Files.move(
+                    temp.toPath(),
+                    invalidMarker.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Exception) {
+                Files.move(temp.toPath(), invalidMarker.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            true
+        } catch (_: Exception) {
+            deleteQuietly(temp)
+            false
+        }
+    }
+
+    private fun deactivateMarkerLocked(): Boolean {
+        if (!invalidMarker.exists()) return true
+        if (deleteQuietly(invalidMarker)) return true
+        return writeMarkerLocked(LIVE_MARKER)
     }
 
     private fun deleteQuietly(target: File): Boolean = try {
         if (target.exists()) deleteFile(target) else true
     } catch (_: Exception) {
-        // 清理失败不覆盖主流程；调用方保留 dirty 并在稍后重试。
         false
+    }
+
+    private companion object {
+        val TOMBSTONE = byteArrayOf(0)
+        const val INVALID_MARKER = "invalid"
+        const val LIVE_MARKER = "live"
     }
 }

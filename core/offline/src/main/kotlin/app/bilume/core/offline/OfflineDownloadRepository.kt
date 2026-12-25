@@ -58,6 +58,13 @@ class OfflineDownloadRepository(
     private val mutex = Mutex()
     private val metadata = LinkedHashMap<String, DownloadMetadata>()
     private val samples = HashMap<String, ProgressSample>()
+    private val pendingAdds = HashMap<String, PendingAdd>()
+    private var nextPendingToken = 0L
+
+    private data class PendingAdd(
+        val token: Long,
+        val expired: Boolean = false,
+    )
 
     @Volatile
     private var initialized = false
@@ -261,6 +268,7 @@ class OfflineDownloadRepository(
                     )
                 }
                 // 首事件可能早于/丢失于监听；add 成功立即用后端索引同步，避免轮询器永久挂起。
+                markPendingAddLocked(id)
                 applyBackendState()
                 EnqueueOutcome.Enqueued
             }
@@ -295,6 +303,7 @@ class OfflineDownloadRepository(
                     backend.remove(id)
                     awaitRemoved(id)
                     backend.add(DownloadTransferRequest(id, meta.requestUri, meta.mimeType))
+                    markPendingAddLocked(id)
                     applyBackendState()
                     AppResult.Success(Unit)
                 } catch (cancellation: CancellationException) {
@@ -331,6 +340,7 @@ class OfflineDownloadRepository(
                     )
                 }
                 metadata.remove(id)
+                pendingAdds.remove(id)
                 meta?.let(::cleanupManifest)
                 applyBackendState()
                 AppResult.Success(Unit)
@@ -438,6 +448,28 @@ class OfflineDownloadRepository(
         }
     }
 
+    /**
+     * 记录刚提交给后端、尚未被 DownloadService 索引的 id。
+     *
+     * Media3 的 add 经 Intent 异步落到 DownloadManager，立即读取快照可能暂时缺少该 id；
+     * 宽限期内展示 Queued，收到索引事件后转入真实状态，超时仍未确认才标记 Failed。
+     */
+    private fun markPendingAddLocked(id: String) {
+        val token = ++nextPendingToken
+        pendingAdds[id] = PendingAdd(token = token)
+        scope.launch {
+            delay(ADD_CONFIRM_TIMEOUT_MS)
+            withContext(dispatcher) {
+                mutex.withLock {
+                    val current = pendingAdds[id] ?: return@withLock
+                    if (current.token != token || current.expired) return@withLock
+                    pendingAdds[id] = current.copy(expired = true)
+                    applyBackendState()
+                }
+            }
+        }
+    }
+
     private suspend fun applyBackendState(): Boolean {
         val snapshot = try {
             backend.snapshot()
@@ -451,6 +483,7 @@ class OfflineDownloadRepository(
         val downloadsById = snapshot.downloads.associateBy { it.id }
         val records = ArrayList<DownloadRecord>()
         for (download in snapshot.downloads) {
+            pendingAdds.remove(download.id)
             if (download.state == Download.STATE_REMOVING) continue
             val meta = metadata[download.id] ?: continue
             val status = mapStatus(download)
@@ -497,6 +530,36 @@ class OfflineDownloadRepository(
         }
         for (meta in metadata.values) {
             if (downloadsById.containsKey(meta.id)) continue
+            val pending = pendingAdds[meta.id]
+            if (pending != null && !pending.expired) {
+                records.add(
+                    DownloadRecord(
+                        id = meta.id,
+                        bvid = meta.bvid,
+                        cid = meta.cid,
+                        qn = meta.qn,
+                        title = meta.title,
+                        coverUrl = meta.coverUrl,
+                        upName = meta.upName,
+                        page = meta.page,
+                        pageTitle = meta.pageTitle,
+                        durationMs = meta.durationMs,
+                        estimatedBytes = meta.estimatedBytes,
+                        downloadedBytes = 0L,
+                        totalBytes = meta.estimatedBytes,
+                        status = DownloadStatus.Queued,
+                        errorMessage = null,
+                        speedBytesPerSec = 0L,
+                        requestUri = meta.requestUri,
+                        mimeType = meta.mimeType,
+                        manifestPath = meta.manifestPath,
+                        createdAtMs = meta.createdAtMs,
+                        updatedAtMs = now,
+                    ),
+                )
+                continue
+            }
+            pendingAdds.remove(meta.id)
             records.add(
                 DownloadRecord(
                     id = meta.id,
@@ -624,6 +687,7 @@ class OfflineDownloadRepository(
         const val MIN_SPEED_INTERVAL_MS: Long = 200L
         const val REMOVE_WAIT_MS: Long = 3000L
         const val REMOVE_POLL_MS: Long = 80L
+        const val ADD_CONFIRM_TIMEOUT_MS: Long = 10_000L
 
         fun downloadId(bvid: String, cid: Long, qn: Int): String = "${bvid}_${cid}_${qn}"
 

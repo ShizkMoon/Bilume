@@ -83,6 +83,7 @@ internal class FakeBiliApi : BiliApi {
     var captchaResult: AppResult<CaptchaInfo> = notConfigured("captcha")
     var geetestClientConfigResult: AppResult<GeetestClientConfig> = notConfigured("geetestClientConfig")
     var passwordKeyResult: AppResult<PasswordKey> = notConfigured("passwordKey")
+    var passwordKeyHandler: (suspend () -> AppResult<PasswordKey>)? = null
     var passwordLoginHandler: suspend (PasswordLoginCall) -> AppResult<LoginResult> = {
         notConfigured("passwordLogin")
     }
@@ -162,7 +163,7 @@ internal class FakeBiliApi : BiliApi {
 
     override suspend fun passwordKey(): AppResult<PasswordKey> {
         passwordKeyCalls++
-        return passwordKeyResult
+        return passwordKeyHandler?.invoke() ?: passwordKeyResult
     }
 
     override suspend fun passwordLogin(

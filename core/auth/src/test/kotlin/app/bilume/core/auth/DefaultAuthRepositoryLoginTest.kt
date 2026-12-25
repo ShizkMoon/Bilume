@@ -370,9 +370,13 @@ class DefaultAuthRepositoryLoginTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         harness.api.appPasswordLoginHandler = {
+            val requestEpoch = harness.cookieJar.authGuard.capture()
             started.complete(Unit)
             release.await()
-            harness.cookieStore.writeAll(listOf(sessionCookie(value = "stale-password")))
+            harness.cookieJar.putCookies(
+                listOf(sessionCookie(value = "stale-password")),
+                requestEpoch,
+            )
             AppResult.Success(LoginResult(status = 0, refreshToken = "stale-refresh"))
         }
         harness.api.navHandler = { AppResult.Success(sampleNav) }
@@ -396,9 +400,13 @@ class DefaultAuthRepositoryLoginTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         harness.api.smsLoginHandler = {
+            val requestEpoch = harness.cookieJar.authGuard.capture()
             started.complete(Unit)
             release.await()
-            harness.cookieStore.writeAll(listOf(sessionCookie(value = "stale-sms")))
+            harness.cookieJar.putCookies(
+                listOf(sessionCookie(value = "stale-sms")),
+                requestEpoch,
+            )
             AppResult.Success(LoginResult(status = 0, refreshToken = "stale-sms-refresh"))
         }
         harness.api.navHandler = { AppResult.Success(sampleNav) }
@@ -428,9 +436,13 @@ class DefaultAuthRepositoryLoginTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         harness.api.exchangeCookieHandler = {
+            val requestEpoch = harness.cookieJar.authGuard.capture()
             started.complete(Unit)
             release.await()
-            harness.cookieStore.writeAll(listOf(sessionCookie(value = "stale-exchange")))
+            harness.cookieJar.putCookies(
+                listOf(sessionCookie(value = "stale-exchange")),
+                requestEpoch,
+            )
             AppResult.Success(Unit)
         }
         harness.api.navHandler = { AppResult.Success(sampleNav) }

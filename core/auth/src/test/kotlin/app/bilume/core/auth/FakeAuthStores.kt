@@ -3,6 +3,8 @@ package app.bilume.core.auth
 import app.bilume.core.datastore.SessionData
 import app.bilume.core.datastore.SessionManager
 import app.bilume.core.datastore.SessionStore
+import app.bilume.core.network.AuthCookieGuard
+import app.bilume.core.network.BiliCookieJar
 import app.bilume.core.network.CaptchaInfo
 import app.bilume.core.network.CookieStore
 import app.bilume.core.network.StoredCookie
@@ -90,6 +92,8 @@ internal class AuthHarness(
     val api = FakeBiliApi()
     val sessionStore = FakeSessionStore(session)
     val cookieStore = FakeCookieStore(cookies)
+    val cookieGuard = AuthCookieGuard()
+    val cookieJar = BiliCookieJar(cookieStore, authGuard = cookieGuard)
     val sessionManager = SessionManager(sessionStore, cookieStore)
     val solver = FakeGeetestSolver(solverResult)
     val repository = DefaultAuthRepository(
@@ -97,6 +101,7 @@ internal class AuthHarness(
         sessionManager = sessionManager,
         cookieStore = cookieStore,
         geetestSolver = solver,
+        cookieGuard = cookieGuard,
     )
 }
 

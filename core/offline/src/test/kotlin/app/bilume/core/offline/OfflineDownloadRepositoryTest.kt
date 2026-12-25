@@ -140,6 +140,72 @@ class OfflineDownloadRepositoryTest {
         }
 
     @Test
+    fun `enqueue keeps pending queued while backend index lags then applies confirmation event`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val repository = repository(dispatcher = dispatcher, clockMs = { now + testScheduler.currentTime })
+            backend.deferAdd = true
+
+            assertEquals(EnqueueOutcome.Enqueued, repository.enqueue(downloadRequest()))
+            val id = backend.added.single().id
+            val pending = repository.state.value.records.single()
+            assertEquals(id, pending.id)
+            assertEquals(DownloadStatus.Queued, pending.status)
+            assertNull(pending.errorMessage)
+
+            backend.confirmDeferredAdd(id, state = Download.STATE_DOWNLOADING)
+            runCurrent()
+            val confirmed = repository.state.value.records.single()
+            assertEquals(DownloadStatus.Downloading, confirmed.status)
+            assertNull(confirmed.errorMessage)
+
+            advanceTimeBy(OfflineDownloadRepository.ADD_CONFIRM_TIMEOUT_MS + 1L)
+            runCurrent()
+            assertEquals(DownloadStatus.Downloading, repository.state.value.records.single().status)
+            scope.cancel()
+        }
+
+    @Test
+    fun `deferred add without confirmation fails only after grace timeout`() = runTest(UnconfinedTestDispatcher()) {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repository = repository(dispatcher = dispatcher, clockMs = { now + testScheduler.currentTime })
+        backend.deferAdd = true
+
+        assertEquals(EnqueueOutcome.Enqueued, repository.enqueue(downloadRequest()))
+        assertEquals(DownloadStatus.Queued, repository.state.value.records.single().status)
+
+        advanceTimeBy(OfflineDownloadRepository.ADD_CONFIRM_TIMEOUT_MS - 1L)
+        runCurrent()
+        assertEquals(DownloadStatus.Queued, repository.state.value.records.single().status)
+
+        advanceTimeBy(2L)
+        runCurrent()
+        val failed = repository.state.value.records.single()
+        assertEquals(DownloadStatus.Failed, failed.status)
+        assertTrue(failed.errorMessage.orEmpty().contains("离线文件信息已失效"))
+        scope.cancel()
+    }
+
+    @Test
+    fun `deferred add confirmed as backend failure uses failure reason instead of missing metadata`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val repository = repository(dispatcher = dispatcher, clockMs = { now + testScheduler.currentTime })
+            backend.deferAdd = true
+
+            assertEquals(EnqueueOutcome.Enqueued, repository.enqueue(downloadRequest()))
+            val id = backend.added.single().id
+            assertEquals(DownloadStatus.Queued, repository.state.value.records.single().status)
+
+            backend.confirmDeferredAdd(id, state = Download.STATE_FAILED, failureReason = 2)
+            runCurrent()
+            val failed = repository.state.value.records.single()
+            assertEquals(DownloadStatus.Failed, failed.status)
+            assertEquals("存储空间不足，请清理空间后重试", failed.errorMessage)
+            scope.cancel()
+        }
+
+    @Test
     fun `download backend event is delivered to a delayed subscriber`() =
         runTest(UnconfinedTestDispatcher()) {
             val events = downloadBackendEventFlow()
@@ -561,6 +627,7 @@ private class FakeDownloadBackend : DownloadBackend {
     var removeKeepsRemoving: Boolean = false
     var snapshotCount: Int = 0
     var emitEvents: Boolean = true
+    var deferAdd: Boolean = false
 
     override suspend fun initialize() {
         initializeCount++
@@ -581,11 +648,30 @@ private class FakeDownloadBackend : DownloadBackend {
 
     override suspend fun add(request: DownloadTransferRequest) {
         added += request
+        if (deferAdd) return
         downloads[request.id] = BackendDownload(
             id = request.id,
             state = Download.STATE_QUEUED,
             stopReason = Download.STOP_REASON_NONE,
             failureReason = Download.FAILURE_REASON_NONE,
+            downloadedBytes = 0L,
+            contentLength = 0L,
+            percent = 0f,
+            updateTimeMs = 0L,
+        )
+        emitEvent()
+    }
+
+    fun confirmDeferredAdd(
+        id: String,
+        state: Int = Download.STATE_QUEUED,
+        failureReason: Int = Download.FAILURE_REASON_NONE,
+    ) {
+        downloads[id] = BackendDownload(
+            id = id,
+            state = state,
+            stopReason = Download.STOP_REASON_NONE,
+            failureReason = failureReason,
             downloadedBytes = 0L,
             contentLength = 0L,
             percent = 0f,

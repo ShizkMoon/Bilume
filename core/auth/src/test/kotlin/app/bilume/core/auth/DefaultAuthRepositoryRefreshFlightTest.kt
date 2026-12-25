@@ -6,6 +6,7 @@ import app.bilume.core.network.CookieRefreshInfo
 import app.bilume.core.network.CookieRefreshResult
 import app.bilume.core.network.LoginResult
 import app.bilume.core.network.PasswordKey
+import app.bilume.core.network.ProtocolConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -13,9 +14,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import okhttp3.Cookie
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -207,7 +212,8 @@ class DefaultAuthRepositoryRefreshFlightTest {
         api.navHandler = { AppResult.Success(navQueue.removeFirst()) }
         api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
         api.appPasswordLoginHandler = {
-            cookieStore.writeAll(listOf(sessionCookie(value = "b-cookie")))
+            val requestEpoch = cookieJar.authGuard.capture()
+            assertTrue(cookieJar.putCookies(listOf(sessionCookie(value = "b-cookie")), requestEpoch))
             AppResult.Success(LoginResult(status = 0, refreshToken = "b-refresh", accessToken = "b-access"))
         }
         val started = CompletableDeferred<Unit>()
@@ -215,6 +221,21 @@ class DefaultAuthRepositoryRefreshFlightTest {
         api.cookieRefreshHandler = {
             started.complete(Unit)
             release.await()
+            // 模拟旧 refresh 响应通过 OkHttp CookieJar 写回 Set-Cookie；epoch 已失效时必须被拒绝。
+            val requestEpoch = cookieJar.authGuard.sendingEpoch()
+            cookieJar.withRequestEpoch(requestEpoch) {
+                cookieJar.saveFromResponse(
+                    "https://api.bilibili.com/x".toHttpUrl(),
+                    listOf(
+                        Cookie.Builder()
+                            .name("SESSDATA")
+                            .value("stale-refresh-cookie")
+                            .domain(ProtocolConfig.COOKIE_DOMAIN)
+                            .path("/")
+                            .build(),
+                    ),
+                )
+            }
             refreshResult
         }
         return started to release
@@ -244,6 +265,7 @@ class DefaultAuthRepositoryRefreshFlightTest {
             )
             assertEquals(2002L, sessionStore.stored?.mid)
             assertEquals("b-cookie", cookieStore.cookies.singleOrNull()?.value)
+            assertEquals("b-cookie", cookieJar.cookieValue("SESSDATA"))
             assertEquals(beforeNavCalls + 1, api.navCalls)
         }
 
@@ -257,6 +279,168 @@ class DefaultAuthRepositoryRefreshFlightTest {
     fun `login B invalidates in-flight refresh A failure rollback and keeps B`() = runTest {
         val harness = AuthHarness(session = storedSession(uname = "A用户"), cookies = listOf(sessionCookie()))
         harness.assertLoginBRacingRefresh(AppResult.Failure(AppError.Timeout))
+    }
+
+    @Test
+    fun `stale login A response during active login B is rejected when B fails`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        harness.repository.logout()
+        harness.api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
+        val aStarted = CompletableDeferred<Unit>()
+        val aRelease = CompletableDeferred<Unit>()
+        val bStarted = CompletableDeferred<Unit>()
+        val bRelease = CompletableDeferred<Unit>()
+        var attempts = 0
+        harness.api.appPasswordLoginHandler = {
+            attempts++
+            if (attempts == 1) {
+                aStarted.complete(Unit)
+                aRelease.await()
+                val requestEpoch = harness.cookieGuard.sendingEpoch()
+                assertFalse(
+                    harness.cookieJar.putCookies(
+                        listOf(sessionCookie(value = "stale-a")),
+                        requestEpoch,
+                    ),
+                )
+                AppResult.Success(LoginResult(status = 0, refreshToken = "a-refresh"))
+            } else {
+                bStarted.complete(Unit)
+                bRelease.await()
+                AppResult.Failure(AppError.NetworkUnavailable)
+            }
+        }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+
+        val a = async { harness.repository.loginByPassword("a", "pw-a") }
+        aStarted.await()
+        val b = async { harness.repository.loginByPassword("b", "pw-b") }
+        bStarted.await()
+
+        aRelease.complete(Unit)
+        assertIs<AuthResult.Failure>(a.await())
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+        assertTrue(harness.cookieJar.all().isEmpty())
+
+        bRelease.complete(Unit)
+        assertIs<AuthResult.Failure>(b.await())
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+        assertTrue(harness.cookieJar.all().isEmpty())
+        assertEquals(0, harness.api.navCalls)
+    }
+
+    @Test
+    fun `stale login A response after login B succeeds cannot overwrite B cookie`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        harness.repository.logout()
+        harness.api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
+        val aStarted = CompletableDeferred<Unit>()
+        val aRelease = CompletableDeferred<Unit>()
+        var attempts = 0
+        harness.api.appPasswordLoginHandler = {
+            attempts++
+            if (attempts == 1) {
+                aStarted.complete(Unit)
+                aRelease.await()
+                val requestEpoch = harness.cookieGuard.sendingEpoch()
+                harness.cookieJar.withRequestEpoch(requestEpoch) {
+                    harness.cookieJar.saveFromResponse(
+                        "https://api.bilibili.com/x".toHttpUrl(),
+                        listOf(
+                            Cookie.Builder()
+                                .name("SESSDATA")
+                                .value("stale-a-cookie")
+                                .domain(ProtocolConfig.COOKIE_DOMAIN)
+                                .path("/")
+                                .build(),
+                        ),
+                    )
+                }
+                AppResult.Success(LoginResult(status = 0, refreshToken = "a-refresh"))
+            } else {
+                val requestEpoch = harness.cookieJar.authGuard.capture()
+                assertTrue(harness.cookieJar.putCookies(listOf(sessionCookie(value = "b-cookie")), requestEpoch))
+                AppResult.Success(LoginResult(status = 0, refreshToken = "b-refresh"))
+            }
+        }
+        harness.api.navHandler = {
+            AppResult.Success(sampleNav.copy(mid = 2002L, uname = "B用户", face = "https://i0.hdslb.com/b.png"))
+        }
+
+        val a = async { harness.repository.loginByPassword("a", "pw-a") }
+        aStarted.await()
+        val b = harness.repository.loginByPassword("b", "pw-b")
+        assertIs<AuthResult.Success<AuthSession>>(b)
+
+        aRelease.complete(Unit)
+        assertIs<AuthResult.Failure>(a.await())
+        assertEquals(AuthState.LoggedIn(2002L, "B用户", "https://i0.hdslb.com/b.png"), harness.repository.authState.value)
+        assertEquals(2002L, harness.sessionStore.stored?.mid)
+        assertEquals("b-cookie", harness.cookieStore.cookies.singleOrNull()?.value)
+        assertEquals("b-cookie", harness.cookieJar.cookieValue("SESSDATA"))
+        assertEquals(1, harness.api.navCalls)
+    }
+
+    @Test
+    fun `login A request sent after newer B fails still carries A epoch and cannot write`() = runTest {
+        val harness = AuthHarness(session = null, cookies = emptyList())
+        harness.repository.logout()
+        val aStarted = CompletableDeferred<Unit>()
+        val aRelease = CompletableDeferred<Unit>()
+        var keyCalls = 0
+        harness.api.passwordKeyHandler = {
+            keyCalls++
+            if (keyCalls == 1) {
+                aStarted.complete(Unit)
+                aRelease.await()
+            }
+            AppResult.Success(PasswordKey("h", "k"))
+        }
+        harness.api.appPasswordLoginHandler = { call ->
+            if (call.username == "a") {
+                val requestEpoch = harness.cookieGuard.sendingEpoch()
+                assertFalse(
+                    harness.cookieJar.putCookies(
+                        listOf(sessionCookie(value = "stale-a")),
+                        requestEpoch,
+                    ),
+                )
+                harness.cookieJar.withRequestEpoch(requestEpoch) {
+                    harness.cookieJar.saveFromResponse(
+                        "https://api.bilibili.com/x".toHttpUrl(),
+                        listOf(
+                            Cookie.Builder()
+                                .name("SESSDATA")
+                                .value("stale-a-cookie")
+                                .domain(ProtocolConfig.COOKIE_DOMAIN)
+                                .path("/")
+                                .build(),
+                        ),
+                    )
+                }
+                AppResult.Success(LoginResult(status = 0, refreshToken = "a-refresh"))
+            } else {
+                AppResult.Failure(AppError.NetworkUnavailable)
+            }
+        }
+        harness.api.navHandler = { AppResult.Success(sampleNav) }
+
+        val a = async { harness.repository.loginByPassword("a", "pw-a", geetest = sampleGeetest) }
+        aStarted.await()
+        val b = harness.repository.loginByPassword("b", "pw-b", geetest = sampleGeetest)
+        assertIs<AuthResult.Failure>(b)
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+
+        aRelease.complete(Unit)
+        assertIs<AuthResult.Failure>(a.await())
+        assertEquals(AuthState.Guest, harness.repository.authState.value)
+        assertNull(harness.sessionStore.stored)
+        assertTrue(harness.cookieStore.cookies.isEmpty())
+        assertTrue(harness.cookieJar.all().isEmpty())
+        assertEquals(0, harness.api.navCalls)
     }
 
 }

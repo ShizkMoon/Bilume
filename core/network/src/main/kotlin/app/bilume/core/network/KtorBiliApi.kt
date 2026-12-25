@@ -61,36 +61,29 @@ class KtorBiliApi(
         }
     }
 
-    override suspend fun fingerSpi(): AppResult<BuvidPair> = getPayload(
-        path = ProtocolConfig.Paths.FINGER_SPI,
-    ) { payload ->
-        val data = payload ?: error("finger/spi 缺少 data")
-        val buvid3 = data.string("b_3")
-        val buvid4 = data.string("b_4")
-        if (buvid3.isNotBlank()) {
-            cookieJar.putCookie(
-                StoredCookie(
-                    name = "buvid3",
-                    value = buvid3,
-                    domain = ProtocolConfig.COOKIE_DOMAIN,
-                    path = "/",
-                ),
-            )
+    override suspend fun fingerSpi(): AppResult<BuvidPair> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        return getPayload(
+            path = ProtocolConfig.Paths.FINGER_SPI,
+        ) { payload ->
+            val data = payload ?: error("finger/spi 缺少 data")
+            val buvid3 = data.string("b_3")
+            val buvid4 = data.string("b_4")
+            val issued = buildList {
+                if (buvid3.isNotBlank()) {
+                    add(StoredCookie(name = "buvid3", value = buvid3, domain = ProtocolConfig.COOKIE_DOMAIN, path = "/"))
+                }
+                if (buvid4.isNotBlank()) {
+                    add(StoredCookie(name = "buvid4", value = buvid4, domain = ProtocolConfig.COOKIE_DOMAIN, path = "/"))
+                }
+            }
+            cookieJar.putCookies(issued, requestEpoch)
+            BuvidPair(buvid3 = buvid3, buvid4 = buvid4)
         }
-        if (buvid4.isNotBlank()) {
-            cookieJar.putCookie(
-                StoredCookie(
-                    name = "buvid4",
-                    value = buvid4,
-                    domain = ProtocolConfig.COOKIE_DOMAIN,
-                    path = "/",
-                ),
-            )
-        }
-        BuvidPair(buvid3 = buvid3, buvid4 = buvid4)
     }
 
     override suspend fun genWebTicket(csrf: String?): AppResult<BiliTicketResult> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
         val ts = clockSeconds()
         val query = BiliTicket.params(ts, csrf.orEmpty()).map { it.key to it.value }
         val result = postFormPayload(
@@ -105,14 +98,17 @@ class KtorBiliApi(
             val ticket = result.value
             val createdAtSec = ticket.createdAtSec ?: ts
             val ttlSec = ticket.ttlSec ?: ProtocolConfig.BILI_TICKET_TTL_SECONDS
-            cookieJar.putCookie(
-                StoredCookie(
-                    name = "bili_ticket",
-                    value = ticket.ticket,
-                    domain = ProtocolConfig.COOKIE_DOMAIN,
-                    path = "/",
-                    expiresAtEpochMs = (createdAtSec + ttlSec) * 1000L,
+            cookieJar.putCookies(
+                listOf(
+                    StoredCookie(
+                        name = "bili_ticket",
+                        value = ticket.ticket,
+                        domain = ProtocolConfig.COOKIE_DOMAIN,
+                        path = "/",
+                        expiresAtEpochMs = (createdAtSec + ttlSec) * 1000L,
+                    ),
                 ),
+                requestEpoch,
             )
         }
         return result
@@ -229,6 +225,7 @@ class KtorBiliApi(
     }
 
     override suspend fun tvQrPoll(authCode: String): AppResult<QrPoll> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
         val params = AppSign.sign(
             params = mapOf(
                 "auth_code" to authCode,
@@ -259,7 +256,7 @@ class KtorBiliApi(
                 val login = parseLoginResult(obj)
                 val accessToken = login.accessToken?.takeIf { it.isNotBlank() }
                     ?: error("tv qr poll 缺少 access_token")
-                persistLoginCookies(obj)
+                persistLoginCookies(obj, requestEpoch)
                 QrPoll(
                     status = QrPollStatus.Success,
                     code = 0,
@@ -366,6 +363,7 @@ class KtorBiliApi(
         password: String,
         passwordKey: PasswordKey?,
     ): AppResult<LoginResult> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
         val key = if (passwordKey != null) {
             passwordKey
         } else {
@@ -407,12 +405,13 @@ class KtorBiliApi(
             includeOrigin = false,
         ) { data ->
             val login = parseLoginResult(data)
-            persistLoginCookies(data)
+            persistLoginCookies(data, requestEpoch)
             login
         }
     }
 
     override suspend fun appAccessToken(code: String): AppResult<LoginResult> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
         val form = AppSign.sign(
             params = linkedMapOf(
                 "build" to "6270200",
@@ -435,7 +434,7 @@ class KtorBiliApi(
             includeOrigin = false,
         ) { data ->
             val login = parseLoginResult(data)
-            persistLoginCookies(data)
+            persistLoginCookies(data, requestEpoch)
             login
         }
     }
@@ -951,25 +950,24 @@ class KtorBiliApi(
     private fun appHeaders(userAgent: String): Map<String, String> =
         mapOf("User-Agent" to userAgent)
 
-    private fun persistLoginCookies(data: JsonObject?) {
+    private fun persistLoginCookies(data: JsonObject?, requestEpoch: Long) {
         val cookies = data?.obj("cookie_info")?.objects("cookies") ?: return
-        for (cookie in cookies) {
-            val name = cookie.stringOrNull("name")?.takeIf { it.isNotBlank() } ?: continue
-            val value = cookie.stringOrNull("value") ?: continue
+        val issued = cookies.mapNotNull { cookie ->
+            val name = cookie.stringOrNull("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val value = cookie.stringOrNull("value") ?: return@mapNotNull null
             val expires = cookie.longOrNull("expires")?.takeIf { it > 0L }?.times(1_000L)
             val domain = cookie.stringOrNull("domain")?.takeIf { it.isNotBlank() }
                 ?: ProtocolConfig.COOKIE_DOMAIN
             val path = cookie.stringOrNull("path")?.takeIf { it.isNotBlank() } ?: "/"
-            cookieJar.putCookie(
-                StoredCookie(
-                    name = name,
-                    value = value,
-                    domain = domain,
-                    path = path,
-                    expiresAtEpochMs = expires,
-                ),
+            StoredCookie(
+                name = name,
+                value = value,
+                domain = domain,
+                path = path,
+                expiresAtEpochMs = expires,
             )
         }
+        cookieJar.putCookies(issued, requestEpoch)
     }
 
     private fun apiUrl(path: String): String = ProtocolConfig.API_BASE + path
