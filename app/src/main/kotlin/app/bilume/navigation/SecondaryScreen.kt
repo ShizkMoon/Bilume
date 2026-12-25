@@ -30,6 +30,7 @@ import app.bilume.core.navigation.AnimeUnifiedDetailRoute
 import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
 import app.bilume.core.navigation.BilumeRoute
+import app.bilume.core.navigation.CommentRoute
 import app.bilume.core.navigation.DynamicRoute
 import app.bilume.core.navigation.FavoritesRoute
 import app.bilume.core.navigation.HistoryRoute
@@ -58,6 +59,8 @@ import app.bilume.feature.search.SearchScreen
 import app.bilume.feature.search.SearchViewModel
 import app.bilume.feature.settings.SettingsScreen
 import app.bilume.feature.settings.SettingsViewModel
+import app.bilume.feature.video.CommentThreadScreen
+import app.bilume.feature.video.CommentThreadViewModel
 import app.bilume.feature.video.VideoScreen
 import app.bilume.feature.video.toDanmakuConfig
 import app.bilume.screen.FavoritesScreen
@@ -105,6 +108,24 @@ fun SecondaryScreen(
                     onBack = onBack,
                     onVideoClick = { bvid -> openVideo(bvid, null, 1) },
                     onUserClick = { mid -> if (mid > 0L) onOpenRoute(UserSpaceRoute(mid)) },
+                    modifier = modifier,
+                )
+            }
+
+            is CommentRoute -> {
+                val viewModel: CommentThreadViewModel = viewModel(
+                    key = "route:comment:${route.oid}:${route.type}",
+                    factory = CommentThreadViewModel.factory(
+                        comments = container.videoDependencies.comments,
+                        oid = route.oid,
+                        type = route.type,
+                        isLoggedIn = container.isLoggedIn,
+                    ),
+                )
+                CommentThreadScreen(
+                    viewModel = viewModel,
+                    onBack = onBack,
+                    onLogin = onOpenLogin,
                     modifier = modifier,
                 )
             }

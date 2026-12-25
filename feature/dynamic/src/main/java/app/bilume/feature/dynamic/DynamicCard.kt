@@ -45,6 +45,7 @@ import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
+import app.bilume.core.model.CommentTarget
 import app.bilume.core.model.DynamicItem
 import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoSummary
@@ -70,7 +71,7 @@ internal fun DynamicCard(
     nowSec: Long,
     onUserClick: (Long) -> Unit,
     onVideoClick: (String) -> Unit,
-    onCommentClick: (String) -> Unit,
+    onCommentClick: (CommentTarget) -> Unit,
     onLikeClick: (DynamicItem) -> Unit,
     onForwardClick: (DynamicItem) -> Unit,
     onFollowClick: (DynamicItem) -> Unit,
@@ -105,8 +106,9 @@ internal fun DynamicCard(
             onImageClick = onImageClick,
             onArticleClick = onArticleClick,
         )
-        val hasVideoActions = (item as? DynamicItem.Video)?.video?.bvid?.isNotBlank() == true
-        if (hasVideoActions) {
+        val target = item.commentTarget
+        val hasForward = (item as? DynamicItem.Video)?.video?.bvid?.isNotBlank() == true
+        if (target != null || hasForward) {
             Spacer(Modifier.height(BilumeSpacing.CompactGap))
             DynamicActionBar(
                 card = card,
@@ -544,21 +546,25 @@ private fun UnknownBlock() {
 @Composable
 private fun DynamicActionBar(
     card: DynamicCardUi,
-    onCommentClick: (String) -> Unit,
+    onCommentClick: (CommentTarget) -> Unit,
     onLikeClick: () -> Unit,
     onForwardClick: () -> Unit,
 ) {
     val item = card.item
-    val bvid = (item as? DynamicItem.Video)?.video?.bvid?.takeIf { it.isNotBlank() } ?: return
+    val target = item.commentTarget
+    val hasForward = (item as? DynamicItem.Video)?.video?.bvid?.isNotBlank() == true
+    if (target == null && !hasForward) return
     val stats = card.stats
     Row(modifier = Modifier.fillMaxWidth()) {
-        ActionTextButton(
-            icon = BilumeIcons.Comment,
-            count = stats.commentCount,
-            label = "评论",
-            onClick = { onCommentClick(bvid) },
-            modifier = Modifier.weight(1f),
-        )
+        if (target != null) {
+            ActionTextButton(
+                icon = BilumeIcons.Comment,
+                count = stats.commentCount,
+                label = "评论",
+                onClick = { onCommentClick(target) },
+                modifier = Modifier.weight(1f),
+            )
+        }
         ActionToggleButton(
             icon = BilumeIcons.ThumbUp,
             count = stats.likeCount,
@@ -569,16 +575,18 @@ private fun DynamicActionBar(
             onClick = onLikeClick,
             modifier = Modifier.weight(1f),
         )
-        ActionToggleButton(
-            icon = BilumeIcons.Share,
-            count = stats.forwardCount,
-            label = "转发",
-            checked = stats.forwarded,
-            enabled = !card.forwardPending,
-            stateDescription = if (stats.forwarded) "已转发" else "未转发",
-            onClick = onForwardClick,
-            modifier = Modifier.weight(1f),
-        )
+        if (hasForward) {
+            ActionToggleButton(
+                icon = BilumeIcons.Share,
+                count = stats.forwardCount,
+                label = "转发",
+                checked = stats.forwarded,
+                enabled = !card.forwardPending,
+                stateDescription = if (stats.forwarded) "已转发" else "未转发",
+                onClick = onForwardClick,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

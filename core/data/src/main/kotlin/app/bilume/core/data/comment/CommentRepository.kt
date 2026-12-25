@@ -8,6 +8,7 @@ import app.bilume.core.common.CursorPager
 import app.bilume.core.common.DefaultDispatcherProvider
 import app.bilume.core.common.DispatcherProvider
 import app.bilume.core.common.PageResult
+import app.bilume.core.common.PagingState
 import app.bilume.core.common.runCatchingApp
 import app.bilume.core.data.support.unsupportedEndpoint
 import app.bilume.core.model.Comment
@@ -17,8 +18,11 @@ import app.bilume.core.network.BiliApi
 import app.bilume.core.network.CommentSort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.util.Collections
@@ -36,9 +40,24 @@ interface CommentWriteApi {
         content: String,
     ): AppResult<Comment>
 
+    /** 发表评论并指定评论区类型；默认委托 [send] 以兼容旧实现。 */
+    suspend fun send(
+        oid: Long,
+        rootId: Long,
+        parentId: Long,
+        content: String,
+        type: Int,
+    ): AppResult<Comment> = send(oid, rootId, parentId, content)
+
     suspend fun like(oid: Long, rpid: Long, liked: Boolean): AppResult<Unit>
 
+    suspend fun like(oid: Long, rpid: Long, liked: Boolean, type: Int): AppResult<Unit> =
+        like(oid, rpid, liked)
+
     suspend fun dislike(oid: Long, rpid: Long, disliked: Boolean): AppResult<Unit>
+
+    suspend fun dislike(oid: Long, rpid: Long, disliked: Boolean, type: Int): AppResult<Unit> =
+        dislike(oid, rpid, disliked)
 }
 
 class UnsupportedCommentWriteApi : CommentWriteApi {
@@ -63,13 +82,39 @@ data class CommentInteraction(
     val disliked: Boolean = false,
 )
 
+/** 评论发送成功事件，用于动态列表同步评论计数；`rootId == 0` 的主楼才发出。 */
+data class CommentSent(
+    val oid: Long,
+    val type: Int,
+)
+
+/**
+ * 子回复分页器：除游标分页状态外还暴露该楼层总回复数（`page.count`）。
+ */
+class CommentReplyPager internal constructor(
+    private val pager: CursorPager<String, Reply>,
+    val total: StateFlow<Int>,
+) {
+    val state: StateFlow<PagingState<Reply>> get() = pager.state
+
+    fun refresh() = pager.refresh()
+
+    fun loadMore() = pager.loadMore()
+
+    fun retry() = pager.retry()
+
+    fun retryLoadMore() = pager.retryLoadMore()
+
+    fun onVisibleIndexChanged(lastVisibleIndex: Int) = pager.onVisibleIndexChanged(lastVisibleIndex)
+}
+
 /**
  * 评论仓库：主评论/子回复游标分页（按 hot/time），乐观点赞/点踩/发送与失败回滚。
  *
  * - 分页由 [CursorPager] 按 rpid 去重；置顶评论保持 API 返回顺序（置顶在前）；
- * - 点赞/点踩/发送使用 [CommentWriteApi]，同一目标同一时刻只允许一个在途写请求；
+ * - 同一 rpid 的点赞/点踩共享一个在途标记并互斥：先取消对方的服务端状态，再提交本次动作；
  * - 失败时恢复互动状态或移除 pending 评论，不吞 [CancellationException]；
- * - 相似评论/表情等未冻结能力不做。
+ * - 发送主楼成功后发出 [sentComments]，供动态等外层页面刷新评论计数。
  */
 class CommentRepository(
     private val api: BiliApi,
@@ -78,8 +123,7 @@ class CommentRepository(
     private val clockSec: () -> Long = { System.currentTimeMillis() / 1000L },
 ) {
     private val lock = Any()
-    private val inFlightLikes = HashSet<Long>()
-    private val inFlightDislikes = HashSet<Long>()
+    private val inFlightReactions = HashSet<Long>()
     private val inFlightSends = HashSet<String>()
     private val pendingIdGenerator = AtomicLong(0L)
 
@@ -103,15 +147,19 @@ class CommentRepository(
     private val _pendingComments = MutableStateFlow<List<Comment>>(emptyList())
     val pendingComments: StateFlow<List<Comment>> = _pendingComments.asStateFlow()
 
+    private val _sentComments = MutableSharedFlow<CommentSent>(extraBufferCapacity = 16)
+    val sentComments: SharedFlow<CommentSent> = _sentComments.asSharedFlow()
+
     fun createCommentsPager(
         scope: CoroutineScope,
         oid: Long,
         sort: CommentSort = CommentSort.Hot,
+        type: Int = 1,
     ): CursorPager<String, Comment> = CursorPager(
         scope = scope,
         keyOf = { it.rpid },
         load = { cursor ->
-            val result = when (val fetched = fetchComments(oid, cursor, sort)) {
+            val result = when (val fetched = fetchComments(oid, cursor, sort, type)) {
                 is AppResult.Success -> fetched.value
                 is AppResult.Failure -> throw AppException(fetched.error)
             }
@@ -126,97 +174,109 @@ class CommentRepository(
         dispatcher = dispatcherProvider.io,
     )
 
+    /**
+     * 楼中楼分页器；`oid` 缺省时不上送，`type` 取自评论区类型（视频为 1）。
+     */
     fun createRepliesPager(
         scope: CoroutineScope,
         root: Long,
         oid: Long? = null,
-    ): CursorPager<String, Reply> = CursorPager(
-        scope = scope,
-        keyOf = { it.rpid },
-        load = { cursor ->
-            val result = when (val fetched = fetchReplies(root, cursor, oid)) {
-                is AppResult.Success -> fetched.value
-                is AppResult.Failure -> throw AppException(fetched.error)
-            }
-            val replies = result.replies
-            val end = result.end || result.nextCursor.isNullOrBlank() || replies.isEmpty()
-            PageResult(
-                items = replies,
-                nextKey = if (end) null else result.nextCursor,
-                end = end,
-            )
-        },
-        dispatcher = dispatcherProvider.io,
-    )
+        type: Int = 1,
+    ): CommentReplyPager {
+        val total = MutableStateFlow(0)
+        val pager = CursorPager<String, Reply>(
+            scope = scope,
+            keyOf = { it.rpid },
+            load = { cursor ->
+                val result = when (val fetched = fetchReplies(root, cursor, oid, type)) {
+                    is AppResult.Success -> fetched.value
+                    is AppResult.Failure -> throw AppException(fetched.error)
+                }
+                total.value = result.total
+                val replies = result.replies
+                val end = result.end || result.nextCursor.isNullOrBlank() || replies.isEmpty()
+                PageResult(
+                    items = replies,
+                    nextKey = if (end) null else result.nextCursor,
+                    end = end,
+                )
+            },
+            dispatcher = dispatcherProvider.io,
+        )
+        return CommentReplyPager(pager, total.asStateFlow())
+    }
 
     suspend fun comments(
         oid: Long,
         cursor: String? = null,
         sort: CommentSort = CommentSort.Hot,
-    ): AppResult<app.bilume.core.network.CommentPage> = fetchComments(oid, cursor, sort)
+    ): AppResult<app.bilume.core.network.CommentPage> = fetchComments(oid, cursor, sort, type = 1)
+
+    suspend fun comments(
+        oid: Long,
+        cursor: String?,
+        sort: CommentSort,
+        type: Int,
+    ): AppResult<app.bilume.core.network.CommentPage> = fetchComments(oid, cursor, sort, type)
 
     suspend fun replies(
         root: Long,
         cursor: String? = null,
         oid: Long? = null,
-    ): AppResult<app.bilume.core.network.ReplyPage> = fetchReplies(root, cursor, oid)
+    ): AppResult<app.bilume.core.network.ReplyPage> = fetchReplies(root, cursor, oid, type = 1)
+
+    suspend fun replies(
+        root: Long,
+        cursor: String?,
+        oid: Long?,
+        type: Int,
+    ): AppResult<app.bilume.core.network.ReplyPage> = fetchReplies(root, cursor, oid, type)
 
     /** 把本地乐观互动状态合并到评论模型；无覆盖时原样返回。 */
     fun effectiveComment(comment: Comment): Comment {
         val interaction = interactionFor(comment.rpid) ?: return comment
-        return comment.copy(liked = interaction.liked, likeCount = interaction.likeCount)
+        return comment.copy(
+            liked = interaction.liked,
+            likeCount = interaction.likeCount,
+            disliked = interaction.disliked,
+        )
     }
 
     fun effectiveReply(reply: Reply): Reply {
         val interaction = interactionFor(reply.rpid) ?: return reply
-        return reply.copy(liked = interaction.liked, likeCount = interaction.likeCount)
+        return reply.copy(
+            liked = interaction.liked,
+            likeCount = interaction.likeCount,
+            disliked = interaction.disliked,
+        )
     }
 
     /**
      * 乐观切换点赞；同一 rpid 在途时忽略重复请求并返回当前状态。
-     * 失败恢复切换前的互动状态。
+     * 若此前已点踩，先取消点踩再点赞；失败恢复切换前的互动状态。
      */
     suspend fun toggleLike(
         oid: Long,
         rpid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
-    ): AppResult<CommentInteraction> {
-        val previous: CommentInteraction?
-        val target: CommentInteraction
-        synchronized(lock) {
-            if (!inFlightLikes.add(rpid)) {
-                return AppResult.Success(currentInteractionLocked(rpid, currentLiked, currentLikeCount))
-            }
-            previous = interactionCache[rpid]
-            val base = previous ?: CommentInteraction(liked = currentLiked, likeCount = currentLikeCount)
-            val liked = !base.liked
-            val count = (base.likeCount + if (liked) 1 else -1).coerceAtLeast(0)
-            target = CommentInteraction(
-                liked = liked,
-                likeCount = count,
-                disliked = if (liked) false else base.disliked,
-            )
-            putInteractionLocked(rpid, target)
-        }
-        return try {
-            when (val result = writeApi.like(oid, rpid, target.liked)) {
-                is AppResult.Success -> AppResult.Success(target)
-                is AppResult.Failure -> {
-                    rollbackInteraction(rpid, previous)
-                    AppResult.Failure(result.error)
-                }
-            }
-        } catch (cancellation: CancellationException) {
-            rollbackInteraction(rpid, previous)
-            throw cancellation
-        } catch (throwable: Throwable) {
-            rollbackInteraction(rpid, previous)
-            AppResult.Failure(AppError.Unknown(throwable))
-        } finally {
-            synchronized(lock) { inFlightLikes.remove(rpid) }
-        }
-    }
+    ): AppResult<CommentInteraction> = toggleLike(oid, rpid, currentLiked, currentLikeCount, type = 1)
+
+    suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        type: Int,
+    ): AppResult<CommentInteraction> = toggleReaction(
+        oid = oid,
+        rpid = rpid,
+        currentLiked = currentLiked,
+        currentLikeCount = currentLikeCount,
+        currentDisliked = false,
+        type = type,
+        target = ReactionTarget.Like,
+    )
 
     /**
      * 乐观切换点踩；点踩成功会取消本地点赞状态（若此前已点赞）。
@@ -228,28 +288,79 @@ class CommentRepository(
         currentLiked: Boolean,
         currentLikeCount: Int,
         currentDisliked: Boolean = false,
+    ): AppResult<CommentInteraction> = toggleDislike(
+        oid = oid,
+        rpid = rpid,
+        currentLiked = currentLiked,
+        currentLikeCount = currentLikeCount,
+        currentDisliked = currentDisliked,
+        type = 1,
+    )
+
+    suspend fun toggleDislike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+        type: Int,
+    ): AppResult<CommentInteraction> = toggleReaction(
+        oid = oid,
+        rpid = rpid,
+        currentLiked = currentLiked,
+        currentLikeCount = currentLikeCount,
+        currentDisliked = currentDisliked,
+        type = type,
+        target = ReactionTarget.Dislike,
+    )
+
+    private suspend fun toggleReaction(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+        type: Int,
+        target: ReactionTarget,
     ): AppResult<CommentInteraction> {
         val previous: CommentInteraction?
-        val target: CommentInteraction
+        val base: CommentInteraction
+        val next: CommentInteraction
         synchronized(lock) {
-            if (!inFlightDislikes.add(rpid)) {
-                return AppResult.Success(currentInteractionLocked(rpid, currentLiked, currentLikeCount))
+            if (!inFlightReactions.add(rpid)) {
+                return AppResult.Success(
+                    currentInteractionLocked(rpid, currentLiked, currentLikeCount, currentDisliked),
+                )
             }
             previous = interactionCache[rpid]
-            val base = previous ?: CommentInteraction(
+            base = previous ?: CommentInteraction(
                 liked = currentLiked,
                 likeCount = currentLikeCount,
                 disliked = currentDisliked,
             )
-            val disliked = !base.disliked
-            val liked = if (disliked) false else base.liked
-            val count = if (disliked && base.liked) (base.likeCount - 1).coerceAtLeast(0) else base.likeCount
-            target = CommentInteraction(liked = liked, likeCount = count, disliked = disliked)
-            putInteractionLocked(rpid, target)
+            next = when (target) {
+                ReactionTarget.Like -> {
+                    val liked = !base.liked
+                    val count = (base.likeCount + if (liked) 1 else -1).coerceAtLeast(0)
+                    CommentInteraction(
+                        liked = liked,
+                        likeCount = count,
+                        disliked = if (liked) false else base.disliked,
+                    )
+                }
+                ReactionTarget.Dislike -> {
+                    val disliked = !base.disliked
+                    val liked = if (disliked) false else base.liked
+                    val count = if (disliked && base.liked) (base.likeCount - 1).coerceAtLeast(0) else base.likeCount
+                    CommentInteraction(liked = liked, likeCount = count, disliked = disliked)
+                }
+            }
+            putInteractionLocked(rpid, next)
         }
         return try {
-            when (val result = writeApi.dislike(oid, rpid, target.disliked)) {
-                is AppResult.Success -> AppResult.Success(target)
+            val result = submitReaction(oid, rpid, base, next, target, type)
+            when (result) {
+                is AppResult.Success -> AppResult.Success(next)
                 is AppResult.Failure -> {
                     rollbackInteraction(rpid, previous)
                     AppResult.Failure(result.error)
@@ -262,7 +373,34 @@ class CommentRepository(
             rollbackInteraction(rpid, previous)
             AppResult.Failure(AppError.Unknown(throwable))
         } finally {
-            synchronized(lock) { inFlightDislikes.remove(rpid) }
+            synchronized(lock) { inFlightReactions.remove(rpid) }
+        }
+    }
+
+    /** 服务端动作顺序：先取消对立的赞/踩状态，再提交本次动作。 */
+    private suspend fun submitReaction(
+        oid: Long,
+        rpid: Long,
+        base: CommentInteraction,
+        next: CommentInteraction,
+        target: ReactionTarget,
+        type: Int,
+    ): AppResult<Unit> {
+        if (next.liked && base.disliked) {
+            when (val cancel = writeApi.dislike(oid, rpid, disliked = false, type = type)) {
+                is AppResult.Failure -> return cancel
+                is AppResult.Success -> Unit
+            }
+        }
+        if (next.disliked && base.liked) {
+            when (val cancel = writeApi.like(oid, rpid, liked = false, type = type)) {
+                is AppResult.Failure -> return cancel
+                is AppResult.Success -> Unit
+            }
+        }
+        return when (target) {
+            ReactionTarget.Like -> writeApi.like(oid, rpid, next.liked, type)
+            ReactionTarget.Dislike -> writeApi.dislike(oid, rpid, next.disliked, type)
         }
     }
 
@@ -275,12 +413,28 @@ class CommentRepository(
         content: String,
         rootId: Long = 0L,
         parentId: Long = 0L,
+    ): AppResult<Comment> = sendComment(
+        oid = oid,
+        content = content,
+        rootId = rootId,
+        parentId = parentId,
+        type = 1,
+        replyToName = null,
+    )
+
+    suspend fun sendComment(
+        oid: Long,
+        content: String,
+        rootId: Long,
+        parentId: Long,
+        type: Int,
+        replyToName: String? = null,
     ): AppResult<Comment> {
         val text = content.trim()
         if (text.isEmpty()) {
             return AppResult.Failure(AppError.Unknown(IllegalArgumentException("评论内容不能为空")))
         }
-        val key = "$oid:$rootId:$parentId:$text"
+        val key = "$oid:$type:$rootId:$parentId:$text"
         val pendingId: Long
         val pending: Comment
         synchronized(lock) {
@@ -302,8 +456,11 @@ class CommentRepository(
             _pendingComments.value = _pendingComments.value + pending
         }
         return try {
-            val result = writeApi.send(oid, rootId, parentId, text)
+            val result = writeApi.send(oid, rootId, parentId, text, type)
             removePending(pendingId)
+            if (result is AppResult.Success && rootId == 0L) {
+                _sentComments.tryEmit(CommentSent(oid = oid, type = type))
+            }
             result
         } catch (cancellation: CancellationException) {
             removePending(pendingId)
@@ -329,9 +486,10 @@ class CommentRepository(
         oid: Long,
         cursor: String?,
         sort: CommentSort,
+        type: Int,
     ): AppResult<app.bilume.core.network.CommentPage> = withContext(dispatcherProvider.io) {
         runCatchingApp {
-            when (val result = api.comments(oid, cursor, sort)) {
+            when (val result = api.comments(oid, cursor, sort, type)) {
                 is AppResult.Success -> result.value
                 is AppResult.Failure -> throw AppException(result.error)
             }
@@ -342,9 +500,10 @@ class CommentRepository(
         root: Long,
         cursor: String?,
         oid: Long?,
+        type: Int,
     ): AppResult<app.bilume.core.network.ReplyPage> = withContext(dispatcherProvider.io) {
         runCatchingApp {
-            when (val result = api.replies(root, cursor, oid)) {
+            when (val result = api.replies(root, cursor, oid, type)) {
                 is AppResult.Success -> result.value
                 is AppResult.Failure -> throw AppException(result.error)
             }
@@ -356,8 +515,16 @@ class CommentRepository(
     }
 
     /** 仅在持有 [lock] 时调用。 */
-    private fun currentInteractionLocked(rpid: Long, liked: Boolean, likeCount: Int): CommentInteraction =
-        interactionCache[rpid] ?: CommentInteraction(liked = liked, likeCount = likeCount)
+    private fun currentInteractionLocked(
+        rpid: Long,
+        liked: Boolean,
+        likeCount: Int,
+        disliked: Boolean,
+    ): CommentInteraction = interactionCache[rpid] ?: CommentInteraction(
+        liked = liked,
+        likeCount = likeCount,
+        disliked = disliked,
+    )
 
     /** 仅在持有 [lock] 时调用；null 表示移除覆盖。 */
     private fun putInteractionLocked(rpid: Long, interaction: CommentInteraction?) {
@@ -385,6 +552,8 @@ class CommentRepository(
             _pendingComments.value = _pendingComments.value.filterNot { it.rpid == rpid }
         }
     }
+
+    private enum class ReactionTarget { Like, Dislike }
 
     companion object {
         /**

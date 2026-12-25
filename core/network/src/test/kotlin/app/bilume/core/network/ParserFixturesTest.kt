@@ -7,7 +7,9 @@ import app.bilume.core.model.DynamicItem
 import app.bilume.core.model.FeedItem
 import app.bilume.core.model.SearchItem
 import app.bilume.core.model.SearchType
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -449,5 +451,49 @@ class ParserFixturesTest {
         assertTrue(parseHistory(null).items.isEmpty())
         assertTrue(parseSearch(null, "k", SearchType.All, 1).items.isEmpty())
         assertEquals("https://cdn.example.invalid/a.jpg", normalizeUrl("//cdn.example.invalid/a.jpg"))
+    }
+
+    @Test
+    fun `comment reactions parse action flags and reply mention prefix`() {
+        val liked = parseComment(
+            Json.parseToJsonElement(
+                """{"rpid":1,"root":0,"parent":0,"action":1,"like":3,"content":{"message":"赞了"},"member":{"mid":1,"uname":"甲"},"ctime":1}""",
+            ).jsonObject,
+            oidFallback = 9L,
+        )
+        assertTrue(liked.liked)
+        assertFalse(liked.disliked)
+
+        val disliked = parseComment(
+            Json.parseToJsonElement(
+                """{"rpid":2,"root":0,"parent":0,"action":2,"like":4,"content":{"message":"踩了"},"member":{"mid":1,"uname":"甲"},"ctime":1}""",
+            ).jsonObject,
+            oidFallback = 9L,
+        )
+        assertFalse(disliked.liked)
+        assertTrue(disliked.disliked)
+
+        val reply = parseReply(
+            Json.parseToJsonElement(
+                """{"rpid":3,"root":1,"parent":2,"like":0,"content":{"message":"回复 @乙 : 内容","pictures":[{"img_src":"//i0.hdslb.com/a.jpg"}],"emote":{"[微笑]":{"url":"//i0.hdslb.com/e.png"}}},"member":{"mid":1,"uname":"甲"},"ctime":1}""",
+            ).jsonObject,
+            rootFallback = 1L,
+        )
+        assertEquals("内容", reply.content)
+        assertEquals("乙", reply.replyToName)
+        assertEquals(listOf("https://i0.hdslb.com/a.jpg"), reply.images)
+        assertEquals("https://i0.hdslb.com/e.png", reply.emotes["[微笑]"])
+    }
+
+    @Test
+    fun `dynamic basic fields drive comment oid and type`() {
+        val item = parseDynamicPage(
+            Json.parseToJsonElement(
+                """{"items":[{"id_str":"123456","type":"DYNAMIC_TYPE_DRAW","basic":{"comment_id_str":"9001","comment_type":12},"modules":{"module_author":{"mid":1,"name":"甲","pub_ts":1700000000},"module_dynamic":{"major":{"type":"MAJOR_TYPE_OPUS","opus":{"title":"文章","summary":{"text":"摘要"}}}}}}]}""",
+            ).jsonObject,
+        ).items.single()
+        val target = assertNotNull(item.commentTarget)
+        assertEquals(9001L, target.oid)
+        assertEquals(12, target.type)
     }
 }

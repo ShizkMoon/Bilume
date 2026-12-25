@@ -122,6 +122,7 @@ object ProtocolConfig {
         const val SEARCH_TYPE = "/x/web-interface/wbi/search/type"
         const val SEARCH_ALL = "/x/web-interface/wbi/search/all/v2"
         const val DYNAMIC_FEED = "/x/polymer/web-dynamic/v1/feed/all"
+        const val DYNAMIC_LIKE = "/x/dynamic/feed/dyn/thumb"
         const val COMMENTS_MAIN = "/x/v2/reply/wbi/main"
         const val REPLIES = "/x/v2/reply/reply"
         const val SPACE_ACC_INFO = "/x/space/wbi/acc/info"

@@ -82,6 +82,7 @@ import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.rememberSkeletonVisible
+import app.bilume.core.model.CommentTarget
 import app.bilume.core.model.DynamicItem
 import app.bilume.core.ui.UiNextAction
 import app.bilume.core.ui.toBilumeState
@@ -115,7 +116,7 @@ internal fun dynamicItemKey(index: Int, item: DynamicItem): String =
  *
  * @param onUserClick opens the user space for the given mid.
  * @param onVideoClick opens the video page for the given bvid.
- * @param onCommentClick opens comments for the given bvid; called only for video-backed items.
+ * @param onCommentClick opens the shared comment sheet for the item's comment target (oid/type).
  * @param onLoginClick opens the login flow from the login guide or login-required action.
  */
 @Composable
@@ -123,7 +124,7 @@ fun DynamicScreen(
     viewModel: DynamicViewModel,
     onUserClick: (Long) -> Unit,
     onVideoClick: (String) -> Unit,
-    onCommentClick: (String) -> Unit,
+    onCommentClick: (CommentTarget) -> Unit,
     onLoginClick: () -> Unit,
     modifier: Modifier = Modifier,
     onSearchClick: (() -> Unit)? = null,
@@ -177,7 +178,7 @@ internal fun DynamicScreenContent(
     onVisibleIndexChanged: (Int) -> Unit,
     onUserClick: (Long) -> Unit,
     onVideoClick: (String) -> Unit,
-    onCommentClick: (String) -> Unit,
+    onCommentClick: (CommentTarget) -> Unit,
     onLikeClick: (DynamicItem) -> Unit,
     onForwardClick: (DynamicItem) -> Unit,
     onFollowClick: (DynamicItem) -> Unit,
@@ -304,7 +305,7 @@ private fun DynamicFeedList(
     onVisibleIndexChanged: (Int) -> Unit,
     onUserClick: (Long) -> Unit,
     onVideoClick: (String) -> Unit,
-    onCommentClick: (String) -> Unit,
+    onCommentClick: (CommentTarget) -> Unit,
     onLikeClick: (DynamicItem) -> Unit,
     onForwardClick: (DynamicItem) -> Unit,
     onFollowClick: (DynamicItem) -> Unit,

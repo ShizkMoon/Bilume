@@ -2,6 +2,7 @@ package app.bilume.core.network
 
 import app.bilume.core.model.Comment
 import app.bilume.core.model.CommentKind
+import app.bilume.core.model.CommentTarget
 import app.bilume.core.model.DynamicItem
 import app.bilume.core.model.DynamicStats
 import app.bilume.core.model.FavoriteFolder
@@ -175,11 +176,18 @@ internal fun parseVideoDetail(data: JsonObject): VideoDetail {
 
 internal fun parseComment(obj: JsonObject, oidFallback: Long, pinned: Boolean = false): Comment {
     val rpid = obj.long("rpid")
-    val message = obj.obj("content")?.stringOrNull("message")
+    val contentObj = obj.obj("content")
+    val message = contentObj?.stringOrNull("message")
     val isText = rpid != 0L && message != null
     val rawType = obj.stringOrNull("type") ?: obj.stringOrNull("card_type") ?: obj.stringOrNull("template_type")
     val replies = obj.objects("replies").map { parseReply(it, rootFallback = rpid) }
     val isPinnedByControl = obj.obj("reply_control")?.boolOrNull("is_up_top") ?: false
+    val action = obj.intOrNull("action")
+    val liked = when (action) {
+        1 -> true
+        2 -> false
+        else -> obj.boolOrNull("liked") ?: false
+    }
     return Comment(
         rpid = rpid,
         oid = obj.longOrNull("oid") ?: oidFallback,
@@ -188,27 +196,67 @@ internal fun parseComment(obj: JsonObject, oidFallback: Long, pinned: Boolean = 
         author = parseUserSummary(obj.obj("member")),
         content = if (isText) message.orEmpty() else UNSUPPORTED_COMMENT_PLACEHOLDER,
         likeCount = obj.int("like"),
-        liked = obj.boolOrNull("liked") ?: false,
+        liked = liked,
         replyCount = obj.intOrNull("rcount") ?: obj.intOrNull("reply_count") ?: 0,
         replies = replies,
         isPinned = pinned || isPinnedByControl,
         createdAtSec = obj.long("ctime"),
         kind = if (isText) CommentKind.Text else CommentKind.Unknown,
         rawType = if (isText) null else (rawType ?: "unknown"),
+        disliked = action == 2,
+        images = parseContentImages(contentObj),
+        emotes = parseContentEmotes(contentObj),
     )
 }
 
-internal fun parseReply(obj: JsonObject, rootFallback: Long): Reply = Reply(
-    rpid = obj.long("rpid"),
-    rootId = obj.longOrNull("root")?.takeIf { it != 0L } ?: rootFallback,
-    parentId = obj.long("parent"),
-    author = parseUserSummary(obj.obj("member")),
-    content = obj.obj("content")?.stringOrNull("message") ?: "",
-    likeCount = obj.int("like"),
-    liked = obj.boolOrNull("liked") ?: false,
-    createdAtSec = obj.long("ctime"),
-    replyToName = obj.stringOrNull("reply_to_name"),
-)
+internal fun parseReply(obj: JsonObject, rootFallback: Long): Reply {
+    val contentObj = obj.obj("content")
+    val rawMessage = contentObj?.stringOrNull("message") ?: ""
+    val mention = parseReplyMention(rawMessage)
+    val action = obj.intOrNull("action")
+    val liked = when (action) {
+        1 -> true
+        2 -> false
+        else -> obj.boolOrNull("liked") ?: false
+    }
+    return Reply(
+        rpid = obj.long("rpid"),
+        rootId = obj.longOrNull("root")?.takeIf { it != 0L } ?: rootFallback,
+        parentId = obj.long("parent"),
+        author = parseUserSummary(obj.obj("member")),
+        content = mention?.first ?: rawMessage,
+        likeCount = obj.int("like"),
+        liked = liked,
+        createdAtSec = obj.long("ctime"),
+        replyToName = obj.stringOrNull("reply_to_name")?.takeIf { it.isNotBlank() } ?: mention?.second,
+        disliked = action == 2,
+        images = parseContentImages(contentObj),
+        emotes = parseContentEmotes(contentObj),
+    )
+}
+
+private val REPLY_MENTION = Regex("""^\s*回复\s*@([^\s:：]+)\s*[:：]\s*""")
+
+/** 服务端不单独给楼中楼回复对象；发送方把“回复 @某某 :”拼在正文开头，这里拆出目标昵称。 */
+private fun parseReplyMention(message: String): Pair<String, String>? {
+    val match = REPLY_MENTION.find(message) ?: return null
+    val name = match.groupValues[1].takeIf { it.isNotBlank() } ?: return null
+    return message.substring(match.range.last + 1) to name
+}
+
+private fun parseContentImages(content: JsonObject?): List<String> =
+    content?.objects("pictures").orEmpty().mapNotNull { picture ->
+        val url = picture.stringOrNull("img_src") ?: picture.stringOrNull("imgSrc") ?: return@mapNotNull null
+        normalizeUrl(url).takeIf { it.isNotBlank() }
+    }
+
+private fun parseContentEmotes(content: JsonObject?): Map<String, String> =
+    content?.obj("emote").orEmpty().mapNotNull { (name, element) ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val url = obj.stringOrNull("url") ?: obj.stringOrNull("webp_url") ?: return@mapNotNull null
+        val normalized = normalizeUrl(url).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        name to normalized
+    }.toMap()
 
 internal fun parseCommentPage(data: JsonObject?, oid: Long): CommentPage {
     val root = data ?: JsonObject(emptyMap())
@@ -243,6 +291,7 @@ internal fun parseReplyPage(data: JsonObject?, rootRpid: Long): ReplyPage {
         replies = replies,
         nextCursor = if (end) null else (num.coerceAtLeast(1) + 1).toString(),
         end = end,
+        total = count,
     )
 }
 
@@ -280,6 +329,15 @@ private fun parseDynamicItem(obj: JsonObject, depth: Int): DynamicItem {
     val major = dynamic?.obj("major")
     val majorType = major?.stringOrNull("type")
     val rawType = type.ifBlank { majorType ?: "unknown" }
+    val basic = obj.obj("basic")
+    val basicOid = basic?.stringOrNull("comment_id_str")?.toLongOrNull()
+        ?: basic?.longOrNull("comment_id")
+        ?: 0L
+    val basicType = basic?.intOrNull("comment_type")
+        ?: basic?.longOrNull("comment_type")?.toInt()
+        ?: basic?.stringOrNull("comment_type")?.toIntOrNull()
+    val basicTarget = if (basicOid > 0L) CommentTarget(basicOid, basicType ?: 17) else null
+    val fallbackTarget = basicTarget ?: id.toLongOrNull()?.takeIf { it > 0L }?.let { CommentTarget(it, 17) }
 
     fun unknown(): DynamicItem = DynamicItem.Unknown(
         id = id,
@@ -287,19 +345,23 @@ private fun parseDynamicItem(obj: JsonObject, depth: Int): DynamicItem {
         publishedAtSec = publishedAtSec,
         stats = stats,
         rawType = rawType,
+        commentTarget = fallbackTarget,
     )
 
     if (depth > 3) return unknown()
     return when {
         type == "DYNAMIC_TYPE_AV" || majorType == "MAJOR_TYPE_ARCHIVE" -> {
             val archive = major?.obj("archive") ?: return unknown()
+            val video = parseDynamicVideo(archive, author)
             DynamicItem.Video(
                 id = id,
                 author = author,
                 publishedAtSec = publishedAtSec,
                 stats = stats,
                 content = desc,
-                video = parseDynamicVideo(archive, author),
+                video = video,
+                commentTarget = basicTarget
+                    ?: video.aid.takeIf { it > 0L }?.let { CommentTarget(it, 1) },
             )
         }
         type == "DYNAMIC_TYPE_DRAW" || majorType == "MAJOR_TYPE_OPUS" -> {
@@ -319,6 +381,7 @@ private fun parseDynamicItem(obj: JsonObject, depth: Int): DynamicItem {
                 content = opus?.obj("summary")?.stringOrNull("text") ?: desc,
                 images = if (drawImages.isNotEmpty()) drawImages else opusImages,
                 title = opus?.stringOrNull("title") ?: draw?.stringOrNull("title"),
+                commentTarget = fallbackTarget,
             )
         }
         type == "DYNAMIC_TYPE_WORD" -> DynamicItem.Text(
@@ -327,6 +390,7 @@ private fun parseDynamicItem(obj: JsonObject, depth: Int): DynamicItem {
             publishedAtSec = publishedAtSec,
             stats = stats,
             content = desc,
+            commentTarget = fallbackTarget,
         )
         type == "DYNAMIC_TYPE_FORWARD" -> {
             val original = (obj["orig"] as? JsonObject)?.let { parseDynamicItem(it, depth + 1) }
@@ -338,6 +402,7 @@ private fun parseDynamicItem(obj: JsonObject, depth: Int): DynamicItem {
                 content = desc,
                 original = original,
                 originalUnavailable = original == null,
+                commentTarget = fallbackTarget,
             )
         }
         type == "DYNAMIC_TYPE_ARTICLE" -> {
@@ -351,6 +416,7 @@ private fun parseDynamicItem(obj: JsonObject, depth: Int): DynamicItem {
                 summary = article?.stringOrNull("desc") ?: desc,
                 coverUrl = article?.strings("covers")?.firstOrNull()?.let(::normalizeUrl)?.takeIf { it.isNotEmpty() },
                 url = article?.stringOrNull("jump_url"),
+                commentTarget = fallbackTarget,
             )
         }
         else -> unknown()

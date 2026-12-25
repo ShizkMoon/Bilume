@@ -287,7 +287,7 @@ class BiliWriteApiTest {
         assertEquals(AppResult.Success(Unit), h.api.likeComment(oid = 100L, rpid = 999L, liked = false))
         request = take(h)
         assertEquals("/x/v2/reply/action", request.path)
-        assertEquals("2", formOf(request)["action"])
+        assertEquals("0", formOf(request)["action"])
 
         assertEquals(AppResult.Success(Unit), h.api.dislikeComment(oid = 100L, rpid = 999L, disliked = true))
         request = take(h)
@@ -302,7 +302,57 @@ class BiliWriteApiTest {
         assertEquals(AppResult.Success(Unit), h.api.dislikeComment(oid = 100L, rpid = 999L, disliked = false))
         request = take(h)
         assertEquals("/x/v2/reply/hate", request.path)
-        assertEquals("2", formOf(request)["action"])
+        assertEquals("0", formOf(request)["action"])
+    }
+
+    @Test
+    fun `comment actions accept explicit comment type`() = withApi { h ->
+        repeat(3) {
+            h.server.enqueue(MockResponse().setResponseCode(200).setBody("{\"code\":0,\"message\":\"0\"}"))
+        }
+
+        assertEquals(
+            AppResult.Success(Unit),
+            h.api.likeComment(oid = 555L, rpid = 7L, liked = true, type = 17),
+        )
+        var form = formOf(take(h))
+        assertEquals("17", form["type"])
+        assertEquals("555", form["oid"])
+        assertEquals("7", form["rpid"])
+        assertEquals("1", form["action"])
+
+        assertEquals(
+            AppResult.Success(Unit),
+            h.api.dislikeComment(oid = 555L, rpid = 7L, disliked = true, type = 17),
+        )
+        form = formOf(take(h))
+        assertEquals("17", form["type"])
+        assertEquals("1", form["action"])
+
+        assertEquals(
+            AppResult.Success(Unit),
+            h.api.likeComment(oid = 555L, rpid = 7L, liked = false, type = 17),
+        )
+        assertEquals("0", formOf(take(h))["action"])
+    }
+
+    @Test
+    fun `dynamic like posts json body with csrf and cancel value`() = withApi { h ->
+        repeat(2) {
+            h.server.enqueue(MockResponse().setResponseCode(200).setBody("{\"code\":0,\"message\":\"0\"}"))
+        }
+
+        assertEquals(AppResult.Success(Unit), h.api.likeDynamic(dynamicId = "9001", liked = true))
+        var request = take(h)
+        assertEquals("/x/dynamic/feed/dyn/thumb", request.requestUrl?.encodedPath)
+        assertTrue(request.path!!.contains("csrf=csrf-token"))
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("\"dyn_id_str\":\"9001\""))
+        assertTrue(body.contains("\"up\":1"))
+
+        assertEquals(AppResult.Success(Unit), h.api.likeDynamic(dynamicId = "9001", liked = false))
+        request = take(h)
+        assertTrue(request.body.readUtf8().contains("\"up\":2"))
     }
 
     @Test

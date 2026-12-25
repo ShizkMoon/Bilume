@@ -16,6 +16,7 @@ import app.bilume.core.danmaku.DanmakuMode
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.model.Comment
+import app.bilume.core.model.Reply
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoSummary
 import app.bilume.core.model.WatchLaterItem
@@ -221,6 +222,24 @@ data class VideoUiState(
     val timelineMarks: List<TimelineMark> = emptyList(),
 )
 
+/** 回复线程面板（楼中楼）状态；根评论与分页回复共用同一乐观互动表。 */
+@Immutable
+data class ReplyThreadUiState(
+    val root: Comment = Comment(),
+    val replies: List<Reply> = emptyList(),
+    val total: Int = 0,
+    val initialized: Boolean = false,
+    val refreshing: Boolean = false,
+    val loadingMore: Boolean = false,
+    val end: Boolean = false,
+    val refreshError: UiMessage? = null,
+    val loadMoreError: UiMessage? = null,
+    val draft: String = "",
+    val sending: Boolean = false,
+    val sendError: UiMessage? = null,
+    val replyTarget: Reply? = null,
+)
+
 /** 评论子页（BottomSheet）状态。 */
 @Immutable
 data class CommentSheetUiState(
@@ -237,6 +256,7 @@ data class CommentSheetUiState(
     val sending: Boolean = false,
     val sendError: UiMessage? = null,
     val replyTarget: Comment? = null,
+    val replyThread: ReplyThreadUiState? = null,
 )
 
 /** 一次性事件：snackbar 文案或登录引导。 */

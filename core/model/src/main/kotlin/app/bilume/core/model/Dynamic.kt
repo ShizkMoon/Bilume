@@ -14,11 +14,19 @@ data class DynamicStats(
 /**
  * 关注动态流条目，按类型分派渲染；未知类型保留占位。
  */
+/** 评论目标：评论接口的 `oid` 与 `type`。 */
+data class CommentTarget(
+    val oid: Long,
+    val type: Int,
+)
+
 sealed interface DynamicItem {
     val id: String
     val author: UserSummary
     val publishedAtSec: Long
     val stats: DynamicStats
+    /** 评论目标；来自动态 `basic.comment_id_str/comment_type`，缺失时由类型回退推导。 */
+    val commentTarget: CommentTarget? get() = null
 
     data class Video(
         override val id: String = "",
@@ -27,6 +35,7 @@ sealed interface DynamicItem {
         override val stats: DynamicStats = DynamicStats(),
         val content: String = "",
         val video: VideoSummary = VideoSummary(),
+        override val commentTarget: CommentTarget? = null,
     ) : DynamicItem
 
     data class ImageText(
@@ -37,6 +46,7 @@ sealed interface DynamicItem {
         val content: String = "",
         val images: List<String> = emptyList(),
         val title: String? = null,
+        override val commentTarget: CommentTarget? = null,
     ) : DynamicItem
 
     data class Text(
@@ -45,6 +55,7 @@ sealed interface DynamicItem {
         override val publishedAtSec: Long = 0,
         override val stats: DynamicStats = DynamicStats(),
         val content: String = "",
+        override val commentTarget: CommentTarget? = null,
     ) : DynamicItem
 
     data class Forward(
@@ -55,6 +66,7 @@ sealed interface DynamicItem {
         val content: String = "",
         val original: DynamicItem? = null,
         val originalUnavailable: Boolean = false,
+        override val commentTarget: CommentTarget? = null,
     ) : DynamicItem
 
     data class Article(
@@ -66,6 +78,7 @@ sealed interface DynamicItem {
         val summary: String = "",
         val coverUrl: String? = null,
         val url: String? = null,
+        override val commentTarget: CommentTarget? = null,
     ) : DynamicItem
 
     /**
@@ -77,5 +90,6 @@ sealed interface DynamicItem {
         override val publishedAtSec: Long = 0,
         override val stats: DynamicStats = DynamicStats(),
         val rawType: String = "",
+        override val commentTarget: CommentTarget? = null,
     ) : DynamicItem
 }

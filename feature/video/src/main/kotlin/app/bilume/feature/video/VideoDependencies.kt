@@ -6,6 +6,7 @@ import app.bilume.core.common.PagingState
 import app.bilume.core.data.action.ActionRepository
 import app.bilume.core.data.action.ActionState
 import app.bilume.core.data.comment.CommentInteraction
+import app.bilume.core.data.comment.CommentReplyPager
 import app.bilume.core.data.comment.CommentRepository
 import app.bilume.core.data.danmaku.DanmakuRepository
 import app.bilume.core.data.danmaku.DanmakuSegment
@@ -17,6 +18,7 @@ import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuMode
 import app.bilume.core.model.Comment
+import app.bilume.core.model.Reply
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoSummary
 import app.bilume.core.player.DefaultCdnCandidateSelector
@@ -104,11 +106,37 @@ interface VideoCommentPort {
 
     fun createPager(scope: CoroutineScope, oid: Long, sort: VideoCommentSort): VideoCommentPager
 
+    fun effectiveReply(reply: Reply): Reply = reply
+
+    fun createRepliesPager(
+        scope: CoroutineScope,
+        root: Long,
+        oid: Long,
+        type: Int,
+    ): VideoReplyPager
+
     suspend fun toggleLike(
         oid: Long,
         rpid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
+    ): AppResult<CommentInteraction>
+
+    suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        type: Int,
+    ): AppResult<CommentInteraction> = toggleLike(oid, rpid, currentLiked, currentLikeCount)
+
+    suspend fun toggleDislike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+        type: Int,
     ): AppResult<CommentInteraction>
 
     suspend fun sendComment(
@@ -117,6 +145,15 @@ interface VideoCommentPort {
         rootId: Long = 0L,
         parentId: Long = 0L,
     ): AppResult<Comment>
+
+    suspend fun sendComment(
+        oid: Long,
+        content: String,
+        rootId: Long,
+        parentId: Long,
+        type: Int,
+        replyToName: String? = null,
+    ): AppResult<Comment> = sendComment(oid, content, rootId, parentId)
 }
 
 /** 评论分页接口，屏蔽 core:network 的 `CommentSort`/`CommentPage` 类型。 */
@@ -144,6 +181,29 @@ class CursorVideoCommentPager(
     override fun loadMore() = delegate.loadMore()
 }
 
+/** 楼中楼分页接口：游标分页状态 + 服务端总回复数。 */
+interface VideoReplyPager {
+    val state: StateFlow<PagingState<Reply>>
+    val total: StateFlow<Int>
+    fun refresh()
+    fun loadMore()
+    fun retry()
+    fun retryLoadMore()
+    fun onVisibleIndexChanged(lastVisibleIndex: Int)
+}
+
+class CursorVideoReplyPager(
+    private val delegate: CommentReplyPager,
+) : VideoReplyPager {
+    override val state: StateFlow<PagingState<Reply>> get() = delegate.state
+    override val total: StateFlow<Int> get() = delegate.total
+    override fun refresh() = delegate.refresh()
+    override fun loadMore() = delegate.loadMore()
+    override fun retry() = delegate.retry()
+    override fun retryLoadMore() = delegate.retryLoadMore()
+    override fun onVisibleIndexChanged(lastVisibleIndex: Int) = delegate.onVisibleIndexChanged(lastVisibleIndex)
+}
+
 class RepositoryVideoCommentPort(
     private val repo: CommentRepository,
     private val pagerFactory: VideoCommentPagerFactory,
@@ -153,8 +213,17 @@ class RepositoryVideoCommentPort(
 
     override fun effectiveComment(comment: Comment): Comment = repo.effectiveComment(comment)
 
+    override fun effectiveReply(reply: Reply): Reply = repo.effectiveReply(reply)
+
     override fun createPager(scope: CoroutineScope, oid: Long, sort: VideoCommentSort): VideoCommentPager =
         pagerFactory.create(scope, oid, sort)
+
+    override fun createRepliesPager(
+        scope: CoroutineScope,
+        root: Long,
+        oid: Long,
+        type: Int,
+    ): VideoReplyPager = CursorVideoReplyPager(repo.createRepliesPager(scope, root, oid, type))
 
     override suspend fun toggleLike(
         oid: Long,
@@ -163,12 +232,39 @@ class RepositoryVideoCommentPort(
         currentLikeCount: Int,
     ): AppResult<CommentInteraction> = repo.toggleLike(oid, rpid, currentLiked, currentLikeCount)
 
+    override suspend fun toggleLike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        type: Int,
+    ): AppResult<CommentInteraction> = repo.toggleLike(oid, rpid, currentLiked, currentLikeCount, type)
+
+    override suspend fun toggleDislike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+        type: Int,
+    ): AppResult<CommentInteraction> =
+        repo.toggleDislike(oid, rpid, currentLiked, currentLikeCount, currentDisliked, type)
+
     override suspend fun sendComment(
         oid: Long,
         content: String,
         rootId: Long,
         parentId: Long,
     ): AppResult<Comment> = repo.sendComment(oid, content, rootId, parentId)
+
+    override suspend fun sendComment(
+        oid: Long,
+        content: String,
+        rootId: Long,
+        parentId: Long,
+        type: Int,
+        replyToName: String?,
+    ): AppResult<Comment> = repo.sendComment(oid, content, rootId, parentId, type, replyToName)
 }
 
 /** 视频/用户互动端口（由 `ActionRepository` 适配）。 */

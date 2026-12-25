@@ -296,6 +296,24 @@ object BilumeIcons {
         }
     }
 
+    val ThumbDown: ImageVector by lazy {
+        icon("ThumbDown") {
+            moveTo(7f, 14f)
+            lineTo(11f, 14f)
+            lineTo(13.5f, 19.5f)
+            curveTo(15.5f, 19.5f, 16.5f, 18.2f, 16f, 16.5f)
+            lineTo(15.2f, 14f)
+            lineTo(19f, 14f)
+            curveTo(20.6f, 14f, 21.3f, 12.5f, 20.8f, 11f)
+            lineTo(19.2f, 5.8f)
+            curveTo(18.8f, 4.6f, 17.8f, 4f, 16.6f, 4f)
+            lineTo(7f, 4f)
+            close()
+            moveTo(7f, 14f)
+            lineTo(7f, 4f)
+        }
+    }
+
     val Comment: ImageVector by lazy {
         icon("Comment") {
             moveTo(4f, 6f)
@@ -676,7 +694,7 @@ object BilumeIcons {
             Home, OndemandVideo, Explore, Chat, Person,
             PlayArrow, Pause, SkipNext, SkipPrevious, Fullscreen, FullscreenExit,
             VolumeUp, VolumeOff, Subtitles, Speed,
-            Search, Settings, ArrowBack, MoreVert, ThumbUp, Comment, Share, Star,
+            Search, Settings, ArrowBack, MoreVert, ThumbUp, ThumbDown, Comment, Share, Star,
             Favorite, FavoriteBorder, Add, Close, Check, Refresh, Send, Delete, Download,
             Bookmark, History, AccountCircle, Edit, Info, Warning, WifiOff, ExpandMore,
             ChevronRight, Lock, Visibility, Menu, Tune, FilterList, Sort, PictureInPicture,

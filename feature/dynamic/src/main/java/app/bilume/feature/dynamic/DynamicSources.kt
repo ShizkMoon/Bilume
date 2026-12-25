@@ -1,5 +1,7 @@
 package app.bilume.feature.dynamic
 
+import app.bilume.core.common.ApiErrorKind
+import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.common.CursorPager
 import app.bilume.core.data.action.ActionRepository
@@ -7,6 +9,7 @@ import app.bilume.core.data.action.ActionState
 import app.bilume.core.data.dynamic.DynamicRepository
 import app.bilume.core.model.DynamicItem
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -36,6 +39,16 @@ class RepositoryDynamicFeedSource(
 interface DynamicActionSource {
     val videoStates: StateFlow<Map<String, ActionState>>
     val userStates: StateFlow<Map<Long, ActionState>>
+    /** 非视频动态（图文/文章等）的点赞状态，按动态 id 索引。 */
+    val dynamicStates: StateFlow<Map<String, ActionState>> get() = MutableStateFlow(emptyMap())
+
+    suspend fun toggleDynamicLike(
+        dynamicId: String,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+    ): AppResult<ActionState> = AppResult.Failure(
+        AppError.Api(-1, "动态点赞端点未启用", ApiErrorKind.Unknown),
+    )
 
     suspend fun toggleLike(
         bvid: String,
@@ -66,6 +79,13 @@ class RepositoryDynamicActionSource(
 ) : DynamicActionSource {
     override val videoStates: StateFlow<Map<String, ActionState>> = repository.videoStates
     override val userStates: StateFlow<Map<Long, ActionState>> = repository.userStates
+    override val dynamicStates: StateFlow<Map<String, ActionState>> = repository.dynamicStates
+
+    override suspend fun toggleDynamicLike(
+        dynamicId: String,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+    ): AppResult<ActionState> = repository.toggleDynamicLike(dynamicId, currentLiked, currentLikeCount)
 
     override suspend fun toggleLike(
         bvid: String,

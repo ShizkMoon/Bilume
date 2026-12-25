@@ -242,6 +242,7 @@ private fun VideoCommentsPreview() {
             onDraftChange = {},
             onSend = {},
             onLike = {},
+            onDislike = {},
             onReplyTarget = {},
             onLogin = {},
             listState = rememberLazyListState(),

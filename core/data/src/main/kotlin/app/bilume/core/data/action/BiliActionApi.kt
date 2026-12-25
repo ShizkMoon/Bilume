@@ -25,4 +25,7 @@ class BiliActionApi(
 
     override suspend fun forward(bvid: String, aid: Long, content: String?): AppResult<Unit> =
         writeApi.share(aid = aid)
+
+    override suspend fun likeDynamic(dynamicId: String, liked: Boolean): AppResult<Unit> =
+        writeApi.likeDynamic(dynamicId = dynamicId, liked = liked)
 }

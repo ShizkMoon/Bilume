@@ -190,7 +190,7 @@ class RouteCodecTest {
 
     @Test
     fun `route keys are unique and stable`() {
-        assertEquals(22, RouteKeys.ALL.size)
+        assertEquals(23, RouteKeys.ALL.size)
         assertEquals(
             setOf(
                 RouteKeys.HOME,
@@ -200,6 +200,7 @@ class RouteCodecTest {
                 RouteKeys.PROFILE,
                 RouteKeys.SEARCH,
                 RouteKeys.VIDEO,
+                RouteKeys.COMMENT,
                 RouteKeys.BANGUMI_DETAIL,
                 RouteKeys.MESSAGE_THREAD,
                 RouteKeys.USER_SPACE,

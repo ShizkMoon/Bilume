@@ -26,6 +26,8 @@ sealed interface ActionInvalidation {
     data class Video(val bvid: String, override val kind: ActionKind) : ActionInvalidation
 
     data class User(val mid: Long, override val kind: ActionKind) : ActionInvalidation
+
+    data class Dynamic(val dynamicId: String, override val kind: ActionKind) : ActionInvalidation
 }
 
 /** 视频/用户的互动状态（乐观更新后覆盖原始模型字段）。 */
@@ -55,6 +57,10 @@ interface ActionApi {
     suspend fun follow(mid: Long, follow: Boolean): AppResult<Unit>
 
     suspend fun forward(bvid: String, aid: Long, content: String?): AppResult<Unit>
+
+    /** 动态点赞/取消（含图文、文章等非视频动态）。 */
+    suspend fun likeDynamic(dynamicId: String, liked: Boolean): AppResult<Unit> =
+        AppResult.Failure(unsupportedEndpoint("动态点赞端点未启用"))
 }
 
 class UnsupportedActionApi : ActionApi {
@@ -97,6 +103,9 @@ class ActionRepository(
 
     private val _userStates = MutableStateFlow<Map<Long, ActionState>>(emptyMap())
     val userStates: StateFlow<Map<Long, ActionState>> = _userStates.asStateFlow()
+
+    private val _dynamicStates = MutableStateFlow<Map<String, ActionState>>(emptyMap())
+    val dynamicStates: StateFlow<Map<String, ActionState>> = _dynamicStates.asStateFlow()
 
     private val _invalidations = MutableSharedFlow<ActionInvalidation>(extraBufferCapacity = 32)
     val invalidations: SharedFlow<ActionInvalidation> = _invalidations.asSharedFlow()
@@ -293,10 +302,63 @@ class ActionRepository(
         )
     }
 
+    /**
+     * 乐观切换动态点赞；与视频点赞共用同一套在途保护、失败回滚与状态快照。
+     */
+    suspend fun toggleDynamicLike(
+        dynamicId: String,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+    ): AppResult<ActionState> {
+        if (dynamicId.isBlank()) {
+            return AppResult.Failure(AppError.Unknown(IllegalArgumentException("动态 ID 不能为空")))
+        }
+        val key = "dyn-like:$dynamicId"
+        val previous: ActionState?
+        val target: ActionState
+        synchronized(lock) {
+            if (!inFlight.add(key)) {
+                return AppResult.Success(
+                    _dynamicStates.value[dynamicId]
+                        ?: ActionState(liked = currentLiked, likeCount = currentLikeCount),
+                )
+            }
+            previous = _dynamicStates.value[dynamicId]
+            val base = previous ?: ActionState(liked = currentLiked, likeCount = currentLikeCount)
+            val liked = !base.liked
+            target = base.copy(
+                liked = liked,
+                likeCount = (base.likeCount + if (liked) 1 else -1).coerceAtLeast(0),
+            )
+            _dynamicStates.value = _dynamicStates.value + (dynamicId to target)
+        }
+        return try {
+            when (val result = api.likeDynamic(dynamicId, target.liked)) {
+                is AppResult.Success -> {
+                    _invalidations.tryEmit(ActionInvalidation.Dynamic(dynamicId, ActionKind.Like))
+                    AppResult.Success(target)
+                }
+                is AppResult.Failure -> {
+                    rollbackDynamic(dynamicId, previous)
+                    AppResult.Failure(result.error)
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            rollbackDynamic(dynamicId, previous)
+            throw cancellation
+        } catch (throwable: Throwable) {
+            rollbackDynamic(dynamicId, previous)
+            AppResult.Failure(AppError.Unknown(throwable))
+        } finally {
+            synchronized(lock) { inFlight.remove(key) }
+        }
+    }
+
     fun clearLocalState() {
         synchronized(lock) {
             _videoStates.value = emptyMap()
             _userStates.value = emptyMap()
+            _dynamicStates.value = emptyMap()
         }
     }
 
@@ -334,6 +396,16 @@ class ActionRepository(
                 _videoStates.value - bvid
             } else {
                 _videoStates.value + (bvid to previous)
+            }
+        }
+    }
+
+    private fun rollbackDynamic(dynamicId: String, previous: ActionState?) {
+        synchronized(lock) {
+            _dynamicStates.value = if (previous == null) {
+                _dynamicStates.value - dynamicId
+            } else {
+                _dynamicStates.value + (dynamicId to previous)
             }
         }
     }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,13 +39,13 @@ import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.Comment
 import app.bilume.core.model.Reply
-import app.bilume.core.ui.RichText
 import app.bilume.core.ui.UserAvatar
 
 /**
- * 单条评论：头像、昵称、时间、正文（RichText）、点赞与回复数。
+ * 单条根评论：头像、昵称、时间、正文（文字/表情/图片/链接）、点赞与点踩。
  *
- * 预览列表与评论 BottomSheet 共用；[onReply] 非空时显示“回复”入口。
+ * 默认最多预览 3 条回复并显示“共 N 条回复/查看全部”；[onOpenReplies] 打开完整回复线程面板。
+ * 按钮均满足 48dp 触摸目标，状态通过图标、颜色与语义同时表达。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -53,6 +54,8 @@ fun VideoCommentRow(
     onLike: (Comment) -> Unit,
     modifier: Modifier = Modifier,
     onReply: ((Comment) -> Unit)? = null,
+    onDislike: (Comment) -> Unit = {},
+    onOpenReplies: ((Comment) -> Unit)? = null,
     showReplies: Boolean = false,
     maxContentLines: Int = 6,
     isUpAuthor: Boolean = false,
@@ -82,7 +85,7 @@ fun VideoCommentRow(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = comment.author.name,
+                    text = comment.author.name.ifBlank { "我" },
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -107,16 +110,18 @@ fun VideoCommentRow(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = formatRelativeTime(comment.createdAtSec, nowSec),
+                    text = if (comment.rpid < 0L) "发送中…" else formatRelativeTime(comment.createdAtSec, nowSec),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
             }
-            RichText(
-                text = comment.content,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+            CommentBody(
+                content = comment.content,
+                images = comment.images,
+                emotes = comment.emotes,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                textColor = MaterialTheme.colorScheme.onSurface,
                 maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { result ->
@@ -143,10 +148,40 @@ fun VideoCommentRow(
                     )
                 }
             }
-            if (showReplies && comment.replies.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    comment.replies.take(2).forEach { reply ->
-                        ReplyRow(reply = reply, nowSec = nowSec)
+            if (showReplies && (comment.replies.isNotEmpty() || comment.replyCount > 0)) {
+                val total = maxOf(comment.replyCount, comment.replies.size)
+                val preview = comment.replies.take(REPLY_PREVIEW_LIMIT)
+                if (preview.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        preview.forEach { reply ->
+                            ReplyRow(reply = reply, nowSec = nowSec)
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "共 ${formatCount(total.toLong())} 条回复",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (onOpenReplies != null) {
+                        TextButton(
+                            onClick = { onOpenReplies(comment) },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                                .semantics { contentDescription = "查看全部 ${total} 条回复" },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "查看全部",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                            )
+                        }
                     }
                 }
             }
@@ -154,44 +189,27 @@ fun VideoCommentRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val liked = comment.liked
-                TextButton(
+                ReactionToggleButton(
+                    active = comment.liked,
+                    icon = BilumeIcons.ThumbUp,
+                    count = comment.likeCount,
+                    activeDescription = "取消点赞，当前 ${comment.likeCount} 赞",
+                    inactiveDescription = "点赞，当前 ${comment.likeCount} 赞",
+                    nextActive = !comment.liked,
                     onClick = { onLike(comment) },
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                        .semantics {
-                            contentDescription = if (liked) {
-                                "取消点赞，当前 ${comment.likeCount} 赞"
-                            } else {
-                                "点赞，当前 ${comment.likeCount} 赞"
-                            }
-                        },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    BilumeIcon(
-                        icon = BilumeIcons.ThumbUp,
-                        contentDescription = null,
-                        size = 18.dp,
-                        tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = formatCount(comment.likeCount.toLong()),
-                        style = MaterialTheme.typography.labelMediumEmphasized,
-                        color = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (comment.replyCount > 0) {
-                    Text(
-                        text = "回复 ${formatCount(comment.replyCount.toLong())}",
-                        style = MaterialTheme.typography.labelMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                )
+                ReactionToggleButton(
+                    active = comment.disliked,
+                    icon = BilumeIcons.ThumbDown,
+                    count = 0,
+                    activeDescription = "取消点踩，当前 ${comment.likeCount} 赞",
+                    inactiveDescription = "点踩，当前 ${comment.likeCount} 赞",
+                    nextActive = !comment.disliked,
+                    onClick = { onDislike(comment) },
+                    showCount = false,
+                )
+                Spacer(Modifier.weight(1f))
                 if (onReply != null) {
-                    Spacer(Modifier.weight(1f))
                     TextButton(
                         onClick = { onReply(comment) },
                         shapes = ButtonDefaults.shapes(),
@@ -208,6 +226,54 @@ fun VideoCommentRow(
                     }
                 }
             }
+        }
+    }
+}
+
+/** 根评论回复预览条数上限。 */
+internal const val REPLY_PREVIEW_LIMIT = 3
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ReactionToggleButton(
+    active: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    count: Int,
+    activeDescription: String,
+    inactiveDescription: String,
+    nextActive: Boolean,
+    onClick: () -> Unit,
+    showCount: Boolean = true,
+) {
+    val haptic = LocalHapticFeedback.current
+    val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    TextButton(
+        onClick = {
+            haptic.performHapticFeedback(if (nextActive) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+            onClick()
+        },
+        shapes = ButtonDefaults.shapes(),
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .bilumeFocusBorder(MaterialTheme.shapes.medium)
+            .semantics {
+                contentDescription = if (active) activeDescription else inactiveDescription
+            },
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        BilumeIcon(
+            icon = icon,
+            contentDescription = null,
+            size = 18.dp,
+            tint = tint,
+        )
+        if (showCount) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = formatCount(count.toLong()),
+                style = MaterialTheme.typography.labelMediumEmphasized,
+                color = tint,
+            )
         }
     }
 }
@@ -232,12 +298,23 @@ private fun CommentTonalLabel(
     }
 }
 
+/**
+ * 回复条目（预览与回复线程面板共用）。面板中传入互动回调后显示点赞/点踩/回复按钮。
+ */
 @Composable
-private fun ReplyRow(reply: Reply, nowSec: Long) {
+internal fun ReplyRow(
+    reply: Reply,
+    nowSec: Long,
+    modifier: Modifier = Modifier,
+    onLike: ((Reply) -> Unit)? = null,
+    onDislike: ((Reply) -> Unit)? = null,
+    onReply: ((Reply) -> Unit)? = null,
+    maxLines: Int = 3,
+) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 36.dp),
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         UserAvatar(
@@ -245,11 +322,14 @@ private fun ReplyRow(reply: Reply, nowSec: Long) {
             name = reply.author.name,
             size = 24.dp,
         )
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             val target = reply.replyToName?.takeIf { it.isNotBlank() }
             Text(
                 text = buildString {
-                    append(reply.author.name)
+                    append(reply.author.name.ifBlank { "我" })
                     if (target != null) append(" 回复 $target")
                 },
                 style = MaterialTheme.typography.labelMediumEmphasized,
@@ -257,18 +337,67 @@ private fun ReplyRow(reply: Reply, nowSec: Long) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            RichText(
-                text = reply.content,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 3,
+            CommentBody(
+                content = reply.content,
+                images = reply.images,
+                emotes = reply.emotes,
+                textStyle = MaterialTheme.typography.bodySmall,
+                textColor = MaterialTheme.colorScheme.onSurface,
+                maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = formatRelativeTime(reply.createdAtSec, nowSec),
+                text = if (reply.rpid < 0L) "发送中…" else formatRelativeTime(reply.createdAtSec, nowSec),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (onLike != null || onDislike != null || onReply != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (onLike != null) {
+                        ReactionToggleButton(
+                            active = reply.liked,
+                            icon = BilumeIcons.ThumbUp,
+                            count = reply.likeCount,
+                            activeDescription = "取消回复点赞，当前 ${reply.likeCount} 赞",
+                            inactiveDescription = "点赞回复，当前 ${reply.likeCount} 赞",
+                            nextActive = !reply.liked,
+                            onClick = { onLike(reply) },
+                        )
+                    }
+                    if (onDislike != null) {
+                        ReactionToggleButton(
+                            active = reply.disliked,
+                            icon = BilumeIcons.ThumbDown,
+                            count = 0,
+                            activeDescription = "取消回复点踩",
+                            inactiveDescription = "点踩回复",
+                            nextActive = !reply.disliked,
+                            onClick = { onDislike(reply) },
+                            showCount = false,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (onReply != null) {
+                        TextButton(
+                            onClick = { onReply(reply) },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                                .semantics { contentDescription = "回复 ${reply.author.name}" },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "回复",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

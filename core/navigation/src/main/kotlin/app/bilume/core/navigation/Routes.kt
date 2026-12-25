@@ -19,6 +19,7 @@ object RouteKeys {
 
     const val SEARCH = "search"
     const val VIDEO = "video"
+    const val COMMENT = "comment"
     const val BANGUMI_DETAIL = "bangumi_detail"
     const val MESSAGE_THREAD = "message_thread"
     const val USER_SPACE = "user_space"
@@ -44,6 +45,7 @@ object RouteKeys {
         PROFILE,
         SEARCH,
         VIDEO,
+        COMMENT,
         BANGUMI_DETAIL,
         MESSAGE_THREAD,
         USER_SPACE,
@@ -140,6 +142,22 @@ data class VideoRoute(
         /** 相关推荐页签。 */
         const val TAB_RELATED: Int = 2
     }
+}
+
+/** 独立评论区路由：复用视频评论组件，服务动态/文章等非视频评论目标。 */
+@Serializable
+@SerialName(RouteKeys.COMMENT)
+data class CommentRoute(
+    val oid: Long,
+    val type: Int,
+    val title: String = "评论",
+) : BilumeRoute {
+    init {
+        require(oid > 0L) { "oid must be positive" }
+        require(type > 0) { "type must be positive" }
+    }
+
+    override val routeKey: String get() = RouteKeys.COMMENT
 }
 
 @Serializable

@@ -12,6 +12,7 @@ import app.bilume.core.datastore.CacheClearTarget
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.model.Comment
 import app.bilume.core.model.CommentKind
+import app.bilume.core.model.Reply
 import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoPage
@@ -106,6 +107,24 @@ fun testComment(
     createdAtSec = 1_700_000_100L,
     kind = CommentKind.Text,
     rawType = null,
+)
+
+fun testReply(
+    rpid: Long,
+    content: String,
+    likeCount: Int = 0,
+    liked: Boolean = false,
+    replyToName: String? = null,
+): Reply = Reply(
+    rpid = rpid,
+    rootId = 501L,
+    parentId = 501L,
+    author = UserSummary(mid = 77L, name = "回复者"),
+    content = content,
+    likeCount = likeCount,
+    liked = liked,
+    createdAtSec = 1_700_000_100L,
+    replyToName = replyToName,
 )
 
 class FakePlayerEngine : PlayerEngine, PlaybackSessionControl {
@@ -395,13 +414,56 @@ class FakeCommentPager(
     }
 }
 
+class FakeReplyPager(
+    initial: PagingState<Reply> = PagingState(),
+    initialTotal: Int = 0,
+) : VideoReplyPager {
+    private val _state = MutableStateFlow(initial)
+    override val state: StateFlow<PagingState<Reply>> = _state
+    private val _total = MutableStateFlow(initialTotal)
+    override val total: StateFlow<Int> = _total
+    var refreshCalls: Int = 0
+    var loadMoreCalls: Int = 0
+    var retryCalls: Int = 0
+    var retryLoadMoreCalls: Int = 0
+    var lastVisibleIndex: Int? = null
+
+    fun emit(value: PagingState<Reply>, total: Int? = null) {
+        _state.value = value
+        if (total != null) _total.value = total
+    }
+
+    override fun refresh() { refreshCalls++ }
+    override fun loadMore() { loadMoreCalls++ }
+    override fun retry() { retryCalls++ }
+    override fun retryLoadMore() { retryLoadMoreCalls++ }
+    override fun onVisibleIndexChanged(lastVisibleIndex: Int) { this.lastVisibleIndex = lastVisibleIndex }
+}
+
 class FakeCommentPort : VideoCommentPort {
+    data class SendCall(
+        val oid: Long,
+        val content: String,
+        val rootId: Long,
+        val parentId: Long,
+        val type: Int,
+        val replyToName: String?,
+    )
+
     override val interactions = MutableStateFlow<Map<Long, CommentInteraction>>(emptyMap())
     override val pendingComments = MutableStateFlow<List<Comment>>(emptyList())
     val pagers = mutableListOf<Triple<Long, VideoCommentSort, FakeCommentPager>>()
+    val replyPagers = mutableListOf<Triple<Long, Long, FakeReplyPager>>()
+    val sendCalls = mutableListOf<SendCall>()
+    val likeCalls = mutableListOf<Triple<Long, Long, Boolean>>()
+    val dislikeCalls = mutableListOf<Pair<Long, Boolean>>()
     var pageState: (Long, VideoCommentSort) -> PagingState<Comment> = { _, _ ->
         PagingState(items = listOf(testComment()), initialized = true, end = true)
     }
+    var replyPageState: (Long, Long, Int) -> PagingState<Reply> = { _, _, _ ->
+        PagingState(initialized = true, end = true)
+    }
+    var replyTotal: Int = 0
     var toggleLikeHandler: suspend (Long, Long, Boolean, Int) -> AppResult<CommentInteraction> = { _, _, liked, count ->
         AppResult.Success(
             CommentInteraction(
@@ -410,13 +472,29 @@ class FakeCommentPort : VideoCommentPort {
             ),
         )
     }
+    var toggleDislikeHandler: suspend (Long, Long, Boolean, Int, Boolean) -> AppResult<CommentInteraction> = { _, _, liked, count, disliked ->
+        val nextDisliked = !disliked
+        AppResult.Success(
+            CommentInteraction(
+                liked = if (nextDisliked) false else liked,
+                likeCount = if (nextDisliked && liked) (count - 1).coerceAtLeast(0) else count,
+                disliked = nextDisliked,
+            ),
+        )
+    }
     var sendHandler: suspend (Long, String, Long, Long) -> AppResult<Comment> = { _, content, _, _ ->
         AppResult.Success(testComment(rpid = 999L, content = content))
     }
+    var typedSendHandler: (suspend (SendCall) -> AppResult<Comment>)? = null
 
     override fun effectiveComment(comment: Comment): Comment {
         val interaction = interactions.value[comment.rpid] ?: return comment
-        return comment.copy(liked = interaction.liked, likeCount = interaction.likeCount)
+        return comment.copy(liked = interaction.liked, likeCount = interaction.likeCount, disliked = interaction.disliked)
+    }
+
+    override fun effectiveReply(reply: Reply): Reply {
+        val interaction = interactions.value[reply.rpid] ?: return reply
+        return reply.copy(liked = interaction.liked, likeCount = interaction.likeCount, disliked = interaction.disliked)
     }
 
     override fun createPager(scope: CoroutineScope, oid: Long, sort: VideoCommentSort): VideoCommentPager {
@@ -425,19 +503,58 @@ class FakeCommentPort : VideoCommentPort {
         return pager
     }
 
+    override fun createRepliesPager(
+        scope: CoroutineScope,
+        root: Long,
+        oid: Long,
+        type: Int,
+    ): VideoReplyPager {
+        val pager = FakeReplyPager(replyPageState(root, oid, type), replyTotal)
+        replyPagers += Triple(root, oid, pager)
+        return pager
+    }
+
     override suspend fun toggleLike(
         oid: Long,
         rpid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
-    ): AppResult<CommentInteraction> = toggleLikeHandler(oid, rpid, currentLiked, currentLikeCount)
+    ): AppResult<CommentInteraction> {
+        likeCalls += Triple(oid, rpid, !currentLiked)
+        return toggleLikeHandler(oid, rpid, currentLiked, currentLikeCount)
+    }
+
+    override suspend fun toggleDislike(
+        oid: Long,
+        rpid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentDisliked: Boolean,
+        type: Int,
+    ): AppResult<CommentInteraction> {
+        dislikeCalls += oid to !currentDisliked
+        return toggleDislikeHandler(oid, rpid, currentLiked, currentLikeCount, currentDisliked)
+    }
 
     override suspend fun sendComment(
         oid: Long,
         content: String,
         rootId: Long,
         parentId: Long,
-    ): AppResult<Comment> = sendHandler(oid, content, rootId, parentId)
+    ): AppResult<Comment> = sendComment(oid, content, rootId, parentId, 1, null)
+
+    override suspend fun sendComment(
+        oid: Long,
+        content: String,
+        rootId: Long,
+        parentId: Long,
+        type: Int,
+        replyToName: String?,
+    ): AppResult<Comment> {
+        val call = SendCall(oid, content, rootId, parentId, type, replyToName)
+        sendCalls += call
+        return typedSendHandler?.invoke(call) ?: sendHandler(oid, content, rootId, parentId)
+    }
 }
 
 class FakeActionPort : VideoActionPort {

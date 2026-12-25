@@ -30,6 +30,8 @@ import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.TimelineMarkKind
 import app.bilume.core.player.TimelineMarkSource
 import app.bilume.core.model.VideoDetail
+import app.bilume.core.model.Reply
+import app.bilume.core.model.UserSummary
 import app.bilume.core.model.VideoSummary
 import app.bilume.core.model.WatchLaterItem
 import kotlinx.coroutines.CompletableDeferred
@@ -1331,5 +1333,184 @@ class VideoViewModelTest {
         assertEquals(2, h.engine.loaded.size)
         assertTrue(h.engine.pauseCalls >= 1)
         assertEquals(2, h.danmaku.prefetchCalls.size)
+    }
+
+    @Test
+    fun `reply thread paginates and reports server total`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val root = testComment(rpid = 501L, replyCount = 5).copy(
+            replies = listOf(testReply(601L, "预览一"), testReply(602L, "预览二")),
+        )
+        h.comments.pageState = { _, _ ->
+            PagingState(items = listOf(root), initialized = true, end = true)
+        }
+        h.comments.replyTotal = 5
+        h.comments.replyPageState = { _, _, _ ->
+            PagingState(
+                items = listOf(testReply(601L, "第一页一"), testReply(602L, "第一页二")),
+                initialized = true,
+                end = false,
+            )
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        vm.openComments()
+        advanceUntilIdle()
+
+        vm.openCommentReplies(vm.commentSheet.value.items.single())
+        advanceUntilIdle()
+        val thread = vm.commentSheet.value.replyThread
+        assertNotNull(thread)
+        assertEquals(listOf(601L, 602L), thread!!.replies.map { it.rpid })
+        assertEquals(5, thread.total)
+        assertFalse(thread.end)
+        assertEquals(listOf(Triple(501L, 100L, 1)), h.comments.replyPagers.map { Triple(it.first, it.second, it.third.refreshCalls) })
+
+        val replyPager = h.comments.replyPagers.single().third
+        replyPager.emit(
+            PagingState(
+                items = listOf(testReply(601L, "第一页一"), testReply(602L, "第一页二"), testReply(603L, "第二页")),
+                initialized = true,
+                end = true,
+            ),
+            total = 6,
+        )
+        advanceUntilIdle()
+        val loaded = vm.commentSheet.value.replyThread!!
+        assertEquals(listOf(601L, 602L, 603L), loaded.replies.map { it.rpid })
+        assertEquals(6, loaded.total)
+        assertTrue(loaded.end)
+
+        vm.closeCommentReplies()
+        assertNull(vm.commentSheet.value.replyThread)
+    }
+
+    @Test
+    fun `comment and reply dislike toggle optimistically rolls back and stays exclusive with like`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val root = testComment(rpid = 501L, likeCount = 7, liked = false)
+        h.comments.pageState = { _, _ ->
+            PagingState(items = listOf(root), initialized = true, end = true)
+        }
+        h.comments.replyPageState = { _, _, _ ->
+            PagingState(items = listOf(testReply(601L, "回复")), initialized = true, end = true)
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        vm.openComments()
+        advanceUntilIdle()
+
+        val likeGate = CompletableDeferred<AppResult<CommentInteraction>>()
+        h.comments.toggleLikeHandler = { _, _, _, _ -> likeGate.await() }
+        vm.toggleCommentLike(vm.commentSheet.value.items.single())
+        runCurrent()
+        assertTrue(vm.commentSheet.value.items.single().liked)
+        assertEquals(8, vm.commentSheet.value.items.single().likeCount)
+        likeGate.complete(AppResult.Success(CommentInteraction(liked = true, likeCount = 8)))
+        advanceUntilIdle()
+        assertTrue(vm.commentSheet.value.items.single().liked)
+
+        val dislikeGate = CompletableDeferred<AppResult<CommentInteraction>>()
+        h.comments.toggleDislikeHandler = { _, _, _, _, _ -> dislikeGate.await() }
+        vm.toggleCommentDislike(vm.commentSheet.value.items.single())
+        runCurrent()
+        val optimistic = vm.commentSheet.value.items.single()
+        assertTrue(optimistic.disliked)
+        assertFalse(optimistic.liked)
+        assertEquals(7, optimistic.likeCount)
+        dislikeGate.complete(
+            AppResult.Success(CommentInteraction(liked = false, likeCount = 7, disliked = true)),
+        )
+        advanceUntilIdle()
+        assertTrue(vm.commentSheet.value.items.single().disliked)
+        assertEquals(listOf(100L to true), h.comments.dislikeCalls)
+
+        // 取消点踩失败时回滚到已点踩状态。
+        val failGate = CompletableDeferred<AppResult<CommentInteraction>>()
+        h.comments.toggleDislikeHandler = { _, _, _, _, _ -> failGate.await() }
+        vm.toggleCommentDislike(vm.commentSheet.value.items.single())
+        runCurrent()
+        assertFalse(vm.commentSheet.value.items.single().disliked)
+        failGate.complete(AppResult.Failure(AppError.NetworkUnavailable))
+        advanceUntilIdle()
+        assertTrue(vm.commentSheet.value.items.single().disliked)
+        assertEquals(7, vm.commentSheet.value.items.single().likeCount)
+
+        // 回复线程中的点踩/点赞共用同一套互斥与回滚。
+        vm.openCommentReplies(vm.commentSheet.value.items.single())
+        advanceUntilIdle()
+        val reply = vm.commentSheet.value.replyThread!!.replies.single()
+        h.comments.toggleDislikeHandler = { _, _, _, _, _ ->
+            AppResult.Success(CommentInteraction(liked = false, likeCount = 0, disliked = true))
+        }
+        vm.toggleReplyDislike(reply)
+        runCurrent()
+        assertTrue(vm.commentSheet.value.replyThread!!.replies.single().disliked)
+        advanceUntilIdle()
+        assertTrue(vm.commentSheet.value.replyThread!!.replies.single().disliked)
+        h.comments.toggleLikeHandler = { _, _, _, _ ->
+            AppResult.Success(CommentInteraction(liked = true, likeCount = 1, disliked = false))
+        }
+        vm.toggleReplyLike(vm.commentSheet.value.replyThread!!.replies.single())
+        advanceUntilIdle()
+        val updated = vm.commentSheet.value.replyThread!!.replies.single()
+        assertTrue(updated.liked)
+        assertFalse(updated.disliked)
+        assertEquals(1, updated.likeCount)
+    }
+
+    @Test
+    fun `reply send prefixes target mention and inserts local reply`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val root = testComment(rpid = 501L, replyCount = 2)
+        val target = Reply(
+            rpid = 602L,
+            rootId = 501L,
+            parentId = 501L,
+            author = UserSummary(mid = 77L, name = "路人甲"),
+            content = "原回复",
+            likeCount = 0,
+            liked = false,
+            createdAtSec = 1_700_000_100L,
+        )
+        h.comments.pageState = { _, _ ->
+            PagingState(items = listOf(root), initialized = true, end = true)
+        }
+        h.comments.replyPageState = { _, _, _ ->
+            PagingState(items = listOf(target), initialized = true, end = true)
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        vm.openComments()
+        advanceUntilIdle()
+        vm.openCommentReplies(vm.commentSheet.value.items.single())
+        advanceUntilIdle()
+
+        vm.setReplyTargetReply(target)
+        vm.setReplyDraft("收到")
+        h.comments.typedSendHandler = { call ->
+            AppResult.Success(
+                testComment(rpid = 900L, content = call.content).copy(
+                    rootId = call.rootId,
+                    parentId = call.parentId,
+                ),
+            )
+        }
+        vm.sendReply()
+        advanceUntilIdle()
+
+        val call = h.comments.sendCalls.single()
+        assertEquals(100L, call.oid)
+        assertEquals(501L, call.rootId)
+        assertEquals(602L, call.parentId)
+        assertEquals(1, call.type)
+        assertEquals("路人甲", call.replyToName)
+        assertEquals("回复 @路人甲 : 收到", call.content)
+        val thread = vm.commentSheet.value.replyThread!!
+        assertEquals(listOf(900L, 602L), thread.replies.map { it.rpid })
+        assertEquals("", thread.draft)
+        assertNull(thread.replyTarget)
+        assertEquals(3, thread.total)
+        assertEquals(3, vm.commentSheet.value.items.single().replyCount)
     }
 }

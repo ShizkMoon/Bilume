@@ -21,6 +21,7 @@ import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.danmaku.DanmakuProtocolConfig
 import app.bilume.core.model.Comment
+import app.bilume.core.model.Reply
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoPage
 import app.bilume.core.model.VideoSummary
@@ -133,8 +134,16 @@ class VideoViewModel(
     private val _skippableMark = MutableStateFlow<TimelineMark?>(null)
     val skippableMark: StateFlow<TimelineMark?> = _skippableMark.asStateFlow()
 
-    private val _commentSheet = MutableStateFlow(CommentSheetUiState())
-    val commentSheet: StateFlow<CommentSheetUiState> = _commentSheet.asStateFlow()
+    private val commentController = CommentController(
+        comments = deps.comments,
+        scope = viewModelScope,
+        oidProvider = { _uiState.value.detail?.aid ?: 0L },
+        type = 1,
+        isLoggedIn = { deps.isLoggedIn.value },
+        onMessage = ::emitMessage,
+        onRequireLogin = ::emitLoginRequest,
+    )
+    val commentSheet: StateFlow<CommentSheetUiState> = commentController.state
 
     private val _selectedVideoTab = MutableStateFlow(
         savedStateHandle.get<Int>(KEY_SELECTED_VIDEO_TAB)?.coerceIn(0, VIDEO_CONTENT_TAB_COUNT - 1)
@@ -155,8 +164,6 @@ class VideoViewModel(
     private var relatedJob: Job? = null
     private var marksJob: Job? = null
     private var danmakuCacheJob: Job? = null
-    private var sheetJob: Job? = null
-    private var commentSendJob: Job? = null
 
     // 当前播放运行时；离开页面时整体释放，回到页面时重建并恢复进度但不自动出声。
     private var runtimeActive = initialActive
@@ -170,11 +177,6 @@ class VideoViewModel(
     private var requestedStartPositionMs = 0L
     private var danmakuCid = 0L
     private var lastDanmakuDurationMs = 0L
-
-    private var sheetPager: VideoCommentPager? = null
-    private var sheetBase: List<Comment> = emptyList()
-    private var sentComments: List<Comment> = emptyList()
-    private var sentCommentsAid: Long? = null
 
     private var serverSegments: Map<Int, List<Danmaku>> = emptyMap()
     private var immediateMarks: List<TimelineMark> = emptyList()
@@ -209,7 +211,6 @@ class VideoViewModel(
             _playerState.value = PlayerState.Released
         }
         observeSubtitles()
-        observeComments()
         observePosition()
         viewModelScope.launch {
             preferences = try {
@@ -363,13 +364,6 @@ class VideoViewModel(
             subtitleController.selectLanguage(preferred)
         } else {
             subtitleController.setEnabled(true)
-        }
-    }
-
-    private fun observeComments() {
-        viewModelScope.launch {
-            combine(deps.comments.interactions, deps.comments.pendingComments) { _, _ -> Unit }
-                .collect { rebuildCommentViews() }
         }
     }
 
@@ -803,58 +797,6 @@ class VideoViewModel(
             )
         }
         if (marks.isEmpty()) _skippableMark.value = null
-    }
-
-    private fun rebuildCommentViews() {
-        val pending = deps.comments.pendingComments.value
-        val sheet = (pending + sentComments + sheetBase)
-            .distinctBy { it.rpid }
-            .map { deps.comments.effectiveComment(it) }
-        _commentSheet.update { it.copy(items = sheet) }
-    }
-
-    private fun createSheetPager(aid: Long, sort: VideoCommentSort) {
-        sheetJob?.cancel()
-        sheetBase = emptyList()
-        if (sentCommentsAid != null && sentCommentsAid != aid) {
-            sentComments = emptyList()
-            sentCommentsAid = null
-        }
-        val pager = deps.comments.createPager(viewModelScope, aid, sort)
-        sheetPager = pager
-        _commentSheet.update {
-            it.copy(
-                items = emptyList(),
-                initialized = false,
-                refreshing = true,
-                loadingMore = false,
-                end = false,
-                refreshError = null,
-                loadMoreError = null,
-            )
-        }
-        sheetJob = viewModelScope.launch {
-            pager.state.collect { paging ->
-                sheetBase = paging.items
-                if (sentComments.isNotEmpty()) {
-                    val serverIds = paging.items.mapTo(HashSet()) { it.rpid }
-                    sentComments = sentComments.filterNot { it.rpid in serverIds }
-                    if (sentComments.isEmpty()) sentCommentsAid = null
-                }
-                rebuildCommentViews()
-                _commentSheet.update { state ->
-                    state.copy(
-                        initialized = paging.initialized,
-                        refreshing = paging.refreshing,
-                        loadingMore = paging.loadingMore,
-                        end = paging.end,
-                        refreshError = paging.refreshError?.toUiMessage(),
-                        loadMoreError = paging.loadMoreError?.toUiMessage(),
-                    )
-                }
-            }
-        }
-        pager.refresh()
     }
 
     private fun videoDefaults(detail: VideoDetail): ActionState = ActionState(
@@ -1478,129 +1420,96 @@ class VideoViewModel(
     }
 
     fun openComments() {
-        val aid = _uiState.value.detail?.aid ?: return
-        if (aid <= 0L) return
-        _commentSheet.update { it.copy(visible = true) }
-        createSheetPager(aid, _commentSheet.value.sort)
+        commentController.open()
     }
 
     /** Ensures the embedded comments page has a pager without opening the legacy overlay pane. */
     fun ensureCommentsLoaded() {
-        val aid = _uiState.value.detail?.aid ?: return
-        if (aid <= 0L || sheetPager != null) return
-        createSheetPager(aid, _commentSheet.value.sort)
+        commentController.ensureLoaded()
     }
 
     fun closeComments() {
-        _commentSheet.update { it.copy(visible = false, replyTarget = null) }
+        commentController.close()
     }
 
     fun setCommentSort(sort: VideoCommentSort) {
-        if (_commentSheet.value.sort == sort) return
-        _commentSheet.update { it.copy(sort = sort) }
-        val aid = _uiState.value.detail?.aid ?: return
-        if (_commentSheet.value.visible || sheetPager != null) createSheetPager(aid, sort)
+        commentController.setSort(sort)
     }
 
     fun refreshComments() {
-        sheetPager?.refresh()
+        commentController.refresh()
     }
 
     fun loadMoreComments() {
-        sheetPager?.loadMore()
+        commentController.loadMore()
     }
 
     fun setCommentDraft(text: String) {
-        _commentSheet.update { it.copy(draft = text, sendError = null) }
+        commentController.setDraft(text)
     }
 
     fun setReplyTarget(comment: Comment?) {
-        _commentSheet.update { it.copy(replyTarget = comment) }
+        commentController.setReplyTarget(comment)
     }
 
     fun sendComment() {
-        val sheet = _commentSheet.value
-        val text = sheet.draft.trim()
-        val aid = _uiState.value.detail?.aid ?: return
-        if (aid <= 0L || text.isEmpty() || sheet.sending || commentSendJob?.isActive == true) return
-        if (!deps.isLoggedIn.value) {
-            _commentSheet.update {
-                it.copy(sendError = UiMessage("需要登录", "登录后发表评论", canRetry = false, nextAction = UiNextAction.Login))
-            }
-            emitLoginRequest()
-            return
-        }
-        val target = sheet.replyTarget
-        _commentSheet.update { it.copy(sending = true, sendError = null) }
-        commentSendJob = viewModelScope.launch {
-            val rootId = target?.let { if (it.rootId > 0L) it.rootId else it.rpid } ?: 0L
-            val parentId = target?.rpid ?: 0L
-            when (val result = deps.comments.sendComment(aid, text, rootId, parentId)) {
-                is AppResult.Success -> {
-                    val sent = result.value
-                    if (sent.rpid > 0L) {
-                        sentCommentsAid = aid
-                        sentComments = listOf(sent) + sentComments.filterNot { it.rpid == sent.rpid }
-                        rebuildCommentViews()
-                    } else {
-                        sheetPager?.refresh()
-                    }
-                    _commentSheet.update {
-                        it.copy(sending = false, draft = "", replyTarget = null, sendError = null)
-                    }
-                    emitMessage("评论已发送")
-                }
-                is AppResult.Failure -> {
-                    val error = result.error
-                    val message = if (error.isLoginRelated()) {
-                        UiMessage("需要登录", "登录后发表评论", canRetry = false, nextAction = UiNextAction.Login)
-                    } else {
-                        error.toUiMessage()
-                    }
-                    _commentSheet.update { it.copy(sending = false, sendError = message) }
-                    if (error.isLoginRelated()) emitLoginRequest() else emitMessage("评论发送失败，草稿已保留")
-                }
-            }
-        }
+        commentController.sendComment()
+    }
+
+    fun openCommentReplies(comment: Comment) {
+        commentController.openReplies(comment)
+    }
+
+    fun closeCommentReplies() {
+        commentController.closeReplies()
+    }
+
+    fun refreshCommentReplies() {
+        commentController.refreshReplies()
+    }
+
+    fun loadMoreCommentReplies() {
+        commentController.loadMoreReplies()
+    }
+
+    fun retryCommentReplies() {
+        commentController.retryReplies()
+    }
+
+    fun retryLoadMoreCommentReplies() {
+        commentController.retryLoadMoreReplies()
+    }
+
+    fun onCommentRepliesVisibleIndexChanged(lastVisibleIndex: Int) {
+        commentController.onRepliesVisibleIndexChanged(lastVisibleIndex)
+    }
+
+    fun setReplyDraft(text: String) {
+        commentController.setReplyDraft(text)
+    }
+
+    fun setReplyTargetReply(reply: Reply?) {
+        commentController.setReplyTargetReply(reply)
+    }
+
+    fun sendReply() {
+        commentController.sendReply()
     }
 
     fun toggleCommentLike(comment: Comment) {
-        val aid = _uiState.value.detail?.aid ?: return
-        if (aid <= 0L) return
-        if (!deps.isLoggedIn.value) {
-            emitLoginRequest()
-            return
-        }
-        val key = "comment-like:${comment.rpid}"
-        if (!inFlightActions.add(key)) return
-        val beforeLiked = comment.liked
-        val beforeCount = comment.likeCount
-        val newLiked = !beforeLiked
-        val newCount = (beforeCount + if (newLiked) 1 else -1).coerceAtLeast(0)
-        updateCommentLikeLocally(comment.rpid, newLiked, newCount)
-        viewModelScope.launch {
-            try {
-                when (val result = deps.comments.toggleLike(aid, comment.rpid, beforeLiked, beforeCount)) {
-                    is AppResult.Success -> updateCommentLikeLocally(comment.rpid, result.value.liked, result.value.likeCount)
-                    is AppResult.Failure -> {
-                        updateCommentLikeLocally(comment.rpid, beforeLiked, beforeCount)
-                        emitMessage("操作失败，请稍后重试")
-                    }
-                }
-            } finally {
-                inFlightActions.remove(key)
-            }
-        }
+        commentController.toggleCommentLike(comment)
     }
 
-    private fun updateCommentLikeLocally(rpid: Long, liked: Boolean, likeCount: Int) {
-        _commentSheet.update { state ->
-            state.copy(
-                items = state.items.map {
-                    if (it.rpid == rpid) it.copy(liked = liked, likeCount = likeCount) else it
-                },
-            )
-        }
+    fun toggleCommentDislike(comment: Comment) {
+        commentController.toggleCommentDislike(comment)
+    }
+
+    fun toggleReplyLike(reply: Reply) {
+        commentController.toggleReplyLike(reply)
+    }
+
+    fun toggleReplyDislike(reply: Reply) {
+        commentController.toggleReplyDislike(reply)
     }
 
     override fun onCleared() {
@@ -1608,14 +1517,13 @@ class VideoViewModel(
         relatedJob?.cancel()
         marksJob?.cancel()
         danmakuCacheJob?.cancel()
-        sheetJob?.cancel()
-        commentSendJob?.cancel()
         playerStateJob?.cancel()
         subtitleJob?.cancel()
         positionCollectorJob?.cancel()
         runtimeVersion++
         runtimeActive = false
         controller.release()
+        commentController.release()
         _playerState.value = PlayerState.Released
         super.onCleared()
     }

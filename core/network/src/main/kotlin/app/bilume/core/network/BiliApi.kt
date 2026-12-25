@@ -178,6 +178,14 @@ interface BiliApi {
         sort: CommentSort = CommentSort.Hot,
     ): AppResult<CommentPage>
 
+    /** 与 [comments] 相同，但显式指定评论区类型（视频为 1，动态由 `basic.comment_type` 提供）。 */
+    suspend fun comments(
+        oid: Long,
+        cursor: String?,
+        sort: CommentSort,
+        type: Int,
+    ): AppResult<CommentPage> = comments(oid, cursor, sort)
+
     /**
      * 子回复分页。`cursor` 为下一页页码字符串；`oid` 缺失时不上送该参数。
      */
@@ -186,6 +194,14 @@ interface BiliApi {
         cursor: String? = null,
         oid: Long? = null,
     ): AppResult<ReplyPage>
+
+    /** 与 [replies] 相同，但显式指定评论区类型。 */
+    suspend fun replies(
+        root: Long,
+        cursor: String?,
+        oid: Long?,
+        type: Int,
+    ): AppResult<ReplyPage> = replies(root, cursor, oid)
 
     /** 用户空间资料与第一页投稿（WBI，两次请求合并）。 */
     suspend fun userSpace(mid: Long, page: Int = 1): AppResult<UserSpace>

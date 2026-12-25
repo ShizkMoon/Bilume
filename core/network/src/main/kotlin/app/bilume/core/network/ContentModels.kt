@@ -28,6 +28,7 @@ data class ReplyPage(
     val replies: List<Reply> = emptyList(),
     val nextCursor: String? = null,
     val end: Boolean = false,
+    val total: Int = 0,
 )
 
 data class DynamicPage(

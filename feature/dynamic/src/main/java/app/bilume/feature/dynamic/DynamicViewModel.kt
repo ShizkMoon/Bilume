@@ -12,7 +12,9 @@ import app.bilume.core.common.CursorPager
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.action.ActionRepository
 import app.bilume.core.data.action.ActionState
+import app.bilume.core.data.comment.CommentSent
 import app.bilume.core.data.dynamic.DynamicRepository
+import app.bilume.core.model.CommentTarget
 import app.bilume.core.model.DynamicItem
 import app.bilume.core.model.DynamicStats
 import app.bilume.core.ui.UiNextAction
@@ -68,6 +70,10 @@ sealed interface DynamicEffect {
 
 internal fun likeActionKey(bvid: String): String = "like:$bvid"
 
+internal fun dynamicLikeActionKey(dynamicId: String): String = "dyn-like:$dynamicId"
+
+internal fun commentTargetKey(target: CommentTarget): String = "${target.type}:${target.oid}"
+
 internal fun forwardActionKey(bvid: String): String = "forward:$bvid"
 
 internal fun followActionKey(mid: Long): String = "follow:$mid"
@@ -83,11 +89,16 @@ class DynamicViewModel(
     private val feedSource: DynamicFeedSource,
     private val actionSource: DynamicActionSource,
     private val isLoggedIn: () -> Boolean = { true },
+    private val commentSent: SharedFlow<CommentSent>? = null,
 ) : ViewModel() {
 
     private val pagingState = MutableStateFlow(PagingState<DynamicItem>())
     private val pendingActions = MutableStateFlow<Set<String>>(emptySet())
     private val loginRequired = MutableStateFlow(!isLoggedIn())
+    private val commentBoosts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    private val feedExtras = combine(pagingState, actionSource.dynamicStates, commentBoosts) { paging, dynamic, boosts ->
+        Triple(paging, dynamic, boosts)
+    }
 
     private var pagerScope: CoroutineScope? = null
     private var pager: CursorPager<String, DynamicItem>? = null
@@ -97,14 +108,16 @@ class DynamicViewModel(
     val effects: SharedFlow<DynamicEffect> = _effects.asSharedFlow()
 
     val uiState: StateFlow<DynamicUiState> = combine(
-        pagingState,
+        feedExtras,
         actionSource.videoStates,
         actionSource.userStates,
         pendingActions,
         loginRequired,
-    ) { paging, videoStates, userStates, pending, login ->
+    ) { extras, videoStates, userStates, pending, login ->
         DynamicFeedSnapshot(
-            paging = paging,
+            paging = extras.first,
+            dynamicStates = extras.second,
+            commentBoosts = extras.third,
             videoStates = videoStates,
             userStates = userStates,
             pending = pending,
@@ -120,11 +133,20 @@ class DynamicViewModel(
 
     init {
         if (!loginRequired.value) startPager()
+        commentSent?.let { sent ->
+            viewModelScope.launch {
+                sent.collect { event ->
+                    val key = "${event.type}:${event.oid}"
+                    commentBoosts.value = commentBoosts.value + (key to ((commentBoosts.value[key] ?: 0) + 1))
+                }
+            }
+        }
     }
 
     /** Refreshes the first page; starts a new pager when there is none. */
     fun refresh() {
         if (loginRequired.value) return
+        commentBoosts.value = emptyMap()
         val active = pager
         if (active == null) {
             startPager()
@@ -159,6 +181,7 @@ class DynamicViewModel(
         actionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         pagingState.value = PagingState()
         pendingActions.value = emptySet()
+        commentBoosts.value = emptyMap()
         actionSource.clearLocalState()
         loginRequired.value = !isLoggedIn()
     }
@@ -176,19 +199,38 @@ class DynamicViewModel(
         }
     }
 
-    /** Toggles the like of a video-backed dynamic. Unsupported item types are ignored. */
+    /**
+     * 切换动态点赞：视频动态走稿件点赞，图文/文章等走动态 `dyn/thumb` 点赞端点。
+     * 无可用 ID 的条目不发送请求。
+     */
     fun onLikeClick(item: DynamicItem) {
-        val video = item.supportedVideo() ?: return
-        val bvid = video.video.bvid
-        val key = likeActionKey(bvid)
+        val video = item.supportedVideo()
+        if (video != null) {
+            val bvid = video.video.bvid
+            val key = likeActionKey(bvid)
+            if (key in pendingActions.value) return
+            val override = actionSource.videoStates.value[bvid]
+            val currentLiked = override?.liked ?: item.stats.liked
+            val currentLikeCount = override?.likeCount ?: item.stats.likeCount
+            launchAction(key) {
+                actionSource.toggleLike(
+                    bvid = bvid,
+                    aid = video.video.aid,
+                    currentLiked = currentLiked,
+                    currentLikeCount = currentLikeCount,
+                )
+            }
+            return
+        }
+        val dynamicId = item.id.takeIf { it.isNotBlank() } ?: return
+        val key = dynamicLikeActionKey(dynamicId)
         if (key in pendingActions.value) return
-        val override = actionSource.videoStates.value[bvid]
+        val override = actionSource.dynamicStates.value[dynamicId]
         val currentLiked = override?.liked ?: item.stats.liked
         val currentLikeCount = override?.likeCount ?: item.stats.likeCount
         launchAction(key) {
-            actionSource.toggleLike(
-                bvid = bvid,
-                aid = video.video.aid,
+            actionSource.toggleDynamicLike(
+                dynamicId = dynamicId,
                 currentLiked = currentLiked,
                 currentLikeCount = currentLikeCount,
             )
@@ -304,7 +346,7 @@ class DynamicViewModel(
             if (existing != null && existing.matches(item, snapshot)) {
                 existing
             } else {
-                item.toCardUi(snapshot.videoStates, snapshot.userStates, snapshot.pending)
+                item.toCardUi(snapshot)
             }
         }
     }
@@ -315,23 +357,40 @@ class DynamicViewModel(
     ): Boolean {
         val bvid = (item as? DynamicItem.Video)?.video?.bvid.orEmpty()
         val hasVideo = bvid.isNotBlank()
+        val dynamicId = item.id
+        val boost = item.commentTarget?.let { snapshot.commentBoosts[commentTargetKey(it)] } ?: 0
+        val expectedCommentCount = item.stats.commentCount + boost
+        if (stats.commentCount != expectedCommentCount) return false
         val videoState = if (hasVideo) snapshot.videoStates[bvid] else null
-        if (videoState == null) {
-            if (stats != item.stats) return false
-        } else {
-            if (stats.liked != videoState.liked ||
-                stats.likeCount != videoState.likeCount ||
-                stats.forwarded != videoState.forwarded ||
-                stats.forwardCount != videoState.forwardCount ||
-                stats.commentCount != item.stats.commentCount
-            ) {
-                return false
-            }
+        val dynamicState = if (!hasVideo && dynamicId.isNotBlank()) snapshot.dynamicStates[dynamicId] else null
+        if (videoState == null && dynamicState == null) {
+            if (stats.liked != item.stats.liked || stats.likeCount != item.stats.likeCount) return false
+        }
+        if (videoState != null && (
+                stats.liked != videoState.liked ||
+                    stats.likeCount != videoState.likeCount ||
+                    stats.forwarded != videoState.forwarded ||
+                    stats.forwardCount != videoState.forwardCount
+                )
+        ) {
+            return false
+        }
+        if (dynamicState != null && (
+                stats.liked != dynamicState.liked ||
+                    stats.likeCount != dynamicState.likeCount
+                )
+        ) {
+            return false
         }
         val mid = item.author.mid
         val followed = snapshot.userStates[mid]?.followed ?: false
         if (authorFollowed != followed) return false
-        val likePending = hasVideo && likeActionKey(bvid) in snapshot.pending
+        val likeKey = when {
+            hasVideo -> likeActionKey(bvid)
+            dynamicId.isNotBlank() -> dynamicLikeActionKey(dynamicId)
+            else -> null
+        }
+        val likePending = likeKey != null && likeKey in snapshot.pending
         val forwardPending = hasVideo && forwardActionKey(bvid) in snapshot.pending
         val followPending = mid > 0L && followActionKey(mid) in snapshot.pending
         return this.likePending == likePending &&
@@ -339,38 +398,48 @@ class DynamicViewModel(
             this.followPending == followPending
     }
 
-    private fun DynamicItem.toCardUi(
-        videoStates: Map<String, ActionState>,
-        userStates: Map<Long, ActionState>,
-        pending: Set<String>,
-    ): DynamicCardUi {
+    private fun DynamicItem.toCardUi(snapshot: DynamicFeedSnapshot): DynamicCardUi {
         val video = this as? DynamicItem.Video
         val bvid = video?.video?.bvid.orEmpty()
-        val videoState = videoStates[bvid]?.takeIf { bvid.isNotBlank() }
-        val mergedStats = if (videoState == null) {
-            stats
-        } else {
-            stats.copy(
+        val hasVideo = bvid.isNotBlank()
+        val videoState = if (hasVideo) snapshot.videoStates[bvid] else null
+        val dynamicState = if (!hasVideo && id.isNotBlank()) snapshot.dynamicStates[id] else null
+        val boost = commentTarget?.let { snapshot.commentBoosts[commentTargetKey(it)] } ?: 0
+        val withBoost = stats.copy(commentCount = (stats.commentCount + boost).coerceAtLeast(0))
+        val mergedStats = when {
+            videoState != null -> withBoost.copy(
                 liked = videoState.liked,
                 likeCount = videoState.likeCount,
                 forwarded = videoState.forwarded,
                 forwardCount = videoState.forwardCount,
             )
+            dynamicState != null -> withBoost.copy(
+                liked = dynamicState.liked,
+                likeCount = dynamicState.likeCount,
+            )
+            else -> withBoost
         }
         val mid = author.mid
-        val followed = userStates[mid]?.followed ?: false
+        val followed = snapshot.userStates[mid]?.followed ?: false
+        val likeKey = when {
+            hasVideo -> likeActionKey(bvid)
+            id.isNotBlank() -> dynamicLikeActionKey(id)
+            else -> null
+        }
         return DynamicCardUi(
             item = this,
             stats = mergedStats,
             authorFollowed = followed,
-            likePending = bvid.isNotBlank() && likeActionKey(bvid) in pending,
-            forwardPending = bvid.isNotBlank() && forwardActionKey(bvid) in pending,
-            followPending = mid > 0L && followActionKey(mid) in pending,
+            likePending = likeKey != null && likeKey in snapshot.pending,
+            forwardPending = hasVideo && forwardActionKey(bvid) in snapshot.pending,
+            followPending = mid > 0L && followActionKey(mid) in snapshot.pending,
         )
     }
 
     private data class DynamicFeedSnapshot(
         val paging: PagingState<DynamicItem>,
+        val dynamicStates: Map<String, ActionState>,
+        val commentBoosts: Map<String, Int>,
         val videoStates: Map<String, ActionState>,
         val userStates: Map<Long, ActionState>,
         val pending: Set<String>,
@@ -383,12 +452,14 @@ class DynamicViewModel(
             dynamicRepository: DynamicRepository,
             actionRepository: ActionRepository,
             isLoggedIn: () -> Boolean = { true },
+            commentSent: SharedFlow<CommentSent>? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 DynamicViewModel(
                     feedSource = RepositoryDynamicFeedSource(dynamicRepository),
                     actionSource = RepositoryDynamicActionSource(actionRepository),
                     isLoggedIn = isLoggedIn,
+                    commentSent = commentSent,
                 )
             }
         }

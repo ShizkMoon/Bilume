@@ -16,6 +16,7 @@ import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.SearchRoute
 import app.bilume.core.navigation.SettingsRoute
 import app.bilume.core.navigation.UserSpaceRoute
+import app.bilume.core.navigation.CommentRoute
 import app.bilume.core.navigation.VideoRoute
 import app.bilume.feature.bangumi.AnimeHomeScreen
 import app.bilume.feature.dynamic.DynamicScreen
@@ -84,6 +85,7 @@ fun RootScreen(
                         dynamicRepository = container.repositories.dynamic,
                         actionRepository = container.repositories.action,
                         isLoggedIn = { container.isLoggedIn.value },
+                        commentSent = container.repositories.comment.sentComments,
                     ),
                 )
                 val loggedIn by container.isLoggedIn.collectAsStateWithLifecycle()
@@ -94,7 +96,11 @@ fun RootScreen(
                     viewModel = viewModel,
                     onUserClick = { mid -> if (mid > 0L) onOpenRoute(UserSpaceRoute(mid)) },
                     onVideoClick = openVideo,
-                    onCommentClick = openVideoComments,
+                    onCommentClick = { target ->
+                        if (target.oid > 0L && target.type > 0) {
+                            onOpenRoute(CommentRoute(oid = target.oid, type = target.type))
+                        }
+                    },
                     onLoginClick = onOpenLogin,
                     onSearchClick = { onOpenRoute(SearchRoute) },
                     modifier = modifier,

@@ -11,11 +11,14 @@ import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.request
+import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.contentType
 import io.ktor.http.parameters
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
@@ -121,6 +124,24 @@ class ApiClient(
         ) {
             query.forEach { (key, value) -> parameter(key, value) }
             mergedHeaders(headers, includeOrigin = includeOrigin).forEach { (key, value) -> header(key, value) }
+        }.toRawResponse()
+    }
+
+    /** JSON POST，用于动态点赞等要求 JSON 请求体的写端点；写操作不自动重试。 */
+    suspend fun postJson(
+        url: String,
+        body: String,
+        query: List<Pair<String, String>> = emptyList(),
+        headers: Map<String, String> = emptyMap(),
+        includeOrigin: Boolean = true,
+    ): AppResult<RawResponse> = execute(retryable = false) {
+        httpClient.request {
+            method = HttpMethod.Post
+            url(url)
+            query.forEach { (key, value) -> parameter(key, value) }
+            mergedHeaders(headers, includeOrigin = includeOrigin).forEach { (key, value) -> header(key, value) }
+            contentType(ContentType.Application.Json)
+            setBody(body)
         }.toRawResponse()
     }
 

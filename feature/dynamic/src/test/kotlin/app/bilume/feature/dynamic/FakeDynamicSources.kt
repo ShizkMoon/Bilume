@@ -59,6 +59,14 @@ internal class FakeDynamicActionSource : DynamicActionSource {
     private val mutableUserStates = MutableStateFlow<Map<Long, ActionState>>(emptyMap())
     override val userStates: StateFlow<Map<Long, ActionState>> = mutableUserStates
 
+    private val mutableDynamicStates = MutableStateFlow<Map<String, ActionState>>(emptyMap())
+    override val dynamicStates: StateFlow<Map<String, ActionState>> = mutableDynamicStates
+
+    var dynamicLikeResult: AppResult<ActionState>? = null
+    var dynamicLikeGate: CompletableDeferred<Unit>? = null
+    var dynamicLikeCalls: Int = 0
+        private set
+
     var likeResult: AppResult<ActionState>? = null
     var followResult: AppResult<ActionState>? = null
     var forwardResult: AppResult<ActionState>? = null
@@ -90,6 +98,26 @@ internal class FakeDynamicActionSource : DynamicActionSource {
         likeGate?.await()
         val result = likeResult ?: AppResult.Success(target)
         if (result is AppResult.Failure) restoreVideo(bvid, previous)
+        return result
+    }
+
+    override suspend fun toggleDynamicLike(
+        dynamicId: String,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+    ): AppResult<ActionState> {
+        dynamicLikeCalls += 1
+        val previous = mutableDynamicStates.value[dynamicId]
+        val base = previous ?: ActionState(liked = currentLiked, likeCount = currentLikeCount)
+        val liked = !base.liked
+        val target = base.copy(
+            liked = liked,
+            likeCount = (base.likeCount + if (liked) 1 else -1).coerceAtLeast(0),
+        )
+        mutableDynamicStates.value = mutableDynamicStates.value + (dynamicId to target)
+        dynamicLikeGate?.await()
+        val result = dynamicLikeResult ?: AppResult.Success(target)
+        if (result is AppResult.Failure) restoreDynamic(dynamicId, previous)
         return result
     }
 
@@ -135,6 +163,7 @@ internal class FakeDynamicActionSource : DynamicActionSource {
         clearCalls += 1
         mutableVideoStates.value = emptyMap()
         mutableUserStates.value = emptyMap()
+        mutableDynamicStates.value = emptyMap()
     }
 
     private fun restoreVideo(bvid: String, previous: ActionState?) {
@@ -142,6 +171,14 @@ internal class FakeDynamicActionSource : DynamicActionSource {
             mutableVideoStates.value - bvid
         } else {
             mutableVideoStates.value + (bvid to previous)
+        }
+    }
+
+    private fun restoreDynamic(dynamicId: String, previous: ActionState?) {
+        mutableDynamicStates.value = if (previous == null) {
+            mutableDynamicStates.value - dynamicId
+        } else {
+            mutableDynamicStates.value + (dynamicId to previous)
         }
     }
 

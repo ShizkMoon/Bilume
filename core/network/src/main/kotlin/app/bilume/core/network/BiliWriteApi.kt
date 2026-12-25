@@ -12,6 +12,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * B 站写操作端点。所有 POST 都从 CookieJar 读取 `bili_jct` 作为 csrf，
@@ -35,9 +38,28 @@ interface BiliWriteApi {
         message: String,
     ): AppResult<Comment>
 
+    /** 发表评论并指定评论区 `type`（视频 1、动态由 `basic.comment_type` 提供）。 */
+    suspend fun addComment(
+        oid: Long,
+        rootId: Long,
+        parentId: Long,
+        message: String,
+        type: Int,
+    ): AppResult<Comment> = addComment(oid, rootId, parentId, message)
+
     suspend fun likeComment(oid: Long, rpid: Long, liked: Boolean): AppResult<Unit>
 
+    suspend fun likeComment(oid: Long, rpid: Long, liked: Boolean, type: Int): AppResult<Unit> =
+        likeComment(oid, rpid, liked)
+
     suspend fun dislikeComment(oid: Long, rpid: Long, disliked: Boolean): AppResult<Unit>
+
+    suspend fun dislikeComment(oid: Long, rpid: Long, disliked: Boolean, type: Int): AppResult<Unit> =
+        dislikeComment(oid, rpid, disliked)
+
+    /** 动态点赞/取消点赞（`dyn/thumb`，JSON 请求体，up=1 赞/2 取消）。 */
+    suspend fun likeDynamic(dynamicId: String, liked: Boolean): AppResult<Unit> =
+        AppResult.Failure(AppError.Api(-1, "动态点赞端点未启用", ApiErrorKind.Unknown))
 }
 
 /**
@@ -115,9 +137,17 @@ class KtorBiliWriteApi(
         rootId: Long,
         parentId: Long,
         message: String,
+    ): AppResult<Comment> = addComment(oid, rootId, parentId, message, type = 1)
+
+    override suspend fun addComment(
+        oid: Long,
+        rootId: Long,
+        parentId: Long,
+        message: String,
+        type: Int,
     ): AppResult<Comment> {
         val form = mutableListOf(
-            "type" to "1",
+            "type" to type.toString(),
             "oid" to oid.toString(),
             "message" to message,
         )
@@ -130,30 +160,77 @@ class KtorBiliWriteApi(
     }
 
     override suspend fun likeComment(oid: Long, rpid: Long, liked: Boolean): AppResult<Unit> =
-        commentReaction(
-            path = ProtocolConfig.Paths.REPLY_ACTION,
-            oid = oid,
-            rpid = rpid,
-            action = if (liked) 1 else 2,
-        )
+        likeComment(oid, rpid, liked, type = 1)
+
+    override suspend fun likeComment(
+        oid: Long,
+        rpid: Long,
+        liked: Boolean,
+        type: Int,
+    ): AppResult<Unit> = commentReaction(
+        path = ProtocolConfig.Paths.REPLY_ACTION,
+        oid = oid,
+        rpid = rpid,
+        type = type,
+        action = if (liked) 1 else 0,
+    )
 
     override suspend fun dislikeComment(oid: Long, rpid: Long, disliked: Boolean): AppResult<Unit> =
-        commentReaction(
-            path = ProtocolConfig.Paths.REPLY_HATE,
-            oid = oid,
-            rpid = rpid,
-            action = if (disliked) 1 else 2,
+        dislikeComment(oid, rpid, disliked, type = 1)
+
+    override suspend fun dislikeComment(
+        oid: Long,
+        rpid: Long,
+        disliked: Boolean,
+        type: Int,
+    ): AppResult<Unit> = commentReaction(
+        path = ProtocolConfig.Paths.REPLY_HATE,
+        oid = oid,
+        rpid = rpid,
+        type = type,
+        action = if (disliked) 1 else 0,
+    )
+
+    override suspend fun likeDynamic(dynamicId: String, liked: Boolean): AppResult<Unit> {
+        val csrf = csrfToken() ?: return failureFromAuth(csrfMissingMessage())
+        val path = ProtocolConfig.Paths.DYNAMIC_LIKE
+        val body = buildJsonObject {
+            put("dyn_id_str", JsonPrimitive(dynamicId))
+            put("up", JsonPrimitive(if (liked) 1 else 2))
+            put("spmid", JsonPrimitive("333.1365.0.0"))
+        }.toString()
+        val transport = apiClient.postJson(
+            url = baseUrl + path,
+            body = body,
+            query = listOf("csrf" to csrf),
+            headers = mapOf(
+                "Origin" to "https://t.bilibili.com",
+                "Referer" to "https://t.bilibili.com/",
+            ),
         )
+        val response = when (transport) {
+            is AppResult.Failure -> return transport
+            is AppResult.Success -> transport.value
+        }
+        val parsed = parseEnvelope(response, path)
+        val envelope = when (parsed) {
+            is AppResult.Failure -> return parsed
+            is AppResult.Success -> parsed.value
+        }
+        if (envelope.code != 0) return failure(envelope)
+        return AppResult.Success(Unit)
+    }
 
     private suspend fun commentReaction(
         path: String,
         oid: Long,
         rpid: Long,
+        type: Int,
         action: Int,
     ): AppResult<Unit> = postUnit(
         path = path,
         form = listOf(
-            "type" to "1",
+            "type" to type.toString(),
             "oid" to oid.toString(),
             "rpid" to rpid.toString(),
             "action" to action.toString(),

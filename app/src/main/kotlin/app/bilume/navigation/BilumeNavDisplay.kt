@@ -39,6 +39,7 @@ import app.bilume.core.navigation.AnimeUnifiedDetailRoute
 import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
 import app.bilume.core.navigation.BilumeRoute
+import app.bilume.core.navigation.CommentRoute
 import app.bilume.core.navigation.DynamicRoute
 import app.bilume.core.navigation.FavoritesRoute
 import app.bilume.core.navigation.HistoryRoute
@@ -184,6 +185,19 @@ fun BilumeNavDisplay(
                 )
             }
             entry<VideoRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                    isActive = backStack.lastOrNull() == route,
+                )
+            }
+            entry<CommentRoute> { route ->
                 SecondaryScreen(
                     route = route,
                     container = container,

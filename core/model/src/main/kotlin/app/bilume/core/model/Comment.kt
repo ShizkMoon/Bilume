@@ -11,7 +11,7 @@ enum class CommentKind {
 /**
  * 主评论（楼）。
  *
- * [replies] 为子回复预览（设计约定最多 2 条），[replyCount] 为子回复总数。
+ * [replies] 为子回复预览（界面最多展示 3 条），[replyCount] 为子回复总数。
  * [isPinned] 为 true 时由数据层固定在列表首位；[kind] 为 [CommentKind.Unknown] 时
  * [content] 仅保存安全占位文本。
  */
@@ -30,6 +30,9 @@ data class Comment(
     val createdAtSec: Long = 0,
     val kind: CommentKind = CommentKind.Text,
     val rawType: String? = null,
+    val disliked: Boolean = false,
+    val images: List<String> = emptyList(),
+    val emotes: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -45,4 +48,7 @@ data class Reply(
     val liked: Boolean = false,
     val createdAtSec: Long = 0,
     val replyToName: String? = null,
+    val disliked: Boolean = false,
+    val images: List<String> = emptyList(),
+    val emotes: Map<String, String> = emptyMap(),
 )

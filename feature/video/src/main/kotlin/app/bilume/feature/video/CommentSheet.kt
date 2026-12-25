@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -52,6 +53,7 @@ import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.bilumeAnimateItem
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.Comment
+import app.bilume.core.model.Reply
 
 /**
  * Legacy comment pane retained for callers that explicitly open comments as a secondary panel.
@@ -68,11 +70,13 @@ fun VideoCommentSheet(
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onLike: (Comment) -> Unit,
+    onDislike: (Comment) -> Unit,
     onReplyTarget: (Comment?) -> Unit,
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
     upAuthorMid: Long? = null,
     isWide: Boolean = false,
+    onOpenReplies: ((Comment) -> Unit)? = null,
 ) {
     BilumePaneSheet(
         isWide = isWide,
@@ -125,7 +129,9 @@ fun VideoCommentSheet(
             onRefresh = onRefresh,
             onLoadMore = onLoadMore,
             onLike = onLike,
+            onDislike = onDislike,
             onReplyTarget = onReplyTarget,
+            onOpenReplies = onOpenReplies,
             onDismiss = onDismiss,
             listState = rememberLazyListState(),
             includeHeader = false,
@@ -145,10 +151,13 @@ fun VideoCommentsPage(
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onLike: (Comment) -> Unit,
+    onDislike: (Comment) -> Unit,
     onReplyTarget: (Comment?) -> Unit,
     onLogin: () -> Unit,
     listState: LazyListState,
     modifier: Modifier = Modifier,
+    onOpenReplies: ((Comment) -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         CommentListPane(
@@ -158,8 +167,10 @@ fun VideoCommentsPage(
             onRefresh = onRefresh,
             onLoadMore = onLoadMore,
             onLike = onLike,
+            onDislike = onDislike,
             onReplyTarget = onReplyTarget,
-            onDismiss = null,
+            onOpenReplies = onOpenReplies,
+            onDismiss = onDismiss,
             listState = listState,
             modifier = Modifier.weight(1f),
         )
@@ -187,7 +198,9 @@ private fun CommentListPane(
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onLike: (Comment) -> Unit,
+    onDislike: (Comment) -> Unit,
     onReplyTarget: (Comment?) -> Unit,
+    onOpenReplies: ((Comment) -> Unit)?,
     onDismiss: (() -> Unit)?,
     listState: LazyListState,
     modifier: Modifier = Modifier,
@@ -256,7 +269,9 @@ private fun CommentListPane(
                         VideoCommentRow(
                             comment = comment,
                             onLike = onLike,
+                            onDislike = onDislike,
                             onReply = { onReplyTarget(comment) },
+                            onOpenReplies = onOpenReplies,
                             modifier = bilumeAnimateItem(),
                             showReplies = true,
                             maxContentLines = 6,
@@ -530,6 +545,278 @@ private fun CommentSendButton(
                 text = "发送",
                 style = MaterialTheme.typography.labelLargeEmphasized,
             )
+        }
+    }
+}
+
+
+/**
+ * 完整回复线程面板：根评论 + 楼中楼分页列表 + 回复输入框。
+ *
+ * 复用原生 [BilumePaneSheet]；宽屏时由 Panesheet 居中约束宽度，平板不铺满整行。
+ */
+@Composable
+fun VideoReplyThreadSheet(
+    state: ReplyThreadUiState,
+    isLoggedIn: Boolean,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onLike: (Reply) -> Unit,
+    onDislike: (Reply) -> Unit,
+    onReplyTarget: (Reply?) -> Unit,
+    onRootLike: (Comment) -> Unit,
+    onRootDislike: (Comment) -> Unit,
+    onLogin: () -> Unit,
+    modifier: Modifier = Modifier,
+    upAuthorMid: Long? = null,
+    isWide: Boolean = false,
+) {
+    BilumePaneSheet(
+        isWide = isWide,
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+        requiresFullExpansion = true,
+        title = {
+            Text(
+                text = "回复",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        headerTrailing = {
+            BilumeIconButton(
+                icon = BilumeIcons.Close,
+                contentDescription = "关闭回复",
+                onClick = onDismiss,
+            )
+        },
+        footer = {
+            ReplyComposer(
+                state = state,
+                isLoggedIn = isLoggedIn,
+                onDraftChange = onDraftChange,
+                onSend = onSend,
+                onReplyTarget = onReplyTarget,
+                onLogin = onLogin,
+            )
+        },
+    ) {
+        ReplyThreadPane(
+            state = state,
+            upAuthorMid = upAuthorMid,
+            onRefresh = onRefresh,
+            onLoadMore = onLoadMore,
+            onLike = onLike,
+            onDislike = onDislike,
+            onReplyTarget = onReplyTarget,
+            onRootLike = onRootLike,
+            onRootDislike = onRootDislike,
+        )
+    }
+}
+
+@Composable
+private fun ReplyThreadPane(
+    state: ReplyThreadUiState,
+    upAuthorMid: Long?,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onLike: (Reply) -> Unit,
+    onDislike: (Reply) -> Unit,
+    onReplyTarget: (Reply?) -> Unit,
+    onRootLike: (Comment) -> Unit,
+    onRootDislike: (Comment) -> Unit,
+) {
+    val nowSec = remember { System.currentTimeMillis() / 1000L }
+    val listState = rememberLazyListState()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        VideoCommentRow(
+            comment = state.root,
+            onLike = onRootLike,
+            onDislike = onRootDislike,
+            onReply = { onReplyTarget(null) },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            showReplies = false,
+            maxContentLines = 10,
+            isUpAuthor = upAuthorMid != null && state.root.author.mid == upAuthorMid,
+        )
+        when {
+            state.refreshing && state.replies.isEmpty() -> {
+                BilumeStateMessage(
+                    state = BilumeState.Loading,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            }
+            state.replies.isEmpty() && state.refreshError != null -> {
+                BilumeStateMessage(
+                    state = state.refreshError.toBilumeState(canRetry = true),
+                    onRetry = onRefresh,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            }
+            state.initialized && state.replies.isEmpty() -> {
+                BilumeStateMessage(
+                    state = BilumeState.Empty(
+                        title = "还没有回复",
+                        description = "来抢沙发吧",
+                        icon = BilumeIcons.Chat,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            }
+            else -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (state.refreshError != null) {
+                        item(key = "reply-refresh-error", contentType = "error") {
+                            BilumeStateMessage(
+                                state = state.refreshError.toBilumeState(canRetry = true),
+                                onRetry = onRefresh,
+                            )
+                        }
+                    }
+                    items(
+                        items = state.replies,
+                        key = { it.rpid },
+                        contentType = { "reply" },
+                    ) { reply ->
+                        ReplyRow(
+                            reply = reply,
+                            nowSec = nowSec,
+                            onLike = onLike,
+                            onDislike = onDislike,
+                            onReply = { onReplyTarget(reply) },
+                            modifier = bilumeAnimateItem(),
+                            maxLines = 6,
+                        )
+                    }
+                    item(key = "reply-load-more", contentType = "footer") {
+                        CommentLoadMoreFooter(
+                            loadingMore = state.loadingMore,
+                            loadMoreError = state.loadMoreError?.description,
+                            end = state.end,
+                            itemCount = state.replies.size,
+                            onLoadMore = onLoadMore,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplyComposer(
+    state: ReplyThreadUiState,
+    isLoggedIn: Boolean,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onReplyTarget: (Reply?) -> Unit,
+    onLogin: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val target = state.replyTarget
+        if (target != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "回复 @${target.author.name}",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { onReplyTarget(null) },
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                        .semantics { contentDescription = "取消回复" },
+                ) {
+                    Text(
+                        text = "取消回复",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+        }
+        OutlinedTextField(
+            value = state.draft,
+            onValueChange = onDraftChange,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !state.sending,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ),
+            placeholder = {
+                Text(
+                    text = if (target != null) "回复 @${target.author.name}" else "发一条友善的回复",
+                )
+            },
+            maxLines = 4,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(
+                onSend = {
+                    if (state.draft.isNotBlank() && !state.sending && isLoggedIn) onSend()
+                },
+            ),
+        )
+        val error = state.sendError
+        if (error != null) {
+            Text(
+                text = error.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            if (!isLoggedIn) {
+                BilumeButton(
+                    text = "登录后回复",
+                    onClick = onLogin,
+                    style = BilumeButtonStyle.Primary,
+                    icon = BilumeIcons.AccountCircle,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            } else {
+                CommentSendButton(
+                    sending = state.sending,
+                    enabled = state.draft.isNotBlank() && !state.sending,
+                    onClick = onSend,
+                )
+            }
         }
     }
 }

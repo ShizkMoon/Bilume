@@ -2,6 +2,8 @@ package app.bilume.feature.dynamic
 
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
+import app.bilume.core.data.comment.CommentSent
+import app.bilume.core.model.CommentTarget
 import app.bilume.core.model.DynamicItem
 import app.bilume.core.model.DynamicStats
 import app.bilume.core.model.UserSummary
@@ -14,6 +16,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -237,17 +240,81 @@ class DynamicViewModelTest {
     }
 
     @Test
-    fun `like on non-video item is ignored`() = runTest(dispatcher) {
+    fun `like on non-video item uses dynamic endpoint and rolls back on failure`() = runTest(dispatcher) {
         feedSource.enqueuePage(items = listOf(textItem("t1")), end = true)
         val viewModel = DynamicViewModel(feedSource, actionSource)
         observeUiState(viewModel)
         advanceUntilIdle()
+        collectEffects(viewModel)
 
         viewModel.onLikeClick(viewModel.uiState.value.items.single().item)
         advanceUntilIdle()
 
         assertEquals(0, actionSource.likeCalls)
-        effects.clear()
+        assertEquals(1, actionSource.dynamicLikeCalls)
+        val liked = viewModel.uiState.value.items.single()
+        assertTrue(liked.stats.liked)
+        assertEquals(2, liked.stats.likeCount)
+
+        actionSource.dynamicLikeResult = AppResult.Failure(AppError.NetworkUnavailable)
+        viewModel.onLikeClick(liked.item)
+        advanceUntilIdle()
+        val rolledBack = viewModel.uiState.value.items.single()
+        assertTrue(rolledBack.stats.liked)
+        assertEquals(2, rolledBack.stats.likeCount)
+        assertEquals(
+            listOf<DynamicEffect>(DynamicEffect.ShowMessage("网络不可用，检查网络连接后重试")),
+            effects,
+        )
+    }
+
+    @Test
+    fun `comment sent event matches each item comment target and bumps count`() = runTest(dispatcher) {
+        val sent = MutableSharedFlow<CommentSent>(extraBufferCapacity = 8)
+        val video = videoItem("v1").copy(commentTarget = CommentTarget(7004L, 1))
+        val imageText = imageTextItem("i1", CommentTarget(7002L, 11))
+        val article = articleItem("a1", CommentTarget(7001L, 12))
+        val text = textItem("t1", commentTarget = CommentTarget(7003L, 17))
+        feedSource.enqueuePage(items = listOf(video, imageText, article, text), end = true)
+        val viewModel = DynamicViewModel(feedSource, actionSource, commentSent = sent)
+        observeUiState(viewModel)
+        advanceUntilIdle()
+        assertEquals(listOf(7004L, 7002L, 7001L, 7003L), viewModel.uiState.value.items.map { it.item.commentTarget?.oid })
+        assertEquals(listOf(1, 11, 12, 17), viewModel.uiState.value.items.map { it.item.commentTarget?.type })
+
+        sent.emit(CommentSent(oid = 7001L, type = 12))
+        advanceUntilIdle()
+        var counts = viewModel.uiState.value.items.map { it.stats.commentCount }
+        assertEquals(listOf(3, 0, 6, 0), counts)
+
+        sent.emit(CommentSent(oid = 7002L, type = 11))
+        sent.emit(CommentSent(oid = 7003L, type = 17))
+        sent.emit(CommentSent(oid = 7004L, type = 1))
+        advanceUntilIdle()
+        counts = viewModel.uiState.value.items.map { it.stats.commentCount }
+        assertEquals(listOf(4, 1, 6, 1), counts)
+
+        // 类型不匹配的事件不会影响其他评论区。
+        sent.emit(CommentSent(oid = 7001L, type = 17))
+        advanceUntilIdle()
+        assertEquals(listOf(4, 1, 6, 1), viewModel.uiState.value.items.map { it.stats.commentCount })
+    }
+
+    @Test
+    fun `comment target parameters for each dynamic type are preserved`() {
+        assertEquals(CommentTarget(7004L, 1), videoItem("v").copy(commentTarget = CommentTarget(7004L, 1)).commentTarget)
+        assertEquals(CommentTarget(7002L, 11), imageTextItem("i", CommentTarget(7002L, 11)).commentTarget)
+        assertEquals(CommentTarget(7001L, 12), articleItem("a", CommentTarget(7001L, 12)).commentTarget)
+        assertEquals(CommentTarget(7003L, 17), textItem("t", commentTarget = CommentTarget(7003L, 17)).commentTarget)
+        val forward = DynamicItem.Forward(
+            id = "f1",
+            author = user(),
+            stats = DynamicStats(),
+            content = "转发",
+            original = textItem("t2"),
+            commentTarget = CommentTarget(7005L, 17),
+        )
+        assertEquals(CommentTarget(7005L, 17), forward.commentTarget)
     }
 
     @Test
@@ -410,11 +477,41 @@ class DynamicViewModelTest {
     private fun textItem(
         id: String,
         authorMid: Long = 1L,
+        commentTarget: CommentTarget = CommentTarget(7003L, 17),
     ): DynamicItem.Text = DynamicItem.Text(
         id = id,
         author = user(authorMid),
         publishedAtSec = 1_700_000_000L,
         stats = DynamicStats(likeCount = 1, forwardCount = 0, commentCount = 0),
         content = "文字动态 $id",
+        commentTarget = commentTarget,
+    )
+
+    private fun imageTextItem(
+        id: String,
+        commentTarget: CommentTarget,
+    ): DynamicItem.ImageText = DynamicItem.ImageText(
+        id = id,
+        author = user(),
+        publishedAtSec = 1_700_000_000L,
+        stats = DynamicStats(likeCount = 2, forwardCount = 0, commentCount = 0),
+        content = "图文动态 $id",
+        images = emptyList(),
+        commentTarget = commentTarget,
+    )
+
+    private fun articleItem(
+        id: String,
+        commentTarget: CommentTarget,
+    ): DynamicItem.Article = DynamicItem.Article(
+        id = id,
+        author = user(),
+        publishedAtSec = 1_700_000_000L,
+        stats = DynamicStats(likeCount = 5, forwardCount = 1, commentCount = 5),
+        title = "文章 $id",
+        summary = "摘要",
+        coverUrl = null,
+        url = "https://www.bilibili.com/read/cv1",
+        commentTarget = commentTarget,
     )
 }

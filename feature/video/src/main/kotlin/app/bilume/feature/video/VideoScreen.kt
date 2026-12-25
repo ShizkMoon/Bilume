@@ -559,10 +559,31 @@ fun VideoScreen(
                 onDraftChange = { text -> viewModel.setCommentDraft(text) },
                 onSend = { viewModel.sendComment() },
                 onLike = { comment -> viewModel.toggleCommentLike(comment) },
+                onDislike = { comment -> viewModel.toggleCommentDislike(comment) },
                 onReplyTarget = { comment -> viewModel.setReplyTarget(comment) },
                 onLogin = onLogin,
                 upAuthorMid = uiState.detail?.up?.mid,
                 isWide = twoPane,
+                onOpenReplies = { comment -> viewModel.openCommentReplies(comment) },
+            )
+        }
+        commentSheet.replyThread?.let { thread ->
+            VideoReplyThreadSheet(
+                state = thread,
+                isLoggedIn = uiState.isLoggedIn,
+                onDismiss = { viewModel.closeCommentReplies() },
+                onRefresh = { viewModel.refreshCommentReplies() },
+                onLoadMore = { viewModel.loadMoreCommentReplies() },
+                onDraftChange = { text -> viewModel.setReplyDraft(text) },
+                onSend = { viewModel.sendReply() },
+                onLike = { reply -> viewModel.toggleReplyLike(reply) },
+                onDislike = { reply -> viewModel.toggleReplyDislike(reply) },
+                onReplyTarget = { reply -> viewModel.setReplyTargetReply(reply) },
+                onRootLike = { comment -> viewModel.toggleCommentLike(comment) },
+                onRootDislike = { comment -> viewModel.toggleCommentDislike(comment) },
+                onLogin = onLogin,
+                upAuthorMid = uiState.detail?.up?.mid,
+                isWide = false,
             )
         }
     }
@@ -943,10 +964,12 @@ private fun VideoTabbedPanel(
                             onDraftChange = { text -> viewModel.setCommentDraft(text) },
                             onSend = { viewModel.sendComment() },
                             onLike = { comment -> viewModel.toggleCommentLike(comment) },
+                            onDislike = { comment -> viewModel.toggleCommentDislike(comment) },
                             onReplyTarget = { comment -> viewModel.setReplyTarget(comment) },
                             onLogin = onLogin,
                             listState = scrollController.commentsListState,
                             modifier = Modifier.fillMaxSize(),
+                            onOpenReplies = { comment -> viewModel.openCommentReplies(comment) },
                         )
                         else -> VideoRelatedPage(
                             viewModel = viewModel,

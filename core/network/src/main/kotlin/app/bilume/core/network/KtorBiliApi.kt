@@ -656,10 +656,17 @@ class KtorBiliApi(
         oid: Long,
         cursor: String?,
         sort: CommentSort,
+    ): AppResult<CommentPage> = comments(oid, cursor, sort, type = 1)
+
+    override suspend fun comments(
+        oid: Long,
+        cursor: String?,
+        sort: CommentSort,
+        type: Int,
     ): AppResult<CommentPage> {
         val params = linkedMapOf(
             "oid" to oid.toString(),
-            "type" to "1",
+            "type" to type.toString(),
             "mode" to sort.mode,
             "plat" to "1",
             "ps" to "20",
@@ -676,13 +683,21 @@ class KtorBiliApi(
         root: Long,
         cursor: String?,
         oid: Long?,
+    ): AppResult<ReplyPage> = replies(root, cursor, oid, type = 1)
+
+    override suspend fun replies(
+        root: Long,
+        cursor: String?,
+        oid: Long?,
+        type: Int,
     ): AppResult<ReplyPage> {
         val page = cursor?.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val params = mutableListOf(
             "root" to root.toString(),
-            "type" to "1",
+            "type" to type.toString(),
             "pn" to page.toString(),
             "ps" to "20",
+            "sort" to "1",
         )
         if (oid != null && oid > 0L) params.add("oid" to oid.toString())
         return getPayload(ProtocolConfig.Paths.REPLIES, params) { data ->
