@@ -47,10 +47,16 @@ data class DownloadRecord(
         }
 
     val displayTitle: String
-        get() = when {
-            pageTitle.isBlank() -> title
-            page > 0 -> "$title · P$page $pageTitle"
-            else -> "$title · $pageTitle"
+        get() {
+            val videoTitle = title.trim()
+            val partTitle = pageTitle.trim()
+            if (partTitle.isEmpty() || partTitle == videoTitle) return videoTitle
+            val labeledPart = when {
+                page <= 0 -> partTitle
+                partTitle == "P$page" || partTitle.startsWith("P$page ") -> partTitle
+                else -> "P$page $partTitle"
+            }
+            return "$videoTitle · $labeledPart"
         }
 }
 

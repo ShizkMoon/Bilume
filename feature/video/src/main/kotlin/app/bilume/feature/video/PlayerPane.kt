@@ -2355,8 +2355,18 @@ private fun PlayerEndedOverlay(
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayerPillButton(text = "重播", onClick = actions.onReplay)
-            PlayerPillButton(text = "下一个", onClick = actions.onNext)
+            PlayerPillButton(
+                text = "重播",
+                onClick = actions.onReplay,
+                containerColor = BilumeFixedColors.PlayerChrome,
+                contentColor = BilumeFixedColors.PlayerBackground,
+            )
+            PlayerPillButton(
+                text = "下一个",
+                onClick = actions.onNext,
+                containerColor = BilumeFixedColors.PlayerChrome,
+                contentColor = BilumeFixedColors.PlayerBackground,
+            )
         }
     }
 }

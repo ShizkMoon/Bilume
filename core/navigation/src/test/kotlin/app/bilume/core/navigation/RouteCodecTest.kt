@@ -35,6 +35,7 @@ class RouteCodecTest {
         FavoritesRoute(mediaId = "folder_abc-09"),
         WatchLaterRoute,
         SettingsRoute,
+        DownloadsRoute,
         LoginRoute(),
         LoginRoute(returnTo = RouteKeys.VIDEO),
         LoginRoute(returnTo = RouteCodec.encode(VideoRoute(bv, cid = 7L, page = 2))),
@@ -190,7 +191,7 @@ class RouteCodecTest {
 
     @Test
     fun `route keys are unique and stable`() {
-        assertEquals(23, RouteKeys.ALL.size)
+        assertEquals(24, RouteKeys.ALL.size)
         assertEquals(
             setOf(
                 RouteKeys.HOME,
@@ -208,6 +209,7 @@ class RouteCodecTest {
                 RouteKeys.FAVORITES,
                 RouteKeys.WATCH_LATER,
                 RouteKeys.SETTINGS,
+                RouteKeys.DOWNLOADS,
                 RouteKeys.LOGIN,
                 RouteKeys.ANIME_DETAIL,
                 RouteKeys.ANIME_UNIFIED_DETAIL,
