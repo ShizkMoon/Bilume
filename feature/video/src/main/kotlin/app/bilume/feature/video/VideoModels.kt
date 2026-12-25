@@ -5,16 +5,13 @@ import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.MediaErrorKind
 import app.bilume.core.data.action.ActionState
-import app.bilume.core.data.danmaku.PendingDanmaku
 import app.bilume.core.datastore.CodecPreference
 import app.bilume.core.datastore.DanmakuPreferences
 import app.bilume.core.datastore.DanmakuType
 import app.bilume.core.datastore.SkipCategory
 import app.bilume.core.datastore.VideoQuality
-import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.danmaku.DanmakuMode
-import app.bilume.core.danmaku.DanmakuProtocolConfig
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.model.Comment
@@ -25,7 +22,6 @@ import app.bilume.core.player.SubtitleTrack
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.ui.UiMessage
 import app.bilume.core.ui.UiNextAction
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 评论排序（feature 内部枚举，由 app 映射到 API 的 CommentSort）。 */
@@ -54,13 +50,13 @@ data class ResumePolicy(
 
 /**
  * 视频页双栏判定（docs/technical-design.md §5.6）：
- * Expanded/Large/XL 或（Medium 且窗口高度 < 480dp）。
+ * Expanded/Large/XL 或（Medium、内容宽度 >= 720dp 且窗口高度 < 480dp）。
  */
 fun useTwoPaneMediaLayout(widthDp: Float, heightDp: Float): Boolean {
     val widthClass = BilumeWidthClass.fromWidthDp(widthDp)
     return when (widthClass) {
         BilumeWidthClass.Expanded, BilumeWidthClass.Large, BilumeWidthClass.XL -> true
-        BilumeWidthClass.Medium -> heightDp < 480f
+        BilumeWidthClass.Medium -> widthDp >= 720f && heightDp < 480f
         BilumeWidthClass.Compact -> false
     }
 }
@@ -184,70 +180,6 @@ fun mergeTimelineMarks(
         .sortedWith(compareBy({ it.startMs }, { it.endMs }, { it.kind.ordinal }))
 }
 
-/** 把本地 pending 弹幕合并进对应分段，供弹幕会话即时显示（不修改仓库状态）。 */
-fun mergePendingDanmaku(
-    segments: Map<Int, List<Danmaku>>,
-    pending: List<PendingDanmaku>,
-    nowMs: Long,
-): Map<Int, List<Danmaku>> {
-    if (pending.isEmpty()) return segments
-    val pendingBySegment = HashMap<Int, MutableList<PendingDanmaku>>()
-    for (item in pending) {
-        if (nowMs >= item.expiresAtMs) continue
-        val segmentIndex = (item.progressMs.coerceAtLeast(0) / DanmakuProtocolConfig.SEGMENT_DURATION_MS).toInt()
-        pendingBySegment.getOrPut(segmentIndex) { mutableListOf() } += item
-    }
-    if (pendingBySegment.isEmpty()) return segments
-    var result: HashMap<Int, List<Danmaku>>? = null
-    for ((segmentIndex, pendingItems) in pendingBySegment) {
-        val original = segments[segmentIndex] ?: emptyList()
-        val merged = mergePendingIntoSegment(original, pendingItems)
-        if (merged !== original) {
-            var updated = result
-            if (updated == null) {
-                updated = HashMap(segments.size + pendingBySegment.size)
-                updated.putAll(segments)
-                result = updated
-            }
-            updated[segmentIndex] = merged
-        }
-    }
-    return result ?: segments
-}
-
-private fun mergePendingIntoSegment(
-    original: List<Danmaku>,
-    pending: List<PendingDanmaku>,
-): List<Danmaku> {
-    var merged: MutableList<Danmaku>? = null
-    for (item in pending) {
-        val current = merged ?: original
-        val alreadyOnServer = current.any { server ->
-            server.id > 0L &&
-                server.content == item.content &&
-                server.mode == item.mode &&
-                abs(server.progressMs - item.progressMs) <= DANMAKU_RECONCILE_WINDOW_MS
-        }
-        if (alreadyOnServer) continue
-        if (current.none { it.id == item.localId }) {
-            val target = merged ?: original.toMutableList()
-            target += Danmaku(
-                id = item.localId,
-                progressMs = item.progressMs,
-                mode = item.mode,
-                content = item.content,
-                ctimeSec = item.createdAtMs / 1000L,
-            )
-            merged = target
-        }
-    }
-    val added = merged ?: return original
-    added.sortWith(compareBy({ it.progressMs }, { it.id }))
-    return added
-}
-
-private const val DANMAKU_RECONCILE_WINDOW_MS = 1_000
-
 /** 视频页整体 UI 状态；高频播放位置不在此对象内。 */
 @Immutable
 data class VideoUiState(
@@ -323,7 +255,6 @@ data class PlayerActions(
     val onSubtitlePositionChange: (Boolean) -> Unit = {},
     val onToggleDanmaku: () -> Unit = {},
     val onOpenDanmakuSettings: () -> Unit = {},
-    val onOpenDanmakuSend: () -> Unit = {},
     val onEnterPip: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onReplay: () -> Unit = {},

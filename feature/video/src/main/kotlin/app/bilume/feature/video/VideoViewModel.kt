@@ -9,7 +9,6 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import app.bilume.core.common.AppResult
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.action.ActionState
-import app.bilume.core.data.danmaku.DanmakuSendState
 import app.bilume.core.data.timeline.TimelineSkipPolicy
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CodecPreference
@@ -19,7 +18,6 @@ import app.bilume.core.player.AutoSkipPolicy
 import app.bilume.core.player.AutoSkipState
 import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuConfig
-import app.bilume.core.danmaku.DanmakuMode
 import app.bilume.core.danmaku.DanmakuProtocolConfig
 import app.bilume.core.model.Comment
 import app.bilume.core.model.VideoDetail
@@ -44,7 +42,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,7 +54,6 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
 private data class SelectionSnapshot(
@@ -70,7 +66,7 @@ private data class SelectionSnapshot(
  * 视频详情与播放页 ViewModel。
  *
  * 播放控制委托给 core:player 的 [PlaybackController]；本类负责详情/分P、续播策略、
- * 清晰度/编码/倍速、字幕、弹幕分段与发送、时间轴跳过、评论与互动、自动连播与资源释放。
+ * 清晰度/编码/倍速、字幕、弹幕分段与显示、时间轴跳过、评论与互动、自动连播与资源释放。
  */
 class VideoViewModel(
     private val initialRoute: VideoRoute,
@@ -119,9 +115,6 @@ class VideoViewModel(
     private val _currentDanmakuSegment = MutableStateFlow(0)
     val currentDanmakuSegment: StateFlow<Int> = _currentDanmakuSegment.asStateFlow()
 
-    private val _danmakuSendState = MutableStateFlow(DanmakuSendState(cid = 0L))
-    val danmakuSendState: StateFlow<DanmakuSendState> = _danmakuSendState.asStateFlow()
-
     private val _skippableMark = MutableStateFlow<TimelineMark?>(null)
     val skippableMark: StateFlow<TimelineMark?> = _skippableMark.asStateFlow()
 
@@ -146,10 +139,6 @@ class VideoViewModel(
     private var relatedJob: Job? = null
     private var marksJob: Job? = null
     private var danmakuCacheJob: Job? = null
-    private var danmakuSendJob: Job? = null
-    private var danmakuRecomputeJob: Job? = null
-    private var pendingExpiryJob: Job? = null
-    private var danmakuSubmitJob: Job? = null
     private var sheetJob: Job? = null
     private var commentSendJob: Job? = null
 
@@ -168,6 +157,8 @@ class VideoViewModel(
 
     private var sheetPager: VideoCommentPager? = null
     private var sheetBase: List<Comment> = emptyList()
+    private var sentComments: List<Comment> = emptyList()
+    private var sentCommentsAid: Long? = null
 
     private var serverSegments: Map<Int, List<Danmaku>> = emptyMap()
     private var immediateMarks: List<TimelineMark> = emptyList()
@@ -460,10 +451,6 @@ class VideoViewModel(
         if (controller.currentItem.value?.cid != update.cid) return
         if (update.segmentIndex != NO_SEGMENT && _currentDanmakuSegment.value != update.segmentIndex) {
             _currentDanmakuSegment.value = update.segmentIndex
-            val currentItems = serverSegments[update.segmentIndex].orEmpty()
-            if (currentItems.isNotEmpty()) {
-                deps.danmakuSend.reconcileSegment(update.cid, currentItems)
-            }
         }
         if (update.skippableChanged) {
             _skippableMark.value = update.skippableMark
@@ -683,13 +670,7 @@ class VideoViewModel(
 
     private fun resetPerItemState() {
         danmakuCacheJob?.cancel()
-        danmakuSendJob?.cancel()
-        danmakuRecomputeJob?.cancel()
-        pendingExpiryJob?.cancel()
         danmakuCacheJob = null
-        danmakuSendJob = null
-        danmakuRecomputeJob = null
-        pendingExpiryJob = null
         serverSegments = emptyMap()
         _danmakuSegments.value = emptyMap()
         _currentDanmakuSegment.value = 0
@@ -701,7 +682,6 @@ class VideoViewModel(
         resumePositionMs = 0L
         requestedStartPositionMs = 0L
         invalidatePositionSession()
-        _danmakuSendState.value = DanmakuSendState(cid = _uiState.value.selectedCid)
         synchronized(positionLock) {
             autoSkipState = AutoSkipState()
             lastPrefetchCid = 0L
@@ -715,30 +695,15 @@ class VideoViewModel(
 
     private fun startDanmakuForCid(cid: Long, durationMs: Long, startPositionMs: Long? = null) {
         danmakuCacheJob?.cancel()
-        danmakuSendJob?.cancel()
-        danmakuRecomputeJob?.cancel()
-        pendingExpiryJob?.cancel()
         danmakuCid = cid
         lastDanmakuDurationMs = durationMs
         val position = startPositionMs?.coerceAtLeast(0L)
             ?: engine.currentPositionMs().coerceAtLeast(0L)
         _currentDanmakuSegment.value = DanmakuProtocolConfig.segmentIndexAt(position)
-        _danmakuSendState.value = DanmakuSendState(cid = cid)
-        danmakuSendJob = viewModelScope.launch {
-            deps.danmakuSend.observeState(cid).collect { state ->
-                _danmakuSendState.value = state
-                recomputeDanmakuSegments()
-                schedulePendingExpiry(state)
-            }
-        }
         danmakuCacheJob = viewModelScope.launch {
             deps.danmaku.cachedFlow(cid).collect { cached ->
                 serverSegments = cached
                 recomputeDanmakuSegments()
-                val current = _currentDanmakuSegment.value
-                cached[current]?.let { items ->
-                    deps.danmakuSend.reconcileSegment(cid, items)
-                }
             }
         }
         viewModelScope.launch {
@@ -748,32 +713,7 @@ class VideoViewModel(
 
     private fun recomputeDanmakuSegments() {
         if (!runtimeActive) return
-        val cid = _uiState.value.selectedCid
-        if (cid <= 0L) return
-        val segments = serverSegments
-        val pending = _danmakuSendState.value.pending
-        val nowMs = deps.clockMs()
-        danmakuRecomputeJob?.cancel()
-        danmakuRecomputeJob = viewModelScope.launch {
-            val merged = withContext(positionDispatcher) {
-                mergePendingDanmaku(
-                    segments = segments,
-                    pending = pending,
-                    nowMs = nowMs,
-                )
-            }
-            if (!runtimeActive || _uiState.value.selectedCid != cid) return@launch
-            _danmakuSegments.value = merged
-        }
-    }
-
-    private fun schedulePendingExpiry(state: DanmakuSendState) {
-        pendingExpiryJob?.cancel()
-        val earliest = state.pending.minOfOrNull { it.expiresAtMs } ?: return
-        pendingExpiryJob = viewModelScope.launch {
-            delay((earliest - deps.clockMs()).coerceAtLeast(0L))
-            recomputeDanmakuSegments()
-        }
+        _danmakuSegments.value = serverSegments
     }
 
     private fun observeMarksFor(bvid: String) {
@@ -806,7 +746,7 @@ class VideoViewModel(
 
     private fun rebuildCommentViews() {
         val pending = deps.comments.pendingComments.value
-        val sheet = (pending + sheetBase)
+        val sheet = (pending + sentComments + sheetBase)
             .distinctBy { it.rpid }
             .map { deps.comments.effectiveComment(it) }
         _commentSheet.update { it.copy(items = sheet) }
@@ -815,6 +755,10 @@ class VideoViewModel(
     private fun createSheetPager(aid: Long, sort: VideoCommentSort) {
         sheetJob?.cancel()
         sheetBase = emptyList()
+        if (sentCommentsAid != null && sentCommentsAid != aid) {
+            sentComments = emptyList()
+            sentCommentsAid = null
+        }
         val pager = deps.comments.createPager(viewModelScope, aid, sort)
         sheetPager = pager
         _commentSheet.update {
@@ -831,6 +775,11 @@ class VideoViewModel(
         sheetJob = viewModelScope.launch {
             pager.state.collect { paging ->
                 sheetBase = paging.items
+                if (sentComments.isNotEmpty()) {
+                    val serverIds = paging.items.mapTo(HashSet()) { it.rpid }
+                    sentComments = sentComments.filterNot { it.rpid in serverIds }
+                    if (sentComments.isEmpty()) sentCommentsAid = null
+                }
                 rebuildCommentViews()
                 _commentSheet.update { state ->
                     state.copy(
@@ -1272,28 +1221,6 @@ class VideoViewModel(
         }
     }
 
-    fun updateDanmakuDraft(content: String, mode: DanmakuMode) {
-        val cid = _uiState.value.selectedCid
-        if (cid <= 0L) return
-        val position = if (runtimeActive) engine.currentPositionMs() else resumePositionMs
-        deps.danmakuSend.updateDraft(cid, content, position.coerceAtLeast(0L).toInt(), mode)
-    }
-
-    fun clearDanmakuDraft() {
-        val cid = _uiState.value.selectedCid
-        if (cid > 0L) deps.danmakuSend.clearDraft(cid)
-    }
-
-    /**
-     * 弹幕发送端点尚未开放（T26 契约未冻结），入口层统一禁用并给出简短提示。
-     * 不发起网络请求，也不影响已有弹幕的读取与显示。
-     */
-    fun sendDanmaku(content: String, mode: DanmakuMode) {
-        val cid = _uiState.value.selectedCid
-        if (cid <= 0L) return
-        emitMessage("弹幕发送暂不可用")
-    }
-
     // ---- 时间轴 ----
 
     fun skipMark(mark: TimelineMark) {
@@ -1533,6 +1460,14 @@ class VideoViewModel(
             val parentId = target?.rpid ?: 0L
             when (val result = deps.comments.sendComment(aid, text, rootId, parentId)) {
                 is AppResult.Success -> {
+                    val sent = result.value
+                    if (sent.rpid > 0L) {
+                        sentCommentsAid = aid
+                        sentComments = listOf(sent) + sentComments.filterNot { it.rpid == sent.rpid }
+                        rebuildCommentViews()
+                    } else {
+                        sheetPager?.refresh()
+                    }
                     _commentSheet.update {
                         it.copy(sending = false, draft = "", replyTarget = null, sendError = null)
                     }
@@ -1596,10 +1531,6 @@ class VideoViewModel(
         relatedJob?.cancel()
         marksJob?.cancel()
         danmakuCacheJob?.cancel()
-        danmakuSendJob?.cancel()
-        danmakuRecomputeJob?.cancel()
-        pendingExpiryJob?.cancel()
-        danmakuSubmitJob?.cancel()
         sheetJob?.cancel()
         commentSendJob?.cancel()
         playerStateJob?.cancel()

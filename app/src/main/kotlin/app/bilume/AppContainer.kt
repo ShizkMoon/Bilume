@@ -139,6 +139,7 @@ class AppContainer(context: Context) {
     private val repositoriesDelegate = lazy {
         DataRepositoryFactory.create(
             api = network.api,
+            writeApi = network.writeApi,
             database = database,
             cookieStore = cookieStore,
             settingsRepository = settingsRepository,
@@ -181,7 +182,6 @@ class AppContainer(context: Context) {
             playbackRepository = repositories.playback,
             libraryRepository = repositories.library,
             danmakuRepository = repositories.danmaku,
-            danmakuSendRepository = repositories.danmakuSend,
             commentRepository = repositories.comment,
             commentPagerFactory = VideoCommentPagerFactory { scope, oid, sort ->
                 CursorVideoCommentPager(

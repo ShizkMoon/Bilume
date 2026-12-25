@@ -18,9 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -51,15 +48,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.FollowedAnime
@@ -71,24 +65,24 @@ import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.model.AnimeSubject
+import app.bilume.core.model.UnifiedAnimeCard
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 
-private val AnimeContentMaxWidth = 840.dp
-private val AnimeSearchCoverWidth = 64.dp
-private val AnimeSearchCoverHeight = 88.dp
+private val AnimeContentMaxWidth = 1280.dp
+private val AnimeGridMinSize = 140.dp
 private val AnimeListCoverWidth = 56.dp
 private val AnimeListCoverHeight = 78.dp
 
 /**
- * 番剧首页：搜索、今日放送、追番与放送时间表。
+ * 统一番剧首页：实现搜索、跨来源发现、追番与放送时间表。
  *
  * 状态由 [AnimeHomeViewModel] 持有；本页只渲染与转发事件。
  *
  * @param repository 番剧仓库。
- * @param onOpenDetail 点击番剧条目时回调，参数为 Bangumi 条目 id。
- * @param onOpenBiliDetail 点击 B 站番剧条目时回调，参数为 B 站 season id。
- * @param onOpenEmbyDetail 点击 Emby 条目时回调，参数为 Emby seriesId。
+ * @param onOpenDetail 点击番剧条目时回调，携带聚合后的来源 ID。
  * @param onOpenRules 打开播放源规则页。
  * @param onOpenSources 打开番剧源与弹幕配置页；默认与 [onOpenRules] 相同。
  * @param modifier 页面布局修饰符。
@@ -97,10 +91,8 @@ private val AnimeListCoverHeight = 78.dp
 @Composable
 fun AnimeHomeScreen(
     repository: AnimeRepository,
-    onOpenDetail: (Long) -> Unit,
+    onOpenDetail: (UnifiedAnimeCard) -> Unit,
     onOpenRules: () -> Unit,
-    onOpenBiliDetail: (Long) -> Unit = onOpenDetail,
-    onOpenEmbyDetail: (String) -> Unit = {},
     onOpenSources: () -> Unit = onOpenRules,
     modifier: Modifier = Modifier,
     viewModel: AnimeHomeViewModel = viewModel(factory = AnimeHomeViewModel.factory(repository)),
@@ -115,20 +107,11 @@ fun AnimeHomeScreen(
         onSelectTab = viewModel::selectTab,
         onSelectWeekday = viewModel::selectWeekday,
         onRetryCalendar = viewModel::retryCalendar,
+        onRetryCatalog = viewModel::retryCatalog,
+        onLoadMoreCatalog = viewModel::loadMoreCatalog,
         onOpenDetail = onOpenDetail,
-        onOpenBiliDetail = onOpenBiliDetail,
-        onOpenEmbyDetail = onOpenEmbyDetail,
         onOpenRules = onOpenRules,
         onOpenSources = onOpenSources,
-        onSelectSource = viewModel::selectSource,
-        onSelectBiliSection = viewModel::selectBiliSection,
-        onRetryBiliPopular = viewModel::retryBiliPopular,
-        onLoadMoreBiliPopular = viewModel::loadMoreBiliPopular,
-        onSelectBiliDay = viewModel::selectBiliDay,
-        onRetryBiliTimeline = viewModel::retryBiliTimeline,
-        onRetryEmbyPopular = viewModel::retryEmbyPopular,
-        onLoadMoreEmbyPopular = viewModel::loadMoreEmbyPopular,
-        onLoadMoreEmbySearch = viewModel::loadMoreEmbySearch,
         modifier = modifier,
     )
 }
@@ -144,27 +127,16 @@ internal fun AnimeHomeContent(
     onSelectTab: (AnimeHomeTab) -> Unit,
     onSelectWeekday: (Int) -> Unit,
     onRetryCalendar: () -> Unit,
-    onOpenDetail: (Long) -> Unit,
+    onRetryCatalog: () -> Unit,
+    onLoadMoreCatalog: () -> Unit,
+    onOpenDetail: (UnifiedAnimeCard) -> Unit,
     onOpenRules: () -> Unit,
-    onOpenBiliDetail: (Long) -> Unit = onOpenDetail,
-    onOpenEmbyDetail: (String) -> Unit = {},
     onOpenSources: () -> Unit = onOpenRules,
-    onSelectSource: (AnimeHomeSource) -> Unit = {},
-    onSelectBiliSection: (BiliAnimeSection) -> Unit = {},
-    onRetryBiliPopular: () -> Unit = {},
-    onLoadMoreBiliPopular: () -> Unit = {},
-    onSelectBiliDay: (Int) -> Unit = {},
-    onRetryBiliTimeline: () -> Unit = {},
-    onRetryEmbyPopular: () -> Unit = {},
-    onLoadMoreEmbyPopular: () -> Unit = {},
-    onLoadMoreEmbySearch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = currentBilumeContentWidthClass
     val horizontalPadding = widthClass.horizontalPadding
-    val embyNeedsConfig = state.source == AnimeHomeSource.EMBY && !state.embyConfigured
-    val activeTab = if (state.source == AnimeHomeSource.BANGUMI) state.selectedTab else AnimeHomeTab.DISCOVER
-    val searching = state.query.isNotBlank() && !embyNeedsConfig
+    val searching = state.query.isNotBlank() && state.searchPhase != AnimeSearchPhase.Idle
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -198,77 +170,51 @@ internal fun AnimeHomeContent(
                     .fillMaxWidth()
                     .fillMaxHeight(),
             ) {
-                if (!embyNeedsConfig) {
-                    AnimeSearchField(
-                        query = state.query,
-                        horizontalPadding = horizontalPadding,
-                        onQueryChange = onQueryChange,
-                        onClearQuery = onClearQuery,
-                        onSubmitSearch = onSubmitSearch,
-                    )
-                }
+                AnimeSearchField(
+                    query = state.query,
+                    horizontalPadding = horizontalPadding,
+                    onQueryChange = onQueryChange,
+                    onClearQuery = onClearQuery,
+                    onSubmitSearch = onSubmitSearch,
+                )
                 if (searching) {
-                    val searchPhase = when (state.source) {
-                        AnimeHomeSource.BILIBILI -> state.biliSearchPhase
-                        AnimeHomeSource.EMBY -> state.embySearchPhase
-                        AnimeHomeSource.BANGUMI -> state.searchPhase
-                    }
-                    val openSubject: (AnimeSubject) -> Unit = when (state.source) {
-                        AnimeHomeSource.BILIBILI -> { subject -> onOpenBiliDetail(subject.id) }
-                        AnimeHomeSource.EMBY -> { subject -> onOpenEmbyDetail(subject.externalId) }
-                        AnimeHomeSource.BANGUMI -> { subject -> onOpenDetail(subject.id) }
-                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                     ) {
-                        AnimeSearchContent(
-                            phase = searchPhase,
+                        SearchContent(
+                            phase = state.searchPhase,
                             horizontalPadding = horizontalPadding,
-                            onOpenSubject = openSubject,
-                            onClearQuery = onClearQuery,
+                            onOpenDetail = onOpenDetail,
                             onRetrySearch = onRetrySearch,
-                            onLoadMore = if (state.source == AnimeHomeSource.EMBY) onLoadMoreEmbySearch else null,
+                            onClearQuery = onClearQuery,
                         )
                     }
                 } else {
-                    if (state.source == AnimeHomeSource.BANGUMI) {
-                        AnimeHomeTabRow(
-                            selectedTab = state.selectedTab,
-                            onSelectTab = onSelectTab,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = horizontalPadding),
-                        )
-                    }
+                    AnimeHomeTabRow(
+                        selectedTab = state.selectedTab,
+                        onSelectTab = onSelectTab,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalPadding),
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                     ) {
-                        when (activeTab) {
+                        when (state.selectedTab) {
                             AnimeHomeTab.DISCOVER -> DiscoverTab(
-                                state = state,
+                                phase = state.catalogPhase,
                                 horizontalPadding = horizontalPadding,
-                                onSelectSource = onSelectSource,
-                                onSelectBiliSection = onSelectBiliSection,
                                 onOpenDetail = onOpenDetail,
-                                onOpenBiliDetail = onOpenBiliDetail,
-                                onOpenEmbyDetail = onOpenEmbyDetail,
-                                onOpenSources = onOpenSources,
-                                onRetryCalendar = onRetryCalendar,
-                                onRetryBiliPopular = onRetryBiliPopular,
-                                onLoadMoreBiliPopular = onLoadMoreBiliPopular,
-                                onSelectBiliDay = onSelectBiliDay,
-                                onRetryBiliTimeline = onRetryBiliTimeline,
-                                onRetryEmbyPopular = onRetryEmbyPopular,
-                                onLoadMoreEmbyPopular = onLoadMoreEmbyPopular,
+                                onRetryCatalog = onRetryCatalog,
+                                onLoadMoreCatalog = onLoadMoreCatalog,
                             )
 
                             AnimeHomeTab.FOLLOW -> FollowTab(
                                 followed = state.followed,
-                                widthClass = widthClass,
                                 horizontalPadding = horizontalPadding,
                                 onOpenDetail = onOpenDetail,
                                 onDiscover = { onSelectTab(AnimeHomeTab.DISCOVER) },
@@ -352,80 +298,100 @@ private fun AnimeHomeTabRow(
     modifier: Modifier = Modifier,
 ) {
     val tabs = AnimeHomeTab.entries
+    val labels = mapOf(
+        AnimeHomeTab.DISCOVER to "发现",
+        AnimeHomeTab.FOLLOW to "追番",
+        AnimeHomeTab.SCHEDULE to "时间表",
+    )
     PrimaryTabRow(
         selectedTabIndex = tabs.indexOf(selectedTab).coerceAtLeast(0),
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         tabs.forEach { tab ->
-            val selected = tab == selectedTab
             Tab(
-                selected = selected,
+                selected = tab == selectedTab,
                 onClick = { onSelectTab(tab) },
-                modifier = Modifier.heightIn(min = 48.dp),
-                selectedContentColor = MaterialTheme.colorScheme.primary,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                text = {
-                    Text(
-                        text = animeHomeTabLabel(tab),
-                        style = if (selected) {
-                            MaterialTheme.typography.titleSmallEmphasized
-                        } else {
-                            MaterialTheme.typography.titleSmall
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
+                text = { Text(labels[tab].orEmpty()) },
             )
         }
     }
 }
 
-private fun animeHomeTabLabel(tab: AnimeHomeTab): String = when (tab) {
-    AnimeHomeTab.DISCOVER -> "推荐"
-    AnimeHomeTab.FOLLOW -> "追番"
-    AnimeHomeTab.SCHEDULE -> "时间表"
-}
-
 @Composable
-private fun AnimeSearchContent(
-    phase: AnimeSearchPhase,
+private fun DiscoverTab(
+    phase: AnimeCatalogPhase,
     horizontalPadding: Dp,
-    onOpenSubject: (AnimeSubject) -> Unit,
-    onClearQuery: () -> Unit,
-    onRetrySearch: () -> Unit,
-    onLoadMore: (() -> Unit)? = null,
+    onOpenDetail: (UnifiedAnimeCard) -> Unit,
+    onRetryCatalog: () -> Unit,
+    onLoadMoreCatalog: () -> Unit,
 ) {
     when (phase) {
-        AnimeSearchPhase.Idle -> Unit
-        AnimeSearchPhase.Loading -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 32.dp),
-        ) {
-            items(4) { index ->
-                AnimeSubjectRowSkeleton(
-                    modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
-                    key = index,
-                )
-            }
-        }
+        AnimeCatalogPhase.Loading -> CatalogSkeletonGrid(horizontalPadding = horizontalPadding)
 
-        AnimeSearchPhase.Empty -> Box(
+        is AnimeCatalogPhase.Error -> Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = horizontalPadding, vertical = 12.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             BilumeInlineStateMessage(
-                state = BilumeState.Empty(
-                    title = "没有找到相关番剧",
-                    description = "换个关键词，或清空当前搜索",
-                    actionLabel = "清空搜索",
+                state = BilumeState.Error(
+                    title = "番剧目录加载失败",
+                    description = phase.message,
+                    canRetry = true,
                 ),
-                onRetry = onClearQuery,
+                onRetry = onRetryCatalog,
             )
         }
+
+        is AnimeCatalogPhase.Empty -> Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = horizontalPadding, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            phase.partialError?.let { message ->
+                PartialFailureBanner(
+                    message = message,
+                    onRetry = onRetryCatalog,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+            BilumeInlineStateMessage(
+                state = BilumeState.Empty(
+                    title = "暂无番剧",
+                    description = "当前没有可展示的番剧条目",
+                    actionLabel = "重新加载",
+                ),
+                onRetry = onRetryCatalog,
+            )
+        }
+
+        is AnimeCatalogPhase.Success -> UnifiedCatalogGrid(
+            items = phase.items,
+            horizontalPadding = horizontalPadding,
+            partialError = phase.partialError,
+            hasMore = phase.hasMore,
+            loadingMore = phase.loadingMore,
+            loadMoreError = phase.loadMoreError,
+            onOpenDetail = onOpenDetail,
+            onRetryCatalog = onRetryCatalog,
+            onLoadMore = onLoadMoreCatalog,
+        )
+    }
+}
+
+@Composable
+private fun SearchContent(
+    phase: AnimeSearchPhase,
+    horizontalPadding: Dp,
+    onOpenDetail: (UnifiedAnimeCard) -> Unit,
+    onRetrySearch: () -> Unit,
+    onClearQuery: () -> Unit,
+) {
+    when (phase) {
+        AnimeSearchPhase.Idle, AnimeSearchPhase.Loading -> CatalogSkeletonGrid(horizontalPadding = horizontalPadding)
 
         is AnimeSearchPhase.Error -> Box(
             modifier = Modifier
@@ -435,7 +401,7 @@ private fun AnimeSearchContent(
         ) {
             BilumeInlineStateMessage(
                 state = BilumeState.Error(
-                    title = "搜索失败",
+                    title = "番剧搜索失败",
                     description = phase.message,
                     canRetry = true,
                 ),
@@ -443,457 +409,144 @@ private fun AnimeSearchContent(
             )
         }
 
-        is AnimeSearchPhase.Results -> {
-            val listState = rememberLazyListState()
-            if (onLoadMore != null && phase.hasMore && !phase.loadingMore && phase.loadMoreError == null) {
-                LaunchedEffect(listState, phase.subjects.size, phase.hasMore, phase.loadingMore) {
-                    snapshotFlow {
-                        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                        val total = listState.layoutInfo.totalItemsCount
-                        total > 0 && lastVisible >= total - 3
-                    }
-                        .distinctUntilChanged()
-                        .filter { it }
-                        .collect { onLoadMore() }
-                }
-            }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                state = listState,
-                contentPadding = PaddingValues(bottom = 32.dp),
-            ) {
-                items(phase.subjects, key = { it.id }) { subject ->
-                    AnimeSubjectRow(
-                        subject = subject,
-                        onClick = { onOpenSubject(subject) },
-                        modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
-                        coverWidth = AnimeSearchCoverWidth,
-                        coverHeight = AnimeSearchCoverHeight,
-                    )
-                }
-                if (phase.loadingMore || phase.loadMoreError != null) {
-                    item(key = "anime_search_footer") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = horizontalPadding, vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (phase.loadingMore) {
-                                BilumeLoading()
-                            } else {
-                                BilumeInlineStateMessage(
-                                    state = BilumeState.Error(
-                                        title = "加载更多失败",
-                                        description = phase.loadMoreError ?: "请稍后重试",
-                                        canRetry = true,
-                                    ),
-                                    onRetry = onLoadMore,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AnimeSubjectRowSkeleton(
-    modifier: Modifier = Modifier,
-    key: Int = 0,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = AnimeSearchCoverHeight + 12.dp)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-    ) {
-        BilumeSkeleton(
-            modifier = Modifier.size(AnimeSearchCoverWidth, AnimeSearchCoverHeight),
-            shape = MaterialTheme.shapes.medium,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            BilumeSkeleton(
-                modifier = Modifier
-                    .fillMaxWidth(if (key % 2 == 0) 0.72f else 0.6f)
-                    .height(18.dp),
-                shape = MaterialTheme.shapes.extraSmall,
-            )
-            BilumeSkeleton(
-                modifier = Modifier
-                    .fillMaxWidth(0.45f)
-                    .height(12.dp),
-                shape = MaterialTheme.shapes.extraSmall,
-            )
-            BilumeSkeleton(
-                modifier = Modifier
-                    .fillMaxWidth(0.64f)
-                    .height(12.dp),
-                shape = MaterialTheme.shapes.extraSmall,
-            )
-        }
-    }
-}
-
-@Composable
-private fun DiscoverTab(
-    state: AnimeHomeUiState,
-    horizontalPadding: Dp,
-    onSelectSource: (AnimeHomeSource) -> Unit,
-    onSelectBiliSection: (BiliAnimeSection) -> Unit,
-    onOpenDetail: (Long) -> Unit,
-    onOpenBiliDetail: (Long) -> Unit,
-    onOpenEmbyDetail: (String) -> Unit,
-    onOpenSources: () -> Unit,
-    onRetryCalendar: () -> Unit,
-    onRetryBiliPopular: () -> Unit,
-    onLoadMoreBiliPopular: () -> Unit,
-    onSelectBiliDay: (Int) -> Unit,
-    onRetryBiliTimeline: () -> Unit,
-    onRetryEmbyPopular: () -> Unit,
-    onLoadMoreEmbyPopular: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        AnimeSourceRow(
-            source = state.source,
-            horizontalPadding = horizontalPadding,
-            onSelectSource = onSelectSource,
-        )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            when (state.source) {
-                AnimeHomeSource.BANGUMI -> BangumiDiscoverBody(
-                    calendarPhase = state.calendarPhase,
-                    horizontalPadding = horizontalPadding,
-                    onOpenDetail = onOpenDetail,
-                    onRetryCalendar = onRetryCalendar,
-                )
-
-                AnimeHomeSource.BILIBILI -> BiliDiscoverBody(
-                    section = state.biliSection,
-                    popularPhase = state.biliPopularPhase,
-                    timelinePhase = state.biliTimelinePhase,
-                    horizontalPadding = horizontalPadding,
-                    onSelectSection = onSelectBiliSection,
-                    onOpenDetail = onOpenBiliDetail,
-                    onRetryPopular = onRetryBiliPopular,
-                    onLoadMorePopular = onLoadMoreBiliPopular,
-                    onSelectDay = onSelectBiliDay,
-                    onRetryTimeline = onRetryBiliTimeline,
-                )
-
-                AnimeHomeSource.EMBY -> EmbyDiscoverBody(
-                    configured = state.embyConfigured,
-                    phase = state.embyPopularPhase,
-                    horizontalPadding = horizontalPadding,
-                    onOpenSources = onOpenSources,
-                    onOpenDetail = onOpenEmbyDetail,
-                    onRetry = onRetryEmbyPopular,
-                    onLoadMore = onLoadMoreEmbyPopular,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AnimeSourceRow(
-    source: AnimeHomeSource,
-    horizontalPadding: Dp,
-    onSelectSource: (AnimeHomeSource) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = horizontalPadding, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        AnimeHomeSource.entries.forEach { item ->
-            FilterChip(
-                selected = item == source,
-                onClick = { onSelectSource(item) },
-                label = {
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun BangumiDiscoverBody(
-    calendarPhase: AnimeCalendarPhase,
-    horizontalPadding: Dp,
-    onOpenDetail: (Long) -> Unit,
-    onRetryCalendar: () -> Unit,
-) {
-    when (calendarPhase) {
-        AnimeCalendarPhase.Loading -> DiscoverSkeleton(horizontalPadding)
-        is AnimeCalendarPhase.Error -> Box(
+        is AnimeSearchPhase.Empty -> Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = horizontalPadding, vertical = 12.dp),
-            contentAlignment = Alignment.TopCenter,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            phase.partialError?.let { message ->
+                PartialFailureBanner(
+                    message = message,
+                    onRetry = onRetrySearch,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
             BilumeInlineStateMessage(
-                state = BilumeState.Error(
-                    title = "放送日历加载失败",
-                    description = calendarPhase.message,
-                    canRetry = true,
+                state = BilumeState.Empty(
+                    title = "没有找到相关番剧",
+                    description = "换个关键词试试",
+                    actionLabel = "清空搜索",
                 ),
-                onRetry = onRetryCalendar,
+                onRetry = onClearQuery,
             )
         }
 
-        is AnimeCalendarPhase.Success -> DiscoverContent(
-            phase = calendarPhase,
+        is AnimeSearchPhase.Results -> UnifiedCatalogGrid(
+            items = phase.items,
             horizontalPadding = horizontalPadding,
+            partialError = phase.partialError,
+            hasMore = false,
+            loadingMore = false,
+            loadMoreError = null,
             onOpenDetail = onOpenDetail,
-            onRetryCalendar = onRetryCalendar,
+            onRetryCatalog = onRetrySearch,
+            onLoadMore = {},
         )
     }
 }
 
 @Composable
-private fun BiliDiscoverBody(
-    section: BiliAnimeSection,
-    popularPhase: BiliPopularPhase,
-    timelinePhase: BiliTimelinePhase,
+private fun UnifiedCatalogGrid(
+    items: List<UnifiedAnimeCard>,
     horizontalPadding: Dp,
-    onSelectSection: (BiliAnimeSection) -> Unit,
-    onOpenDetail: (Long) -> Unit,
-    onRetryPopular: () -> Unit,
-    onLoadMorePopular: () -> Unit,
-    onSelectDay: (Int) -> Unit,
-    onRetryTimeline: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalPadding, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            BiliAnimeSection.entries.forEach { item ->
-                FilterChip(
-                    selected = item == section,
-                    onClick = { onSelectSection(item) },
-                    label = {
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    },
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            when (section) {
-                BiliAnimeSection.POPULAR -> PagedSubjectGrid(
-                    phase = popularPhase,
-                    horizontalPadding = horizontalPadding,
-                    errorTitle = "热门番剧加载失败",
-                    emptyTitle = "暂无热门番剧",
-                    emptyDescription = "重新加载，或在搜索框查找其他番剧",
-                    footerKey = "bili_popular_footer",
-                    onOpenSubject = { subject -> onOpenDetail(subject.id) },
-                    onRetry = onRetryPopular,
-                    onLoadMore = onLoadMorePopular,
-                )
-
-                BiliAnimeSection.TIMELINE -> BiliTimelineContent(
-                    phase = timelinePhase,
-                    horizontalPadding = horizontalPadding,
-                    onOpenDetail = onOpenDetail,
-                    onSelectDay = onSelectDay,
-                    onRetry = onRetryTimeline,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmbyDiscoverBody(
-    configured: Boolean,
-    phase: BiliPopularPhase,
-    horizontalPadding: Dp,
-    onOpenSources: () -> Unit,
-    onOpenDetail: (String) -> Unit,
-    onRetry: () -> Unit,
+    partialError: String?,
+    hasMore: Boolean,
+    loadingMore: Boolean,
+    loadMoreError: String?,
+    onOpenDetail: (UnifiedAnimeCard) -> Unit,
+    onRetryCatalog: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
-    if (!configured) {
-        EmbyConfigPrompt(
-            horizontalPadding = horizontalPadding,
-            onOpenSources = onOpenSources,
-        )
-        return
+    val gridState = rememberLazyGridState()
+    if (hasMore && !loadingMore && loadMoreError == null) {
+        LaunchedEffect(gridState, items.size, hasMore, loadingMore, loadMoreError) {
+            snapshotFlow {
+                val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val total = gridState.layoutInfo.totalItemsCount
+                total > 0 && lastVisible >= total - 4
+            }
+                .distinctUntilChanged()
+                .filter { it }
+                .collect { onLoadMore() }
+        }
     }
-    PagedSubjectGrid(
-        phase = phase,
-        horizontalPadding = horizontalPadding,
-        errorTitle = "Emby 媒体库加载失败",
-        emptyTitle = "媒体库暂无番剧",
-        emptyDescription = "检查 Emby 媒体库内容，或重新加载",
-        footerKey = "emby_popular_footer",
-        onOpenSubject = { subject -> onOpenDetail(subject.externalId) },
-        onRetry = onRetry,
-        onLoadMore = onLoadMore,
-    )
-}
-
-@Composable
-private fun EmbyConfigPrompt(
-    horizontalPadding: Dp,
-    onOpenSources: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = maxOf(horizontalPadding, 24.dp)),
-        contentAlignment = Alignment.Center,
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = AnimeGridMinSize),
+        modifier = Modifier.fillMaxSize(),
+        state = gridState,
+        contentPadding = PaddingValues(
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = 8.dp,
+            bottom = 32.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        BilumeStateMessage(
-            state = BilumeState.Empty(
-                title = "连接你的 Emby 媒体库",
-                description = "配置服务器地址与 API Key 后，即可在这里浏览自建媒体库。",
-                icon = BilumeIcons.OndemandVideo,
-                actionLabel = "配置 Emby",
-            ),
-            onRetry = onOpenSources,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
-@Composable
-private fun PagedSubjectGrid(
-    phase: BiliPopularPhase,
-    horizontalPadding: Dp,
-    errorTitle: String,
-    emptyTitle: String,
-    emptyDescription: String,
-    footerKey: String,
-    onOpenSubject: (AnimeSubject) -> Unit,
-    onRetry: () -> Unit,
-    onLoadMore: () -> Unit,
-) {
-    when (phase) {
-        BiliPopularPhase.Idle, BiliPopularPhase.Loading -> Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            BilumeLoading()
+        if (partialError != null) {
+            item(key = "catalog-partial", span = { GridItemSpan(maxLineSpan) }) {
+                PartialFailureBanner(
+                    message = partialError,
+                    onRetry = onRetryCatalog,
+                )
+            }
         }
-
-        is BiliPopularPhase.Error -> Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = horizontalPadding, vertical = 12.dp),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            BilumeInlineStateMessage(
-                state = BilumeState.Error(
-                    title = errorTitle,
-                    description = phase.message,
-                    canRetry = true,
-                ),
-                onRetry = onRetry,
+        gridItems(items, key = { card -> card.key }) { card ->
+            AnimeGridCard(
+                card = card,
+                onClick = { onOpenDetail(card) },
             )
         }
-
-        is BiliPopularPhase.Success -> {
-            if (phase.items.isEmpty()) {
+        if (loadingMore || loadMoreError != null) {
+            item(key = "catalog-footer", span = { GridItemSpan(maxLineSpan) }) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = horizontalPadding, vertical = 12.dp),
-                    contentAlignment = Alignment.TopCenter,
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    BilumeInlineStateMessage(
-                        state = BilumeState.Empty(
-                            title = emptyTitle,
-                            description = emptyDescription,
-                            actionLabel = "重新加载",
-                        ),
-                        onRetry = onRetry,
-                    )
-                }
-            } else {
-                val gridState = rememberLazyGridState()
-                if (phase.hasNext && !phase.loadingMore && phase.loadMoreError == null) {
-                    LaunchedEffect(gridState, phase.items.size, phase.hasNext, phase.loadingMore, phase.loadMoreError) {
-                        snapshotFlow {
-                            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                            val total = gridState.layoutInfo.totalItemsCount
-                            total > 0 && lastVisible >= total - 4
-                        }
-                            .distinctUntilChanged()
-                            .filter { it }
-                            .collect { onLoadMore() }
-                    }
-                }
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 136.dp),
-                    modifier = Modifier.fillMaxSize(),
-                    state = gridState,
-                    contentPadding = PaddingValues(
-                        start = horizontalPadding,
-                        end = horizontalPadding,
-                        top = 8.dp,
-                        bottom = 32.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    gridItems(phase.items, key = { it.id }) { subject ->
-                        AnimeGridCard(
-                            subject = subject,
-                            onClick = { onOpenSubject(subject) },
+                    if (loadingMore) {
+                        BilumeLoading()
+                    } else {
+                        BilumeInlineStateMessage(
+                            state = BilumeState.Error(
+                                title = "加载更多失败",
+                                description = loadMoreError ?: "请稍后重试",
+                                canRetry = true,
+                            ),
+                            onRetry = onLoadMore,
                         )
                     }
-                    if (phase.loadingMore || phase.loadMoreError != null) {
-                        item(key = footerKey, span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = horizontalPadding, vertical = 12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (phase.loadingMore) {
-                                    BilumeLoading()
-                                } else {
-                                    BilumeInlineStateMessage(
-                                        state = BilumeState.Error(
-                                            title = "加载更多失败",
-                                            description = phase.loadMoreError ?: "请稍后重试",
-                                            canRetry = true,
-                                        ),
-                                        onRetry = onLoadMore,
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartialFailureBanner(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRetry) {
+                Text("重试")
             }
         }
     }
@@ -901,13 +554,16 @@ private fun PagedSubjectGrid(
 
 @Composable
 private fun AnimeGridCard(
-    subject: AnimeSubject,
+    card: UnifiedAnimeCard,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val subject = card.subject
     Surface(
         onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = Color.Transparent,
+        color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(modifier = Modifier.padding(bottom = 4.dp)) {
@@ -916,324 +572,7 @@ private fun AnimeGridCard(
                 contentDescription = "${subject.displayTitle()}封面",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(136f / 188f),
-                shape = MaterialTheme.shapes.large,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = subject.displayTitle(),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
-            val meta = buildList {
-                formatAnimeRating(subject.rating)?.let { add("$it 分") }
-                subject.indexShow.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-                subject.badge.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-                if (isEmpty()) {
-                    subject.totalEpisodes?.takeIf { it > 0 }?.let { add("全 $it 话") }
-                }
-            }.take(2).joinToString(" · ")
-            if (meta.isNotEmpty()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BiliTimelineContent(
-    phase: BiliTimelinePhase,
-    horizontalPadding: Dp,
-    onOpenDetail: (Long) -> Unit,
-    onSelectDay: (Int) -> Unit,
-    onRetry: () -> Unit,
-) {
-    when (phase) {
-        BiliTimelinePhase.Idle, BiliTimelinePhase.Loading -> Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            BilumeLoading()
-        }
-
-        is BiliTimelinePhase.Error -> Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = horizontalPadding, vertical = 12.dp),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            BilumeInlineStateMessage(
-                state = BilumeState.Error(
-                    title = "时间表加载失败",
-                    description = phase.message,
-                    canRetry = true,
-                ),
-                onRetry = onRetry,
-            )
-        }
-
-        is BiliTimelinePhase.Success -> {
-            if (phase.days.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = horizontalPadding, vertical = 12.dp),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    BilumeInlineStateMessage(
-                        state = BilumeState.Empty(
-                            title = "暂无放送时间表",
-                            description = "稍后再试，或切换来源看看热门番剧",
-                            actionLabel = "重新加载",
-                        ),
-                        onRetry = onRetry,
-                    )
-                }
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    val dayListState = rememberLazyListState()
-                    LaunchedEffect(Unit) {
-                        dayListState.scrollToItem((phase.selectedDayIndex - 1).coerceAtLeast(0))
-                    }
-                    LazyRow(
-                        state = dayListState,
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        itemsIndexed(phase.days, key = { index, _ -> index }) { index, day ->
-                            FilterChip(
-                                selected = index == phase.selectedDayIndex,
-                                onClick = { onSelectDay(index) },
-                                label = {
-                                    Text(
-                                        text = day.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    val day = phase.days.getOrNull(phase.selectedDayIndex)
-                    val subjects = day?.subjects.orEmpty()
-                    if (subjects.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .padding(horizontal = 32.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "这一天暂无放送，换一个日期看看",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            contentPadding = PaddingValues(bottom = 32.dp),
-                        ) {
-                            items(subjects, key = { it.id }) { subject ->
-                                AnimeSubjectRow(
-                                    subject = subject,
-                                    onClick = { onOpenDetail(subject.id) },
-                                    modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
-                                    coverWidth = AnimeListCoverWidth,
-                                    coverHeight = AnimeListCoverHeight,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscoverSkeleton(horizontalPadding: Dp) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = 8.dp),
-    ) {
-        AnimeSectionHeader(
-            title = "今日放送",
-            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp),
-        )
-        Row(
-            modifier = Modifier.padding(horizontal = horizontalPadding),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            repeat(3) { index ->
-                Column(modifier = Modifier.width(136.dp)) {
-                    BilumeSkeleton(
-                        modifier = Modifier
-                            .width(136.dp)
-                            .height(188.dp),
-                        shape = MaterialTheme.shapes.extraLarge,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    BilumeSkeleton(
-                        modifier = Modifier
-                            .fillMaxWidth(if (index % 2 == 0) 0.9f else 0.72f)
-                            .height(16.dp),
-                        shape = MaterialTheme.shapes.extraSmall,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    BilumeSkeleton(
-                        modifier = Modifier
-                            .fillMaxWidth(0.55f)
-                            .height(12.dp),
-                        shape = MaterialTheme.shapes.extraSmall,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscoverContent(
-    phase: AnimeCalendarPhase.Success,
-    horizontalPadding: Dp,
-    onOpenDetail: (Long) -> Unit,
-    onRetryCalendar: () -> Unit,
-) {
-    val todayDay = phase.days.firstOrNull { it.weekday == phase.todayWeekday }
-    val todaySubjects = todayDay?.subjects.orEmpty()
-    val popularSubjects = phase.days
-        .flatMap { it.subjects }
-        .distinctBy { it.id }
-        .sortedByDescending { it.rating ?: -1.0 }
-        .take(10)
-    val shelfTitle: String
-    val shelfSubjects: List<AnimeSubject>
-    val shelfTrailing: String?
-    if (todaySubjects.isNotEmpty()) {
-        shelfTitle = "今日放送"
-        shelfSubjects = todaySubjects
-        shelfTrailing = todayDay?.label?.takeIf { it.isNotBlank() }
-            ?: animeWeekdayLabel(phase.todayWeekday).takeIf { it.isNotEmpty() }
-    } else {
-        shelfTitle = "热门新番"
-        shelfSubjects = popularSubjects
-        shelfTrailing = null
-    }
-    val allSubjects = phase.days
-        .flatMap { it.subjects }
-        .distinctBy { it.id }
-        .sortedWith(
-            compareByDescending<AnimeSubject> { it.rating != null }
-                .thenByDescending { it.rating ?: 0.0 }
-                .thenBy { it.displayTitle() },
-        )
-        .take(40)
-
-    if (allSubjects.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = horizontalPadding, vertical = 12.dp),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            BilumeInlineStateMessage(
-                state = BilumeState.Empty(
-                    title = "暂无放送内容",
-                    description = "重新加载，或切换来源看看热门番剧",
-                    actionLabel = "重新加载",
-                ),
-                onRetry = onRetryCalendar,
-            )
-        }
-        return
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
-    ) {
-        item(key = "shelf_header") {
-            AnimeSectionHeader(
-                title = shelfTitle,
-                trailing = shelfTrailing,
-                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp),
-            )
-        }
-        if (shelfSubjects.isNotEmpty()) {
-            item(key = "shelf") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = horizontalPadding),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(shelfSubjects, key = { it.id }) { subject ->
-                        AnimeShelfCard(
-                            subject = subject,
-                            onClick = { onOpenDetail(subject.id) },
-                        )
-                    }
-                }
-            }
-        }
-        item(key = "all_header") {
-            AnimeSectionHeader(
-                title = "全部新番",
-                modifier = Modifier.padding(
-                    start = horizontalPadding,
-                    end = horizontalPadding,
-                    top = 20.dp,
-                    bottom = 8.dp,
-                ),
-            )
-        }
-        items(allSubjects, key = { it.id }) { subject ->
-            AnimeSubjectRow(
-                subject = subject,
-                onClick = { onOpenDetail(subject.id) },
-                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
-                coverWidth = AnimeListCoverWidth,
-                coverHeight = AnimeListCoverHeight,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AnimeShelfCard(
-    subject: AnimeSubject,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.width(136.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-    ) {
-        Column(modifier = Modifier.padding(bottom = 4.dp)) {
-            AnimeCover(
-                url = subject.coverUrl,
-                contentDescription = "${subject.displayTitle()}封面",
-                modifier = Modifier
-                    .width(136.dp)
-                    .height(188.dp),
+                    .aspectRatio(0.72f),
                 shape = MaterialTheme.shapes.extraLarge,
             )
             Spacer(Modifier.height(8.dp))
@@ -1248,6 +587,7 @@ private fun AnimeShelfCard(
             val meta = listOfNotNull(
                 formatAnimeRating(subject.rating)?.let { "$it 分" },
                 subject.totalEpisodes?.takeIf { it > 0 }?.let { "全 $it 话" },
+                card.year?.let { "$it" },
             ).joinToString(" · ")
             if (meta.isNotEmpty()) {
                 Spacer(Modifier.height(2.dp))
@@ -1265,11 +605,55 @@ private fun AnimeShelfCard(
 }
 
 @Composable
+private fun CatalogSkeletonGrid(
+    horizontalPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = AnimeGridMinSize),
+        modifier = modifier.fillMaxSize(),
+        userScrollEnabled = false,
+        contentPadding = PaddingValues(
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = 8.dp,
+            bottom = 32.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(count = 12) { index ->
+            Column {
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.72f),
+                    shape = MaterialTheme.shapes.extraLarge,
+                )
+                Spacer(Modifier.height(8.dp))
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .fillMaxWidth(if (index % 2 == 0) 0.9f else 0.72f)
+                        .height(16.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
+                )
+                Spacer(Modifier.height(6.dp))
+                BilumeSkeleton(
+                    modifier = Modifier
+                        .fillMaxWidth(0.55f)
+                        .height(12.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FollowTab(
     followed: List<FollowedAnime>,
-    widthClass: BilumeWidthClass,
     horizontalPadding: Dp,
-    onOpenDetail: (Long) -> Unit,
+    onOpenDetail: (UnifiedAnimeCard) -> Unit,
     onDiscover: () -> Unit,
 ) {
     if (followed.isEmpty()) {
@@ -1292,31 +676,23 @@ private fun FollowTab(
         }
         return
     }
-    val columns = if (widthClass == BilumeWidthClass.Compact) 2 else 4
-    val rows = followed.chunked(columns)
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = AnimeGridMinSize),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp, top = 8.dp),
+        contentPadding = PaddingValues(
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = 8.dp,
+            bottom = 32.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        items(rows, key = { row -> row.joinToString(",") { it.subject.id.toString() } }) { row ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = horizontalPadding, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                row.forEach { item ->
-                    FollowGridItem(
-                        followed = item,
-                        onClick = { onOpenDetail(item.subject.id) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                repeat(columns - row.size) {
-                    Spacer(Modifier.weight(1f))
-                }
-            }
+        gridItems(followed, key = { item -> item.subject.id }) { item ->
+            FollowGridItem(
+                followed = item,
+                onClick = { onOpenDetail(AnimeCatalogAggregator.cardFromSubject(item.subject)) },
+            )
         }
     }
 }
@@ -1330,9 +706,9 @@ private fun FollowGridItem(
     val subject = followed.subject
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = Color.Transparent,
+        color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(modifier = Modifier.padding(bottom = 4.dp)) {
@@ -1341,7 +717,7 @@ private fun FollowGridItem(
                 contentDescription = "${subject.displayTitle()}封面",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.75f),
+                    .aspectRatio(0.72f),
                 shape = MaterialTheme.shapes.medium,
             )
             Spacer(Modifier.height(8.dp))
@@ -1380,7 +756,7 @@ private fun ScheduleTab(
     horizontalPadding: Dp,
     onSelectWeekday: (Int) -> Unit,
     onRetryCalendar: () -> Unit,
-    onOpenDetail: (Long) -> Unit,
+    onOpenDetail: (UnifiedAnimeCard) -> Unit,
 ) {
     when (calendarPhase) {
         AnimeCalendarPhase.Loading -> Box(
@@ -1454,7 +830,9 @@ private fun ScheduleTab(
                     items(subjects, key = { it.id }) { subject ->
                         AnimeSubjectRow(
                             subject = subject,
-                            onClick = { onOpenDetail(subject.id) },
+                            onClick = {
+                                onOpenDetail(AnimeCatalogAggregator.cardFromSubject(subject))
+                            },
                             modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
                             coverWidth = AnimeListCoverWidth,
                             coverHeight = AnimeListCoverHeight,
@@ -1478,7 +856,7 @@ private fun AnimeSubjectRow(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = Color.Transparent,
+        color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
@@ -1539,33 +917,6 @@ private fun AnimeSubjectRow(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AnimeSectionHeader(
-    title: String,
-    modifier: Modifier = Modifier,
-    trailing: String? = null,
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        if (!trailing.isNullOrBlank()) {
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = trailing,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

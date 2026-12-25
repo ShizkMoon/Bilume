@@ -29,6 +29,7 @@ class BiliNetwork private constructor(
     val apiClient: ApiClient,
     val cdnClient: CdnClient,
     val api: BiliApi,
+    val writeApi: BiliWriteApi,
     val networkResources: NetworkResources,
     internal val shortLinkClient: OkHttpClient,
     private val shortLinkResolver: ShortLinkResolver,
@@ -98,6 +99,13 @@ class BiliNetwork private constructor(
                 clockMillis = clockMillis,
                 onAuthRequired = onAuthRequired,
             )
+            val writeApi = KtorBiliWriteApi(
+                apiClient = apiClient,
+                cookieJar = cookieJar,
+                dispatcherProvider = dispatcherProvider,
+                clockSeconds = clockSeconds,
+                onAuthRequired = onAuthRequired,
+            )
             val resolvedCdn = cdnClient ?: CdnClient.shared(resources)
             val resolvedShortLinkClient = shortLinkClient ?: ShortLinkResolver.createOkHttpClient(resources = resources)
             val ownsShortLink = shortLinkClient != null &&
@@ -109,6 +117,7 @@ class BiliNetwork private constructor(
                 apiClient = apiClient,
                 cdnClient = resolvedCdn,
                 api = api,
+                writeApi = writeApi,
                 networkResources = resources,
                 shortLinkClient = resolvedShortLinkClient,
                 shortLinkResolver = ShortLinkResolver(resolvedShortLinkClient),

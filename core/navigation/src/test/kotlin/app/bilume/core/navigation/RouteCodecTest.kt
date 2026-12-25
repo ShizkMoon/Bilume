@@ -38,6 +38,14 @@ class RouteCodecTest {
         LoginRoute(returnTo = RouteKeys.VIDEO),
         LoginRoute(returnTo = RouteCodec.encode(VideoRoute(bv, cid = 7L, page = 2))),
         AnimeDetailRoute(bgmId = 123_456L),
+        AnimeUnifiedDetailRoute(
+            title = "葬送的芙莉莲",
+            year = 2023,
+            bgmId = 123_456L,
+            biliSeasonId = 654_321L,
+            embySeriesId = "emby-series-01",
+        ),
+        AnimeUnifiedDetailRoute(title = "仅标题"),
         AnimeBiliDetailRoute(seasonId = 654_321L),
         AnimePlayerRoute(
             subjectId = 123_456L,
@@ -126,6 +134,18 @@ class RouteCodecTest {
             ),
         )
         assertEquals(
+            """{"type":"anime_unified_detail","title":"葬送的芙莉莲","year":2023,"bgmId":123456,"biliSeasonId":654321,"embySeriesId":"emby-series-01"}""",
+            RouteCodec.encode(
+                AnimeUnifiedDetailRoute(
+                    title = "葬送的芙莉莲",
+                    year = 2023,
+                    bgmId = 123_456L,
+                    biliSeasonId = 654_321L,
+                    embySeriesId = "emby-series-01",
+                ),
+            ),
+        )
+        assertEquals(
             """{"type":"anime_rules"}""",
             RouteCodec.encode(AnimeRulesRoute),
         )
@@ -165,7 +185,7 @@ class RouteCodecTest {
 
     @Test
     fun `route keys are unique and stable`() {
-        assertEquals(21, RouteKeys.ALL.size)
+        assertEquals(22, RouteKeys.ALL.size)
         assertEquals(
             setOf(
                 RouteKeys.HOME,
@@ -184,6 +204,7 @@ class RouteCodecTest {
                 RouteKeys.SETTINGS,
                 RouteKeys.LOGIN,
                 RouteKeys.ANIME_DETAIL,
+                RouteKeys.ANIME_UNIFIED_DETAIL,
                 RouteKeys.ANIME_BILI_DETAIL,
                 RouteKeys.ANIME_PLAYER,
                 RouteKeys.ANIME_RULES,
@@ -237,6 +258,13 @@ class RouteCodecTest {
             """{"type":"login","returnTo":"bogus"}""",
             """{"type":"login","returnTo":"login"}""",
             """{"type":"login","returnTo":"{\"type\":\"login\"}"}""",
+            """{"type":"anime_unified_detail"}""",
+            """{"type":"anime_unified_detail","title":""}""",
+            """{"type":"anime_unified_detail","title":"   "}""",
+            """{"type":"anime_unified_detail","title":"${"a".repeat(121)}"}""",
+            """{"type":"anime_unified_detail","title":"t","bgmId":0}""",
+            """{"type":"anime_unified_detail","title":"t","biliSeasonId":-1}""",
+            """{"type":"anime_unified_detail","title":"t","embySeriesId":" bad"}""",
             """{"type":"anime_emby_detail"}""",
             """{"type":"anime_emby_detail","seriesId":""}""",
             """{"type":"anime_emby_detail","seriesId":" series"}""",
@@ -270,6 +298,14 @@ class RouteCodecTest {
         assertFailsWith<IllegalArgumentException> { LoginRoute("https://evil.example") }
         assertFailsWith<IllegalArgumentException> { LoginRoute("login") }
         assertFailsWith<IllegalArgumentException> { AnimeEmbyDetailRoute("") }
+        assertFailsWith<IllegalArgumentException> { AnimeUnifiedDetailRoute(title = "") }
+        assertFailsWith<IllegalArgumentException> { AnimeUnifiedDetailRoute(title = "   ") }
+        assertFailsWith<IllegalArgumentException> { AnimeUnifiedDetailRoute(title = "a".repeat(121)) }
+        assertFailsWith<IllegalArgumentException> { AnimeUnifiedDetailRoute(title = "t", bgmId = 0L) }
+        assertFailsWith<IllegalArgumentException> { AnimeUnifiedDetailRoute(title = "t", biliSeasonId = -1L) }
+        assertFailsWith<IllegalArgumentException> {
+            AnimeUnifiedDetailRoute(title = "t", embySeriesId = "bad id")
+        }
         assertFailsWith<IllegalArgumentException> { AnimeEmbyDetailRoute(" series") }
         assertFailsWith<IllegalArgumentException> {
             AnimeEmbyPlayerRoute(

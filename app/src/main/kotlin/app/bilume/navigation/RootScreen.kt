@@ -10,8 +10,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import app.bilume.AppContainer
 import app.bilume.core.designsystem.LocalSharedElementVisibilityScope
-import app.bilume.core.navigation.AnimeBiliDetailRoute
-import app.bilume.core.navigation.AnimeDetailRoute
 import app.bilume.core.navigation.AnimeRulesRoute
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.NavigationDestination
@@ -56,17 +54,15 @@ fun RootScreen(
 
             NavigationDestination.BANGUMI -> AnimeHomeScreen(
                 repository = container.repositories.anime,
-                onOpenDetail = { bgmId ->
-                    if (bgmId > 0L) onOpenRoute(AnimeDetailRoute(bgmId = bgmId))
+                onOpenDetail = { card ->
+                    val route = animeUnifiedDetailRoute(card)
+                    if (route != null) {
+                        onOpenRoute(route)
+                    } else {
+                        onShowMessage("无法打开该番剧")
+                    }
                 },
                 onOpenRules = { onOpenRoute(AnimeRulesRoute) },
-                onOpenBiliDetail = { seasonId ->
-                    if (seasonId > 0L) onOpenRoute(AnimeBiliDetailRoute(seasonId = seasonId))
-                },
-                onOpenEmbyDetail = { seriesId ->
-                    val route = embyDetailRoute(seriesId)
-                    if (route != null) onOpenRoute(route) else onShowMessage("无法打开该番剧")
-                },
                 onOpenSources = { onOpenRoute(AnimeRulesRoute) },
                 modifier = modifier,
             )

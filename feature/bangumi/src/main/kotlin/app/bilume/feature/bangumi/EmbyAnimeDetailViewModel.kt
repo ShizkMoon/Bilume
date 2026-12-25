@@ -27,6 +27,7 @@ data class EmbyPlayTarget(
     val episodeSort: Double,
     val seriesId: String,
     val episodeExternalId: String,
+    val container: String = "",
 )
 
 /** Emby 详情页一次性事件。 */
@@ -90,7 +91,9 @@ class EmbyAnimeDetailViewModel(
         _uiState.update { it.copy(playingEpisodeId = episode.externalId, message = null) }
         playJob?.cancel()
         playJob = viewModelScope.launch {
-            when (val result = safeAnimeCall { repository.embyPlayRequest(episode.externalId) }) {
+            when (val result = safeAnimeCall {
+                repository.embyPlayRequest(episode.externalId, episode.container)
+            }) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(playingEpisodeId = null) }
                     _effects.send(
@@ -102,6 +105,7 @@ class EmbyAnimeDetailViewModel(
                                 episodeSort = episode.sort,
                                 seriesId = subject.externalId.ifBlank { seriesId },
                                 episodeExternalId = episode.externalId,
+                                container = episode.container,
                             ),
                         ),
                     )

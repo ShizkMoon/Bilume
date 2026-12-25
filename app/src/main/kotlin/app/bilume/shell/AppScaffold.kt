@@ -2,6 +2,7 @@ package app.bilume.shell
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -32,6 +33,7 @@ import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.material3.WideNavigationRailValue
 import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.movableContentOf
@@ -50,6 +52,7 @@ import app.bilume.R
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.LocalBilumeContentWidth
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.navigation.NavigationDestination
@@ -187,13 +190,17 @@ fun AppScaffold(
                         )
                     }
                 }
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .then(contentInsets),
                 ) {
-                    movableContent()
+                    // Expose the measured content width after the rail and insets are consumed.
+                    // Layout-time constraints avoid reading IME insets every frame in composition.
+                    CompositionLocalProvider(LocalBilumeContentWidth provides maxWidth) {
+                        movableContent()
+                    }
                 }
             }
             if (showBottomBar) {

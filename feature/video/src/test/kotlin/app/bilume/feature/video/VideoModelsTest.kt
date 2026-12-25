@@ -3,15 +3,11 @@ package app.bilume.feature.video
 import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.MediaErrorKind
-import app.bilume.core.data.danmaku.DanmakuSendPhase
-import app.bilume.core.data.danmaku.PendingDanmaku
 import app.bilume.core.datastore.CodecPreference
 import app.bilume.core.datastore.DanmakuPreferences
 import app.bilume.core.datastore.DanmakuType
 import app.bilume.core.datastore.VideoQuality
-import app.bilume.core.danmaku.Danmaku
 import app.bilume.core.danmaku.DanmakuMode
-import app.bilume.core.danmaku.DanmakuProtocolConfig
 import app.bilume.core.player.PlayerState
 import app.bilume.core.player.TimelineMark
 import app.bilume.core.player.TimelineMarkKind
@@ -28,7 +24,9 @@ class VideoModelsTest {
         assertFalse(useTwoPaneMediaLayout(411f, 915f))
         assertFalse(useTwoPaneMediaLayout(599f, 300f))
         assertFalse(useTwoPaneMediaLayout(600f, 480f))
-        assertTrue(useTwoPaneMediaLayout(600f, 400f))
+        assertFalse(useTwoPaneMediaLayout(600f, 400f))
+        assertFalse(useTwoPaneMediaLayout(719f, 400f))
+        assertTrue(useTwoPaneMediaLayout(720f, 400f))
         assertTrue(useTwoPaneMediaLayout(840f, 1000f))
         assertTrue(useTwoPaneMediaLayout(1200f, 800f))
         assertTrue(useTwoPaneMediaLayout(1600f, 1200f))
@@ -163,48 +161,5 @@ class VideoModelsTest {
         val merged = mergeTimelineMarks(immediate = listOf(a), stored = listOf(a, b))
         assertEquals(listOf(b, a), merged)
     }
-
-    @Test
-    fun `merge pending danmaku adds fresh pending and skips matched or expired`() {
-        val serverItem = Danmaku(
-            id = 1L,
-            progressMs = 10_000,
-            mode = DanmakuMode.Scroll,
-            content = "匹配",
-        )
-        val matched = PendingDanmaku(
-            localId = -1L,
-            cid = 1001L,
-            content = "匹配",
-            progressMs = 10_500,
-            mode = DanmakuMode.Scroll,
-            createdAtMs = 0L,
-            expiresAtMs = 60_000L,
-            phase = DanmakuSendPhase.Submitting,
-        )
-        val fresh = PendingDanmaku(
-            localId = -2L,
-            cid = 1001L,
-            content = "新弹幕",
-            progressMs = 370_000,
-            mode = DanmakuMode.Top,
-            createdAtMs = 0L,
-            expiresAtMs = 60_000L,
-            phase = DanmakuSendPhase.Submitting,
-        )
-        val expired = fresh.copy(localId = -3L, content = "过期", expiresAtMs = 1_000L)
-        val merged = mergePendingDanmaku(
-            segments = mapOf(0 to listOf(serverItem)),
-            pending = listOf(matched, fresh, expired),
-            nowMs = 5_000L,
-        )
-        assertEquals(listOf(serverItem), merged[0])
-        assertEquals(1, merged[1]?.size)
-        val added = merged[1]!!.single()
-        assertEquals(-2L, added.id)
-        assertEquals("新弹幕", added.content)
-        assertEquals(DanmakuMode.Top, added.mode)
-        assertEquals(1, DanmakuProtocolConfig.segmentIndexAt(370_000L))
-    }
-
 }
+

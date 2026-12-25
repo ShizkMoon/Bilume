@@ -201,7 +201,7 @@ fun VideoPlayerPane(
         val sameSegment = session.loadedSegmentIndex == currentDanmakuSegment
         val currentIds = currentItems.mapTo(HashSet(currentItems.size)) { it.id }
         if (sameSource && sameSegment && boundDanmakuIds.all { it in currentIds }) {
-            // 同分段增量（如刚发送的弹幕进入对应分段）只追加，不重置正在飞行的条目。
+            // 同分段增量（如待合并弹幕进入对应分段）只追加，不重置正在飞行的条目。
             session.append(currentItems)
             boundDanmakuIds = currentIds
         } else {
@@ -1135,17 +1135,6 @@ private fun PlayerTopBar(
                     onClick = {
                         closeMenu()
                         actions.onOpenDanmakuSettings()
-                    },
-                )
-                DropdownMenuItem(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .bilumeFocusBorder(MaterialTheme.shapes.small),
-                    text = { Text("发送弹幕") },
-                    leadingIcon = { BilumeIcon(BilumeIcons.Send, contentDescription = null) },
-                    onClick = {
-                        closeMenu()
-                        actions.onOpenDanmakuSend()
                     },
                 )
                 if (marksAvailable) {

@@ -563,7 +563,7 @@ internal fun animeSourceSheetSubtitle(episodeLabel: String, episodeTitle: String
 }
 
 @Composable
-private fun AnimeSourceSheet(
+internal fun AnimeSourceSheet(
     sheet: SourceSheetState,
     onSelectRule: (AnimeRule) -> Unit,
     onSelectOption: (RulePlayOption) -> Unit,

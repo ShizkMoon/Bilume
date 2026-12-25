@@ -59,6 +59,7 @@ internal object EmbyAnimeMapper {
                 duration = formatDuration(episode.durationMs),
                 description = episode.overview,
                 externalId = episode.id,
+                container = episode.container,
             )
         }
         return AnimeSubjectDetail(subject = subject, episodes = mappedEpisodes)

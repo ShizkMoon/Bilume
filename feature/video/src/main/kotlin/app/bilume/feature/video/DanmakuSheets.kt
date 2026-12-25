@@ -24,12 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -37,7 +33,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,17 +44,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import app.bilume.core.danmaku.DanmakuMode
-import app.bilume.core.data.danmaku.DanmakuSendPhase
-import app.bilume.core.data.danmaku.DanmakuSendState
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeIcon
@@ -90,12 +80,6 @@ private val DANMAKU_COLOR_PRESETS: List<Pair<String, Int>> = listOf(
     "蓝色" to 0x4266BE,
     "紫色" to 0x894BF8,
     "粉色" to 0xFF6EA5,
-)
-
-private val DANMAKU_SEND_MODES: List<Pair<DanmakuMode, String>> = listOf(
-    DanmakuMode.Scroll to "滚动",
-    DanmakuMode.Top to "顶部",
-    DanmakuMode.Bottom to "底部",
 )
 
 /** 弹幕设置面板；每次修改立即回调，由 ViewModel 更新配置并持久化。 */
@@ -504,284 +488,3 @@ private fun DanmakuListEditor(
     }
 }
 
-/** 发送弹幕面板；草稿、发送中与失败状态由 ViewModel/仓库保留。 */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun VideoDanmakuSendSheet(
-    cid: Long,
-    state: DanmakuSendState,
-    isLoggedIn: Boolean,
-    onDraftChange: (String, DanmakuMode) -> Unit,
-    onClearDraft: () -> Unit,
-    onSend: (String, DanmakuMode) -> Unit,
-    onDismiss: () -> Unit,
-    onLogin: () -> Unit,
-    modifier: Modifier = Modifier,
-    isWide: Boolean = false,
-    sendAvailable: Boolean = false,
-) {
-    var text by rememberSaveable(cid) { mutableStateOf(state.draft?.content.orEmpty()) }
-    var mode by rememberSaveable(cid) { mutableStateOf(state.draft?.mode ?: DanmakuMode.Scroll) }
-    LaunchedEffect(state.draft?.updatedAtMs) {
-        val draft = state.draft
-        if (draft != null && text.isEmpty() && draft.content.isNotEmpty()) {
-            text = draft.content
-            mode = draft.mode
-        }
-    }
-    LaunchedEffect(state.phase) {
-        if (state.phase == DanmakuSendPhase.Confirmed) {
-            text = ""
-        }
-    }
-    val limit = state.charLimit
-    val submitting = state.phase == DanmakuSendPhase.Submitting
-    BilumePaneSheet(
-        isWide = isWide,
-        onDismissRequest = onDismiss,
-        modifier = modifier,
-        requiresFullExpansion = true,
-        footer = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { value ->
-                        val limited = if (limit != null && value.length > limit) value.take(limit) else value
-                        text = limited
-                        onDraftChange(limited, mode)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = sendAvailable && !submitting,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
-                    placeholder = { Text("发一条弹幕吧") },
-                    maxLines = 4,
-                    supportingText = {
-                        if (!sendAvailable) {
-                            Text(
-                                text = "弹幕发送暂不可用",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            )
-                        } else {
-                            Text(
-                                text = if (limit != null) "${text.length}/$limit" else "${text.length}",
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    },
-                )
-                val error = state.error
-                if (state.phase == DanmakuSendPhase.Failed && error != null) {
-                    val message = if (error.isLoginRelated()) {
-                        "登录后可发送弹幕，草稿已保留"
-                    } else {
-                        "弹幕发送暂不可用，草稿已保留"
-                    }
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                    )
-                } else if (state.phase == DanmakuSendPhase.Cooldown) {
-                    Text(
-                        text = "发送过于频繁，请稍后再试，草稿已保留",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    TextButton(
-                        onClick = {
-                            text = ""
-                            onClearDraft()
-                        },
-                        shapes = ButtonDefaults.shapes(),
-                        enabled = text.isNotEmpty() && !submitting,
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                            .semantics { contentDescription = "清空弹幕草稿" },
-                    ) {
-                        Text(
-                            text = "清空草稿",
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (!sendAvailable) {
-                        DanmakuSendButton(
-                            submitting = false,
-                            enabled = false,
-                            onClick = {},
-                        )
-                    } else if (!isLoggedIn) {
-                        BilumeButton(
-                            text = "登录后发送",
-                            onClick = onLogin,
-                            style = BilumeButtonStyle.Primary,
-                            icon = BilumeIcons.AccountCircle,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                    } else {
-                        DanmakuSendButton(
-                            submitting = submitting,
-                            enabled = text.isNotBlank() && !submitting,
-                            onClick = { onSend(text, mode) },
-                        )
-                    }
-                }
-            }
-        },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "发送弹幕",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                BilumeIconButton(
-                    icon = BilumeIcons.Close,
-                    contentDescription = "关闭发送弹幕",
-                    onClick = onDismiss,
-                )
-            }
-            state.draft?.let { draft ->
-                if (draft.progressMs > 0) {
-                    Text(
-                        text = "发送位置 ${formatPlaybackTime(draft.progressMs.toLong())}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DANMAKU_SEND_MODES.forEach { (candidate, label) ->
-                    ToggleButton(
-                        checked = mode == candidate,
-                        onCheckedChange = { checked ->
-                            if (checked) {
-                                mode = candidate
-                                onDraftChange(text, candidate)
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                            .semantics { contentDescription = "弹幕模式：$label" },
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                        )
-                    }
-                }
-            }
-            if (state.pending.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    state.pending.take(5).forEach { pending ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 32.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = when (pending.phase) {
-                                    DanmakuSendPhase.Submitting -> "发送中"
-                                    DanmakuSendPhase.Confirmed -> "已发送"
-                                    else -> "待确认"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = pending.content,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = formatPlaybackTime(pending.progressMs.toLong()),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun DanmakuSendButton(
-    submitting: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shapes = ButtonDefaults.shapes(),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .bilumeFocusBorder(ButtonDefaults.shape),
-    ) {
-        if (submitting) {
-            CircularWavyProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                color = LocalContentColor.current,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "发送中…",
-                style = MaterialTheme.typography.labelLargeEmphasized,
-            )
-        } else {
-            BilumeIcon(
-                icon = BilumeIcons.Send,
-                contentDescription = null,
-                size = 18.dp,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "发送",
-                style = MaterialTheme.typography.labelLargeEmphasized,
-            )
-        }
-    }
-}

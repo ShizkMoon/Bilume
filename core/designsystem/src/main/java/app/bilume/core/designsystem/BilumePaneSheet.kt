@@ -3,6 +3,7 @@ package app.bilume.core.designsystem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -51,7 +52,8 @@ import androidx.compose.ui.window.DialogProperties
  * @param modifier layout modifier for the container.
  * @param requiresFullExpansion true when the bottom sheet contains text input or confirm buttons;
  * forces `skipPartiallyExpanded = true`. Keyboard input mode forces the same even when false.
- * @param wideWidth fixed width of the right side pane; defaults to 400dp.
+ * @param wideWidth fixed width of the right side pane. When [Dp.Unspecified], the width is
+ * clamp(320dp, available * 0.42, 460dp) from the dialog's available width.
  * @param footer optional footer slot painted with `surfaceContainer`, typically an input bar or
  * action button row; placed below the scrollable content area.
  * @param content pane content; scrolling is the caller's responsibility (use `verticalScroll` or a
@@ -63,7 +65,7 @@ fun BilumePaneSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     requiresFullExpansion: Boolean = false,
-    wideWidth: Dp = 400.dp,
+    wideWidth: Dp = Dp.Unspecified,
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -147,7 +149,12 @@ private fun BilumeSidePane(
             decorFitsSystemWindows = false,
         ),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val resolvedWidth = if (width == Dp.Unspecified) {
+                bilumeSidePaneWidth(maxWidth)
+            } else {
+                width
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -160,7 +167,7 @@ private fun BilumeSidePane(
                 modifier = modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .width(width)
+                    .width(resolvedWidth)
                     .pointerInput(Unit) {
                         // Block scrim dismissal for taps inside the side pane while leaving child
                         // controls free to receive input.

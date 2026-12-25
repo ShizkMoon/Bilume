@@ -40,11 +40,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 登录页状态机：扫码为主流程，同时维护密码与短信表单（AUTH-01/07/08/10）。
+ * 登录页状态机：扫码为主流程，同时维护密码表单与风控二次验证（AUTH-01/07/10）。
  *
  * - 进入页面（[onScreenStarted]）才申请二维码；离开/后台（[onScreenStopped]）立即取消轮询。
  * - 扫码状态通过 [AuthRepository.awaitQrLogin] 轮询，重复 Waiting 不刷新界面。
- * - 密码/短信安全验证失败只呈现说明并引导扫码，不伪造成功，也不自动重试。
+ * - 密码安全验证失败只呈现说明并引导扫码，不伪造成功，也不自动重试。
  */
 class LoginViewModel(
     private val authRepository: AuthRepository,
@@ -53,7 +53,7 @@ class LoginViewModel(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val pollIntervalMs: Long = QR_POLL_INTERVAL_MS,
     private val qrTimeoutMs: Long = QR_LOGIN_TIMEOUT_MS,
-    private val smsCooldownSeconds: Int = SMS_COUNTDOWN_SECONDS,
+    private val riskCooldownSeconds: Int = RISK_COOLDOWN_SECONDS,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LoginUiState())
@@ -67,14 +67,9 @@ class LoginViewModel(
     private var qrTicket: QrLoginTicket? = null
     private var qrTicketIssuedAtMs: Long = 0L
     private var passwordJob: Job? = null
-    private var smsSendJob: Job? = null
-    private var smsLoginJob: Job? = null
-    private var countdownJob: Job? = null
     private var riskSendJob: Job? = null
     private var riskVerifyJob: Job? = null
     private var riskCountdownJob: Job? = null
-    private var countriesJob: Job? = null
-    private var countriesLoaded: Boolean = false
 
     // ---- 生命周期 ----
 
@@ -87,10 +82,6 @@ class LoginViewModel(
         when (_uiState.value.selectedTab) {
             LoginTab.Qr -> resumeOrStartQr()
             LoginTab.Password -> Unit
-            LoginTab.Sms -> {
-                ensureCountriesLoaded()
-                resumeCountdownIfNeeded()
-            }
         }
         resumeRiskCountdownIfNeeded()
     }
@@ -101,28 +92,15 @@ class LoginViewModel(
         qrJob = null
         passwordJob?.cancel()
         passwordJob = null
-        smsSendJob?.cancel()
-        smsSendJob = null
-        smsLoginJob?.cancel()
-        smsLoginJob = null
-        countdownJob?.cancel()
-        countdownJob = null
         riskSendJob?.cancel()
         riskSendJob = null
         riskVerifyJob?.cancel()
         riskVerifyJob = null
         riskCountdownJob?.cancel()
         riskCountdownJob = null
-        countriesJob?.cancel()
-        countriesJob = null
         _uiState.update { state ->
             state.copy(
                 password = state.password.copy(isSubmitting = false),
-                sms = state.sms.copy(
-                    isSending = false,
-                    isSubmitting = false,
-                    isLoadingCountries = false,
-                ),
                 riskVerification = state.riskVerification?.copy(
                     isSending = false,
                     isSubmitting = false,
@@ -150,10 +128,6 @@ class LoginViewModel(
         when (tab) {
             LoginTab.Qr -> resumeOrStartQr()
             LoginTab.Password -> Unit
-            LoginTab.Sms -> {
-                ensureCountriesLoaded()
-                resumeCountdownIfNeeded()
-            }
         }
     }
 
@@ -181,7 +155,6 @@ class LoginViewModel(
                 securityChallenge = null,
                 riskVerification = null,
                 password = state.password.copy(error = null),
-                sms = state.sms.copy(error = null),
             )
         }
         qrJob?.cancel()
@@ -258,7 +231,7 @@ class LoginViewModel(
                                 qr = QrCodeState.Error(
                                     UiMessage(
                                         title = "无法生成二维码",
-                                        description = "点击重试，或改用密码、短信登录",
+                                        description = "点击重试，或改用密码登录",
                                         canRetry = true,
                                     ),
                                 ),
@@ -475,7 +448,7 @@ class LoginViewModel(
                             ),
                         )
                     }
-                    if (_uiState.value.riskVerification != null) startRiskCountdown(smsCooldownSeconds)
+                    if (_uiState.value.riskVerification != null) startRiskCountdown(riskCooldownSeconds)
                 }
 
                 is AppResult.Failure -> _uiState.update { state ->
@@ -661,207 +634,6 @@ class LoginViewModel(
         }
     }
 
-    // ---- 短信登录 ----
-
-    private fun ensureCountriesLoaded() {
-        if (!screenActive || countriesLoaded || countriesJob?.isActive == true) return
-        _uiState.update { it.copy(sms = it.sms.copy(isLoadingCountries = true, countryLoadFailed = false)) }
-        countriesJob = viewModelScope.launch {
-            val result = requestWithTimeout(
-                onTimeout = { AppResult.Failure(AppError.Timeout) },
-                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
-            ) { authRepository.getSmsCountries() }
-            currentCoroutineContext().ensureActive()
-            when (result) {
-                is AppResult.Success -> {
-                    val seen = HashSet<String>()
-                    val options = buildList {
-                        for (country in result.value.common + result.value.others) {
-                            val cid = country.countryId.ifBlank { country.id.toString() }
-                            val label = country.cname
-                            if (cid.isBlank() || label.isBlank() || !seen.add(cid)) continue
-                            add(CountryOption(cid = cid, label = "$label +$cid"))
-                        }
-                    }
-                    val countries = options.ifEmpty { DEFAULT_COUNTRIES }
-                    countriesLoaded = true
-                    _uiState.update { state ->
-                        val currentCid = state.sms.cid
-                        val cid = if (countries.any { it.cid == currentCid }) currentCid else countries.first().cid
-                        state.copy(
-                            sms = state.sms.copy(
-                                cid = cid,
-                                countries = countries,
-                                isLoadingCountries = false,
-                                countryLoadFailed = false,
-                            ),
-                        )
-                    }
-                }
-
-                is AppResult.Failure -> _uiState.update {
-                    it.copy(sms = it.sms.copy(isLoadingCountries = false, countryLoadFailed = true))
-                }
-            }
-        }
-    }
-
-    fun onReloadCountries() {
-        countriesJob?.cancel()
-        countriesJob = null
-        countriesLoaded = false
-        ensureCountriesLoaded()
-    }
-
-    fun onCountrySelected(cid: String) {
-        _uiState.update {
-            if (it.sms.countries.any { option -> option.cid == cid }) {
-                it.copy(sms = it.sms.copy(cid = cid, error = null))
-            } else {
-                it
-            }
-        }
-    }
-
-    fun onTelChange(value: String) {
-        _uiState.update { it.copy(sms = it.sms.copy(tel = value, error = null)) }
-    }
-
-    fun onSmsCodeChange(value: String) {
-        _uiState.update { it.copy(sms = it.sms.copy(code = value, error = null)) }
-    }
-
-    fun onSendSmsCode() {
-        val form = _uiState.value.sms
-        if (form.isSending || form.isSubmitting || form.countdownSeconds > 0) return
-        val tel = form.tel.trim()
-        if (tel.isEmpty()) {
-            _uiState.update {
-                it.copy(
-                    sms = it.sms.copy(
-                        error = UiMessage(
-                            title = "请输入手机号",
-                            description = "填写手机号后获取验证码",
-                            canRetry = true,
-                        ),
-                    ),
-                )
-            }
-            return
-        }
-        _uiState.update {
-            it.copy(sms = it.sms.copy(isSending = true, error = null, notice = null))
-        }
-        smsSendJob?.cancel()
-        smsSendJob = viewModelScope.launch {
-            val result = requestWithTimeout(
-                onTimeout = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout)) },
-                onFailure = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null))) },
-            ) { authRepository.sendSmsCode(cid = form.cid, tel = tel) }
-            currentCoroutineContext().ensureActive()
-            when (result) {
-                is AuthResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            sms = it.sms.copy(
-                                isSending = false,
-                                captchaKey = result.value.captchaKey,
-                                notice = "验证码已发送，5 分钟内有效",
-                                error = null,
-                            ),
-                        )
-                    }
-                    startCountdown(smsCooldownSeconds)
-                }
-
-                is AuthResult.Failure -> when (val presentation = LoginErrorMapper.present(result.error)) {
-                    is AuthFailurePresentation.Message -> _uiState.update {
-                        it.copy(sms = it.sms.copy(isSending = false, error = presentation.message))
-                    }
-
-                    is AuthFailurePresentation.Challenge -> _uiState.update {
-                        it.copy(
-                            sms = it.sms.copy(isSending = false, error = null),
-                            securityChallenge = presentation.challenge,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun onSubmitSmsLogin() {
-        val form = _uiState.value.sms
-        if (form.isSubmitting || form.isSending) return
-        val tel = form.tel.trim()
-        val code = form.code.trim()
-        val captchaKey = form.captchaKey
-        val validationError = when {
-            tel.isEmpty() -> UiMessage("请输入手机号", "填写手机号和验证码后登录", canRetry = true)
-            code.isEmpty() -> UiMessage("请输入验证码", "填写短信验证码后登录", canRetry = true)
-            captchaKey.isNullOrBlank() -> UiMessage("请先获取验证码", "点击获取验证码后再登录", canRetry = true)
-            else -> null
-        }
-        if (validationError != null) {
-            _uiState.update { it.copy(sms = it.sms.copy(error = validationError)) }
-            return
-        }
-        _uiState.update { it.copy(sms = it.sms.copy(isSubmitting = true, error = null)) }
-        smsLoginJob?.cancel()
-        smsLoginJob = viewModelScope.launch {
-            val result = requestWithTimeout(
-                onTimeout = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Timeout, AppError.Timeout)) },
-                onFailure = { AuthResult.Failure(AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null))) },
-            ) {
-                authRepository.loginBySms(
-                    cid = form.cid,
-                    tel = tel,
-                    code = code,
-                    captchaKey = captchaKey.orEmpty(),
-                )
-            }
-            currentCoroutineContext().ensureActive()
-            when (result) {
-                is AuthResult.Success -> {
-                    _uiState.update { it.copy(sms = it.sms.copy(isSubmitting = false, error = null)) }
-                    _effects.send(LoginEffect.LoggedIn)
-                }
-
-                is AuthResult.Failure -> handleSmsLoginFailure(result.error)
-            }
-        }
-    }
-
-    private fun handleSmsLoginFailure(error: AuthError) {
-        when (val presentation = LoginErrorMapper.present(error)) {
-            is AuthFailurePresentation.Message -> {
-                val expired = error is AuthError.TypedError && error.kind == AuthErrorKind.SmsCodeExpired
-                if (expired) {
-                    countdownJob?.cancel()
-                    countdownJob = null
-                }
-                _uiState.update { state ->
-                    state.copy(
-                        sms = state.sms.copy(
-                            isSubmitting = false,
-                            error = presentation.message,
-                            captchaKey = if (expired) null else state.sms.captchaKey,
-                            countdownSeconds = if (expired) 0 else state.sms.countdownSeconds,
-                            notice = if (expired) null else state.sms.notice,
-                        ),
-                    )
-                }
-            }
-
-            is AuthFailurePresentation.Challenge -> _uiState.update {
-                it.copy(
-                    sms = it.sms.copy(isSubmitting = false, error = null),
-                    securityChallenge = presentation.challenge,
-                )
-            }
-        }
-    }
-
     /**
      * 登录请求统一超时与异常边界：超时与业务异常分别映射到调用方提供的失败结果，
      * 协程取消原样抛出，避免把页面离开等取消当成请求失败。
@@ -878,30 +650,6 @@ class LoginViewModel(
         throw cancelled
     } catch (_: Throwable) {
         onFailure()
-    }
-
-    private fun startCountdown(seconds: Int) {
-        countdownJob?.cancel()
-        countdownJob = null
-        _uiState.update { it.copy(sms = it.sms.copy(countdownSeconds = seconds.coerceAtLeast(0))) }
-        resumeCountdownIfNeeded()
-    }
-
-    private fun resumeCountdownIfNeeded() {
-        if (!screenActive || countdownJob?.isActive == true) return
-        if (_uiState.value.sms.countdownSeconds <= 0) return
-        countdownJob = viewModelScope.launch {
-            while (_uiState.value.sms.countdownSeconds > 0) {
-                delay(1_000L)
-                _uiState.update { state ->
-                    state.copy(
-                        sms = state.sms.copy(
-                            countdownSeconds = (state.sms.countdownSeconds - 1).coerceAtLeast(0),
-                        ),
-                    )
-                }
-            }
-        }
     }
 
     fun onDismissSecurityChallenge() {

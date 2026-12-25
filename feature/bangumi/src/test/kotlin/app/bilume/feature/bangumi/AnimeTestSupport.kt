@@ -162,6 +162,7 @@ internal fun testAnimeRepository(
     embyEndpoint: Any? = null,
     dandanplayEndpoint: Any? = null,
     danmakuPort: AnimeDanmakuPort = FakeAnimeDanmakuPort(),
+    database: Any? = null,
 ): AnimeRepository {
     // feature:bangumi 编译类路径不暴露 core:database 与 core:network 的端点接口，
     // 用反射匹配当前 12 参数主构造器；运行时依赖在 test classpath 上可用。
@@ -188,7 +189,7 @@ internal fun testAnimeRepository(
         ruleEngine,
         ruleFetcher,
         danmakuPort,
-        null,
+        database,
         TestAnimeDispatcherProvider(dispatcher),
         clock,
         biliEndpoint,
@@ -256,6 +257,7 @@ internal fun testAnimeSubject(
     totalEpisodes: Int? = null,
     airWeekday: Int? = null,
     summary: String = "",
+    airDate: String = "2026-01-01",
 ): AnimeSubject = AnimeSubject(
     id = id,
     name = name,
@@ -266,7 +268,7 @@ internal fun testAnimeSubject(
     rank = rank,
     tags = tags,
     totalEpisodes = totalEpisodes,
-    airDate = "2026-01-01",
+    airDate = airDate,
     airWeekday = airWeekday,
 )
 
@@ -469,4 +471,84 @@ internal class FakeEmbyEndpoint {
             }
         }
     }
+}
+
+/**
+ * 通过反射构造 BilumeDatabase_Impl 并注入只读规则的 AnimeRuleDao 代理。
+ * 仅覆盖统一番剧详情测试需要的规则观察与追番写入路径。
+ */
+internal fun testAnimeDatabase(rules: List<AnimeRule> = emptyList()): Any {
+    val databaseClass = Class.forName("app.bilume.core.database.BilumeDatabase_Impl")
+    val database = databaseClass.getDeclaredConstructor().newInstance()
+
+    val ruleEntityClass = Class.forName("app.bilume.core.database.entity.AnimeRuleEntity")
+    val ruleEntities: List<Any> = rules.map { rule ->
+        ruleEntityClass.getConstructor(
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            Boolean::class.javaPrimitiveType,
+            String::class.java,
+            Long::class.javaPrimitiveType,
+        ).newInstance(
+            rule.id,
+            rule.name,
+            rule.version,
+            rule.author,
+            rule.baseUrl,
+            rule.enabled,
+            rule.rawJson,
+            1_700_000_000_000L,
+        )
+    }
+
+    val ruleDaoClass = Class.forName("app.bilume.core.database.dao.AnimeRuleDao")
+    val ruleDao = Proxy.newProxyInstance(
+        ruleDaoClass.classLoader,
+        arrayOf(ruleDaoClass),
+    ) { _, method, args ->
+        val a = args ?: emptyArray()
+        when (method.name) {
+            "observeAll" -> MutableStateFlow(ruleEntities)
+            "find" -> null
+            "upsert" -> Unit
+            "delete" -> 0
+            "updateEnabled" -> 0
+            "toString" -> "FakeAnimeRuleDao"
+            "hashCode" -> System.identityHashCode(ruleEntities)
+            "equals" -> false
+            else -> throw UnsupportedOperationException("Unsupported AnimeRuleDao method: ${method.name} args=${a.size}")
+        }
+    }
+
+    val followDaoClass = Class.forName("app.bilume.core.database.dao.AnimeFollowDao")
+    val followDao = Proxy.newProxyInstance(
+        followDaoClass.classLoader,
+        arrayOf(followDaoClass),
+    ) { _, method, args ->
+        val a = args ?: emptyArray()
+        when (method.name) {
+            "observeAll" -> MutableStateFlow(emptyList<Any>())
+            "find" -> null
+            "upsert" -> Unit
+            "delete" -> 0
+            "updateProgress" -> 0
+            "toString" -> "FakeAnimeFollowDao"
+            "hashCode" -> System.identityHashCode(followDaoClass)
+            "equals" -> false
+            else -> throw UnsupportedOperationException("Unsupported AnimeFollowDao method: ${method.name} args=${a.size}")
+        }
+    }
+
+    setLazyField(database, databaseClass, "_animeRuleDao", ruleDao)
+    setLazyField(database, databaseClass, "_animeFollowDao", followDao)
+    return database
+}
+
+private fun setLazyField(database: Any, databaseClass: Class<*>, name: String, value: Any) {
+    val field = databaseClass.getDeclaredField(name)
+    field.isAccessible = true
+    field.set(database, lazyOf(value))
 }

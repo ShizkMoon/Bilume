@@ -35,6 +35,7 @@ import app.bilume.core.navigation.AnimeEmbyDetailRoute
 import app.bilume.core.navigation.AnimeEmbyPlayerRoute
 import app.bilume.core.navigation.AnimePlayerRoute
 import app.bilume.core.navigation.AnimeRulesRoute
+import app.bilume.core.navigation.AnimeUnifiedDetailRoute
 import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
 import app.bilume.core.navigation.BilumeRoute
@@ -196,6 +197,18 @@ fun BilumeNavDisplay(
                 )
             }
             entry<BangumiDetailRoute> { route ->
+                SecondaryScreen(
+                    route = route,
+                    container = container,
+                    authState = currentAuthState,
+                    onBack = onBack,
+                    onOpenRoute = onOpenRoute,
+                    onOpenLogin = onOpenLogin,
+                    onLoggedIn = onLoggedIn,
+                    onShowMessage = currentOnShowMessage,
+                )
+            }
+            entry<AnimeUnifiedDetailRoute> { route ->
                 SecondaryScreen(
                     route = route,
                     container = container,

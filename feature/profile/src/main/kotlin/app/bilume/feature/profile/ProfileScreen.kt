@@ -71,9 +71,12 @@ import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.BilumeWidthTokens
+import app.bilume.core.designsystem.bilumeContentWidthClass
 import app.bilume.core.designsystem.bilumeInitialFocus
+import app.bilume.core.designsystem.bilumeTwoPaneFits
 import app.bilume.core.designsystem.LocalBilumeWidthClass
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.model.FavoriteFolder
 import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
@@ -195,7 +198,8 @@ internal fun ProfileScreenContent(
     actions: ProfileActions,
     modifier: Modifier = Modifier,
 ) {
-    val widthClass = currentBilumeWidthClass
+    val contentWidth = currentBilumeContentWidth
+    val widthClass = bilumeContentWidthClass(contentWidth)
     BilumeSurface(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
             when (val account = state.account) {
@@ -220,6 +224,7 @@ internal fun ProfileScreenContent(
                 is ProfileAccount.LoggedIn -> LoggedInScaffold(
                     account = account,
                     state = state,
+                    contentWidth = contentWidth,
                     widthClass = widthClass,
                     actions = actions,
                 )
@@ -302,7 +307,7 @@ private fun GuestContent(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = BilumeWidthTokens.GuestColumnMax)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(
@@ -313,7 +318,17 @@ private fun GuestContent(
                 ),
             verticalArrangement = Arrangement.spacedBy(BilumeSpacing.SectionGap),
         ) {
-            GuestAccountCard(onLogin = actions.onLogin)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                GuestAccountCard(
+                    onLogin = actions.onLogin,
+                    modifier = Modifier
+                        .widthIn(max = BilumeWidthTokens.GuestAccountCardMax)
+                        .fillMaxWidth(),
+                )
+            }
             GuestServices(onLogin = actions.onLogin)
             Text(
                 text = "登录会话加密保存在本机；Bilume 不集成分析或广告 SDK。",
@@ -326,10 +341,13 @@ private fun GuestContent(
 }
 
 @Composable
-private fun GuestAccountCard(onLogin: () -> Unit) {
+private fun GuestAccountCard(
+    onLogin: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val loginFocus = remember { FocusRequester() }
     BilumeCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.largeIncreased,
         contentPadding = PaddingValues(BilumeSpacing.CardPadding),
@@ -458,14 +476,31 @@ private fun GuestServiceRow(
     )
 }
 
+/**
+ * 个人中心双栏条件：按内容宽度判断，右侧内容至少保留 360dp。
+ *
+ * [profileTwoPaneFits] 使用内容宽度和左右水平内边距计算可用栏宽，供布局与单测复用。
+ */
+internal fun profileTwoPaneFits(contentWidth: Dp, horizontalPadding: Dp): Boolean {
+    val available = (contentWidth.coerceAtMost(BilumeWidthTokens.ProfileTwoPaneMax) - horizontalPadding * 2)
+        .coerceAtLeast(0.dp)
+    return bilumeTwoPaneFits(
+        contentWidth = available,
+        primaryPaneWidth = BilumeWidthTokens.ProfileSidebarWidth,
+        secondaryPaneMinWidth = BilumeWidthTokens.ProfileSecondaryPaneMin,
+        gap = BilumeSpacing.SectionGap,
+    )
+}
+
 @Composable
 private fun LoggedInScaffold(
     account: ProfileAccount.LoggedIn,
     state: ProfileUiState,
+    contentWidth: Dp,
     widthClass: BilumeWidthClass,
     actions: ProfileActions,
 ) {
-    val twoPane = widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
+    val twoPane = profileTwoPaneFits(contentWidth, widthClass.horizontalPadding)
     Column(modifier = Modifier.fillMaxSize()) {
         ProfileTopAppBar(
             isLoggedIn = true,
@@ -503,7 +538,7 @@ private fun CompactLoggedInContent(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = BilumeWidthTokens.Reading)
                 .fillMaxSize(),
         ) {
             ProfileIdentity(
@@ -543,13 +578,13 @@ private fun ExpandedLoggedInContent(
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 1320.dp)
+                .widthIn(max = BilumeWidthTokens.ProfileTwoPaneMax)
                 .fillMaxSize()
                 .padding(horizontal = widthClass.horizontalPadding),
         ) {
             Column(
                 modifier = Modifier
-                    .width(300.dp)
+                    .width(BilumeWidthTokens.ProfileSidebarWidth)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState())
                     .padding(top = BilumeSpacing.CardPadding, bottom = BilumeSpacing.CardPadding),
@@ -615,7 +650,7 @@ private fun ExpandedLoggedInContent(
                     horizontalPadding = 0.dp,
                     actions = actions,
                     modifier = Modifier
-                        .widthIn(max = 960.dp)
+                        .widthIn(max = BilumeWidthTokens.ProfileSecondaryMax)
                         .fillMaxSize(),
                 )
             }

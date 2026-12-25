@@ -178,6 +178,33 @@ class AnimeRepositoryDandanplayTest {
     }
 
     @Test
+    fun matchDanmaku_fallsBackToBiliWhenDandanplayThrows() = runTest {
+        val settings = FakeSettingsRepository().also { it.enableDandanplay() }
+        val dandan = RecordingDandanplayEndpoint()
+        val danmaku = RecordingDanmakuPort()
+        danmaku.searchHandler = { keyword ->
+            AppResult.Success(
+                SearchResult(
+                    keyword = keyword,
+                    type = SearchType.Video,
+                    items = listOf(
+                        SearchItem.Video(testVideo(bvid = "BV1", cid = 88L, title = "番剧 第1话", upName = "UP")),
+                    ),
+                ),
+            )
+        }
+        dandan.searchHandler = { _, _, _, _ -> throw IllegalStateException("network interrupted") }
+        val repo = animeRepository(settings = settings, dandanplay = dandan, danmaku = danmaku)
+
+        val result = assertIsSuccess(repo.matchDanmaku("番剧", "第1话"))
+
+        assertEquals(DANMAKU_PROVIDER_BILI, result.single().provider)
+        assertEquals(88L, result.single().cid)
+        assertEquals(listOf("番剧 第1话"), danmaku.searchCalls)
+        assertEquals(1, dandan.searchCalls.size)
+    }
+
+    @Test
     fun loadDanmakuSegment_mapsFieldsFiltersInvalidAndKeepsStableFallbackIds() = runTest {
         val settings = FakeSettingsRepository().also { it.enableDandanplay() }
         val dandan = RecordingDandanplayEndpoint()

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -61,6 +62,7 @@ import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.BilumeWidthTokens
 import app.bilume.core.designsystem.bilumeFocusBorder
 
 @Composable
@@ -277,7 +279,11 @@ internal fun <T> SettingsSegmentedItem(
         verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .widthIn(max = BilumeWidthTokens.SettingsSegmentedMax)
+                .fillMaxWidth(),
+        ) {
             options.forEachIndexed { index, (value, text) ->
                 SegmentedButton(
                     selected = value == selected,
@@ -330,6 +336,7 @@ internal fun <T> SettingsDropdownItem(
                 ),
                 textStyle = MaterialTheme.typography.bodyLargeEmphasized,
                 modifier = Modifier
+                    .widthIn(max = BilumeWidthTokens.SettingsDropdownMax)
                     .fillMaxWidth()
                     .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },

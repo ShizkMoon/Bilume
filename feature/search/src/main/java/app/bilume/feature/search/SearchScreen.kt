@@ -95,9 +95,10 @@ import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
-import app.bilume.core.designsystem.LocalBilumeWidthClass
+import app.bilume.core.designsystem.BilumeWidthTokens
+import app.bilume.core.designsystem.bilumeContentWidthClass
 import app.bilume.core.designsystem.bilumeInitialFocus
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.ui.LevelBadge
 import app.bilume.core.ui.SkeletonGrid
@@ -108,9 +109,6 @@ import app.bilume.core.ui.videoCardBoundsKey
 import app.bilume.core.ui.toBilumeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-private val SearchFieldMaxWidth: Dp = 720.dp
-private val ResultsMaxWidth: Dp = 840.dp
-private val ReadingMaxWidth: Dp = 720.dp
 private const val SearchFieldHint: String = "搜索视频、UP 主"
 
 /** Result grid columns follow the home width ladder; the user tab stays a single reading column. */
@@ -129,7 +127,7 @@ internal fun searchResultColumns(widthClass: BilumeWidthClass, userResults: Bool
  * 搜索页公开入口。
  *
  * 收集 [SearchViewModel.uiState]（不做 composition 内 Flow 读取），自动聚焦搜索框，
- * 处理 IME/返回键，按 [LocalBilumeWidthClass] 在五档宽度上重排。初始关键词通过
+ * 处理 IME/返回键，按内容宽度类在五档宽度上重排。初始关键词通过
  * `SearchViewModel.factory(repository, initialQuery)` 传入。
  *
  * @param onBack 返回上一页；软键盘可见时返回键先收起键盘。
@@ -221,7 +219,7 @@ internal fun SearchScreenContent(
     modifier: Modifier = Modifier,
     onImeVisibleChanged: (Boolean) -> Unit = {},
 ) {
-    val horizontalPadding = currentBilumeWidthClass.horizontalPadding
+    val horizontalPadding = bilumeContentWidthClass(currentBilumeContentWidth).horizontalPadding
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
@@ -337,7 +335,7 @@ private fun SearchTopBar(
                 value = state.query,
                 onValueChange = onQueryChange,
                 modifier = Modifier
-                    .widthIn(max = SearchFieldMaxWidth)
+                    .widthIn(max = BilumeWidthTokens.SearchFieldMax)
                     .fillMaxWidth()
                     .bilumeInitialFocus(
                         focusRequester = focusRequester,
@@ -419,7 +417,7 @@ private fun SearchHistory(
     ) {
         LazyColumn(
             modifier = Modifier
-                .widthIn(max = ReadingMaxWidth)
+                .widthIn(max = BilumeWidthTokens.Reading)
                 .fillMaxSize(),
             contentPadding = PaddingValues(vertical = BilumeSpacing.CompactGap),
         ) {
@@ -512,7 +510,7 @@ private fun SearchSuggestions(
     ) {
         LazyColumn(
             modifier = Modifier
-                .widthIn(max = ReadingMaxWidth)
+                .widthIn(max = BilumeWidthTokens.Reading)
                 .fillMaxSize(),
             contentPadding = PaddingValues(vertical = BilumeSpacing.CompactGap),
         ) {
@@ -603,10 +601,10 @@ private fun SearchResults(
     onUserClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val widthClass = LocalBilumeWidthClass.current
+    val widthClass = bilumeContentWidthClass(currentBilumeContentWidth)
     val isUserTab = state.selectedTab == SearchTab.User
     val columns = searchResultColumns(widthClass = widthClass, userResults = isUserTab)
-    val maxWidth = if (isUserTab) ReadingMaxWidth else ResultsMaxWidth
+    val maxWidth = if (isUserTab) BilumeWidthTokens.Reading else BilumeWidthTokens.List
 
     Column(modifier = modifier.fillMaxSize()) {
         Box(
@@ -788,7 +786,7 @@ private fun SearchResultGrid(
                         item = item,
                         onClick = { onUserClick(item.mid) },
                         modifier = Modifier
-                            .widthIn(max = ReadingMaxWidth)
+                            .widthIn(max = BilumeWidthTokens.Reading)
                             .fillMaxWidth(),
                     )
                 }

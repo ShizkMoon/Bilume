@@ -38,8 +38,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
@@ -89,6 +87,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -108,12 +107,12 @@ import app.bilume.core.designsystem.BilumeSurface
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.BilumeWidthTokens
+import app.bilume.core.designsystem.bilumeContentWidthClass
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.ui.UiMessage
 import kotlinx.coroutines.launch
 
-private val COMPACT_MAX_WIDTH = 420.dp
-private val TWO_PANE_MAX_WIDTH = 1120.dp
 private val QR_MAX_SIZE = 240.dp
 
 /**
@@ -182,12 +181,6 @@ fun LoginScreen(
             onPasswordChange = viewModel::onPasswordChange,
             onTogglePasswordVisibility = viewModel::onTogglePasswordVisibility,
             onSubmitPassword = viewModel::onSubmitPassword,
-            onCountrySelected = viewModel::onCountrySelected,
-            onReloadCountries = viewModel::onReloadCountries,
-            onTelChange = viewModel::onTelChange,
-            onSmsCodeChange = viewModel::onSmsCodeChange,
-            onSendSmsCode = viewModel::onSendSmsCode,
-            onSubmitSmsLogin = viewModel::onSubmitSmsLogin,
             onRiskCodeChange = viewModel::onRiskCodeChange,
             onRiskSendCode = viewModel::onRiskSendCode,
             onRiskVerifySubmit = viewModel::onRiskVerifySubmit,
@@ -215,12 +208,6 @@ internal class LoginActions(
     val onPasswordChange: (String) -> Unit = {},
     val onTogglePasswordVisibility: () -> Unit = {},
     val onSubmitPassword: () -> Unit = {},
-    val onCountrySelected: (String) -> Unit = {},
-    val onReloadCountries: () -> Unit = {},
-    val onTelChange: (String) -> Unit = {},
-    val onSmsCodeChange: (String) -> Unit = {},
-    val onSendSmsCode: () -> Unit = {},
-    val onSubmitSmsLogin: () -> Unit = {},
     val onRiskCodeChange: (String) -> Unit = {},
     val onRiskSendCode: () -> Unit = {},
     val onRiskVerifySubmit: () -> Unit = {},
@@ -289,10 +276,10 @@ private fun LoginBody(
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier) {
-        val widthClass = BilumeWidthClass.fromWidthDp(maxWidth.value)
-        val compact = widthClass == BilumeWidthClass.Compact
+        val widthClass = bilumeContentWidthClass(maxWidth)
+        val twoPane = loginUsesTwoPane(maxWidth)
         val horizontalPadding = widthClass.horizontalPadding
-        val verticalPadding = if (compact) 16.dp else 24.dp
+        val verticalPadding = if (widthClass == BilumeWidthClass.Compact) 16.dp else 24.dp
         val contentWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(0.dp)
 
         Column(
@@ -302,10 +289,10 @@ private fun LoginBody(
                 .padding(horizontal = horizontalPadding, vertical = verticalPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (compact) {
+            if (!twoPane) {
                 Column(
                     modifier = Modifier
-                        .widthIn(max = COMPACT_MAX_WIDTH)
+                        .widthIn(max = BilumeWidthTokens.LoginSingleColumnMax)
                         .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
@@ -318,12 +305,12 @@ private fun LoginBody(
                     )
                 }
             } else {
-                val cappedContentWidth = contentWidth.coerceAtMost(TWO_PANE_MAX_WIDTH)
+                val cappedContentWidth = contentWidth.coerceAtMost(BilumeWidthTokens.Auth)
                 val gap = if (widthClass >= BilumeWidthClass.Large) 48.dp else 32.dp
                 val cardWidth = (cappedContentWidth * 0.46f).coerceIn(320.dp, 420.dp)
                 Row(
                     modifier = Modifier
-                        .widthIn(max = TWO_PANE_MAX_WIDTH)
+                        .widthIn(max = BilumeWidthTokens.Auth)
                         .fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                     verticalAlignment = Alignment.Top,
@@ -340,6 +327,9 @@ private fun LoginBody(
         }
     }
 }
+
+/** 登录页在内容宽度不少于 720dp 时使用双栏品牌布局，较窄窗口保持单栏。 */
+internal fun loginUsesTwoPane(width: Dp): Boolean = width >= BilumeWidthTokens.LoginTwoPaneMin
 
 @Composable
 private fun CompactBrandHeader(modifier: Modifier = Modifier) {
@@ -426,7 +416,6 @@ private fun LoginCard(
                     onNotify = onNotify,
                 )
                 LoginTab.Password -> PasswordPanel(form = state.password, actions = actions)
-                LoginTab.Sms -> SmsPanel(form = state.sms, actions = actions)
             }
         }
     }
@@ -435,7 +424,6 @@ private fun LoginCard(
 private fun LoginTab.label(): String = when (this) {
     LoginTab.Qr -> "扫码登录"
     LoginTab.Password -> "密码登录"
-    LoginTab.Sms -> "短信登录"
 }
 
 private fun QrLoginMode.label(): String = when (this) {
@@ -724,189 +712,6 @@ private fun PasswordPanel(
     }
 }
 
-// ---- 短信面板 ----
-
-@Composable
-private fun SmsPanel(
-    form: SmsFormState,
-    actions: LoginActions,
-    modifier: Modifier = Modifier,
-) {
-    val focusManager = LocalFocusManager.current
-    val sendLabel = when {
-        form.isSending -> "发送中…"
-        form.countdownSeconds > 0 -> "${form.countdownSeconds} 秒后可重发"
-        else -> "获取验证码"
-    }
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        CountrySelector(
-            form = form,
-            onCountrySelected = actions.onCountrySelected,
-            onReloadCountries = actions.onReloadCountries,
-        )
-        OutlinedTextField(
-            value = form.tel,
-            onValueChange = actions.onTelChange,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !form.isSubmitting && !form.isSending,
-            label = { Text("手机号", style = MaterialTheme.typography.bodyLarge) },
-            singleLine = true,
-            isError = form.error != null,
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = loginTextFieldColors(),
-            textStyle = MaterialTheme.typography.bodyLarge,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
-            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
-        )
-        OutlinedTextField(
-            value = form.code,
-            onValueChange = actions.onSmsCodeChange,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !form.isSubmitting && !form.isSending,
-            label = { Text("验证码", style = MaterialTheme.typography.bodyLarge) },
-            singleLine = true,
-            isError = form.error != null,
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = loginTextFieldColors(),
-            textStyle = MaterialTheme.typography.bodyLarge,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(
-                onDone = {
-                    focusManager.clearFocus()
-                    actions.onSubmitSmsLogin()
-                },
-            ),
-        )
-        OutlinedButton(
-            onClick = actions.onSendSmsCode,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = BilumeSpacing.TouchTarget),
-            enabled = !form.isSending && !form.isSubmitting && form.countdownSeconds == 0,
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Text(sendLabel, style = MaterialTheme.typography.labelLargeEmphasized)
-        }
-        form.notice?.let { notice ->
-            Text(
-                text = notice,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
-        FormError(message = form.error)
-        if (form.error != null) {
-            TextButton(
-                onClick = actions.onUseQrInstead,
-                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
-            ) {
-                Text("改用扫码登录", style = MaterialTheme.typography.labelLargeEmphasized)
-            }
-        }
-        SubmitButton(
-            label = "登录",
-            loadingLabel = "登录中…",
-            isSubmitting = form.isSubmitting,
-            enabled = !form.isSending,
-            onClick = actions.onSubmitSmsLogin,
-        )
-    }
-}
-
-@Composable
-private fun CountrySelector(
-    form: SmsFormState,
-    onCountrySelected: (String) -> Unit,
-    onReloadCountries: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val selected = form.countries.firstOrNull { it.cid == form.cid }
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { expanded = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp),
-                enabled = !form.isLoadingCountries && !form.isSubmitting && !form.isSending,
-                shape = MaterialTheme.shapes.extraLarge,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = when {
-                        form.isLoadingCountries -> "正在加载国家或地区…"
-                        else -> "国家或地区：${selected?.label ?: DEFAULT_COUNTRIES.first().label}"
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                BilumeIcon(icon = BilumeIcons.ExpandMore, contentDescription = null, size = 24.dp)
-            }
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier.widthIn(min = 240.dp),
-                shape = MaterialTheme.shapes.large,
-            ) {
-                form.countries.forEach { option ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        },
-                        onClick = {
-                            expanded = false
-                            onCountrySelected(option.cid)
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        trailingIcon = {
-                            if (option.cid == form.cid) {
-                                BilumeIcon(icon = BilumeIcons.Check, contentDescription = "当前选择")
-                            }
-                        },
-                    )
-                }
-            }
-        }
-        if (form.countryLoadFailed) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "国家或地区列表加载失败",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = onReloadCountries,
-                    modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
-                ) {
-                    Text("重新加载", style = MaterialTheme.typography.labelLargeEmphasized)
-                }
-            }
-        }
-    }
-}
-
 // ---- 共用控件 ----
 
 @Composable
@@ -1176,28 +981,6 @@ private fun LoginCompactPasswordPreview() {
                     username = "bili_user",
                     password = "secret",
                     error = UiMessage("账号或密码错误", "检查账号和密码后重试", canRetry = true),
-                ),
-            ),
-            actions = LoginActions(),
-            onBack = {},
-        )
-    }
-}
-
-@Preview(name = "Compact Sms", widthDp = 400, heightDp = 900, showBackground = true)
-@Composable
-private fun LoginCompactSmsPreview() {
-    BilumeTheme(darkTheme = false, dynamicColor = false) {
-        LoginScreenContent(
-            state = LoginUiState(
-                selectedTab = LoginTab.Sms,
-                sms = SmsFormState(
-                    countries = listOf(CountryOption("86", "中国大陆 +86"), CountryOption("1", "美国 +1")),
-                    tel = "13800000000",
-                    code = "123456",
-                    countdownSeconds = 52,
-                    captchaKey = "preview-captcha-key",
-                    notice = "验证码已发送，5 分钟内有效",
                 ),
             ),
             actions = LoginActions(),

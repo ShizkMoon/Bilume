@@ -57,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,8 +79,10 @@ import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.BilumeWidthTokens
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.rememberSkeletonVisible
@@ -94,14 +95,12 @@ import app.bilume.core.ui.VideoCover
 import app.bilume.core.ui.toBilumeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-private val FeedMaxWidth: Dp = 1280.dp
 private val ContinueWatchingCardCompactWidth: Dp = 300.dp
 private val ContinueWatchingCardRegularWidth: Dp = 340.dp
 private val ContinueWatchingThumbnailWidth: Dp = 128.dp
 private val ContinueWatchingBadgeInset: Dp = 6.dp
 private const val ContinueWatchingCoverAspectRatio: Float = 16f / 10f
 private val HomeSearchPillHeight: Dp = 56.dp
-private val HomeSearchPillMaxWidth: Dp = 720.dp
 private const val SearchPillLabel: String = "搜索视频、UP 主"
 private const val ProfileEntryLabel: String = "我的"
 
@@ -129,13 +128,13 @@ internal fun homeFeedColumns(widthClass: BilumeWidthClass): Int = when (widthCla
 }
 
 /** “继续观看”卡片宽度：Compact 300dp、宽屏 340dp，且不超过内容区可用宽度。 */
-internal fun continueWatchingCardWidth(widthClass: BilumeWidthClass, screenWidthDp: Int): Dp {
+internal fun continueWatchingCardWidth(widthClass: BilumeWidthClass, contentWidth: Dp): Dp {
     val preferred = if (widthClass == BilumeWidthClass.Compact) {
         ContinueWatchingCardCompactWidth
     } else {
         ContinueWatchingCardRegularWidth
     }
-    val available = (screenWidthDp - widthClass.horizontalPadding.value * 2).dp.coerceAtLeast(0.dp)
+    val available = (contentWidth - widthClass.horizontalPadding * 2).coerceAtLeast(0.dp)
     return minOf(preferred, available)
 }
 
@@ -308,6 +307,11 @@ internal fun HomeTopBar(
     onProfile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val contentWidth = currentBilumeContentWidth
+    val searchPillMaxWidth = minOf(
+        BilumeWidthTokens.SearchFieldMax,
+        contentWidth * BilumeWidthTokens.SearchPillWidthFraction,
+    )
     CenterAlignedTopAppBar(
         modifier = modifier.fillMaxWidth(),
         colors = TopAppBarDefaults.topAppBarColors(
@@ -328,13 +332,12 @@ internal fun HomeTopBar(
         title = {
             Box(
                 modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = Alignment.Center,
             ) {
                 HomeSearchPill(
                     onClick = onSearch,
                     modifier = Modifier
-                        .padding(start = BilumeSpacing.FineGap)
-                        .widthIn(max = HomeSearchPillMaxWidth)
+                        .widthIn(max = searchPillMaxWidth)
                         .fillMaxWidth(),
                 )
             }
@@ -530,7 +533,7 @@ private fun FeedSkeleton(
             columns = columns,
             rows = if (columns == 1) 6 else 3,
             modifier = Modifier
-                .widthIn(max = FeedMaxWidth)
+                .widthIn(max = BilumeWidthTokens.Browse)
                 .fillMaxWidth()
                 .padding(horizontal = horizontalPadding, vertical = BilumeSpacing.ListItemGap),
         )
@@ -600,7 +603,7 @@ private fun FeedGrid(
             columns = GridCells.Fixed(columns),
             state = gridState,
             modifier = Modifier
-                .widthIn(max = FeedMaxWidth)
+                .widthIn(max = BilumeWidthTokens.Browse)
                 .fillMaxSize(),
             contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = BilumeSpacing.ListItemGap),
             horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
@@ -669,8 +672,7 @@ private fun ContinueWatchingSection(
     modifier: Modifier = Modifier,
 ) {
     val widthClass = currentBilumeWidthClass
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val cardWidth = continueWatchingCardWidth(widthClass, screenWidthDp)
+    val cardWidth = continueWatchingCardWidth(widthClass, currentBilumeContentWidth)
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap)) {
         HomeSectionTitle(title = "继续观看")
         LazyRow(

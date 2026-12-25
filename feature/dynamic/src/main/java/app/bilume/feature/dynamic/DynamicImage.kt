@@ -21,7 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -30,8 +29,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.BilumeWidthTokens
+import app.bilume.core.designsystem.bilumeContentWidthClass
 import app.bilume.core.designsystem.bilumeFocusBorder
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.ui.BiliImageUrl
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
@@ -128,11 +129,12 @@ private val SingleImageMaxWidth: Dp = 480.dp
 
 /**
  * 按动态页实际布局估算卡片内容区宽度：
- * 屏幕宽度减去宽度档位对应的页面水平边距，限制在 720dp 阅读宽度内，再减去卡片 16dp 内边距。
+ * 内容宽度减去宽度档位对应的页面水平边距，限制在 720dp 阅读宽度内，再减去卡片 16dp 内边距。
  */
-internal fun dynamicContentWidthDp(screenWidthDp: Int, widthClass: BilumeWidthClass): Dp {
-    val horizontalPadding = widthClass.horizontalPadding.value.toInt()
-    val pageWidth = (screenWidthDp - horizontalPadding * 2).coerceAtMost(DynamicReadingWidthDp).dp
+internal fun dynamicContentWidthDp(contentWidth: Dp, widthClass: BilumeWidthClass): Dp {
+    val pageWidth = (contentWidth - widthClass.horizontalPadding * 2)
+        .coerceAtMost(BilumeWidthTokens.Reading)
+        .coerceAtLeast(0.dp)
     return (pageWidth - BilumeSpacing.CardPadding * 2).coerceAtLeast(1.dp)
 }
 
@@ -143,9 +145,10 @@ internal fun dynamicContentWidthDp(screenWidthDp: Int, widthClass: BilumeWidthCl
  */
 @Composable
 internal fun dynamicContentWidth(extraInset: Dp = 0.dp): Dp {
+    val contentWidth = currentBilumeContentWidth
     val base = dynamicContentWidthDp(
-        screenWidthDp = LocalConfiguration.current.screenWidthDp,
-        widthClass = currentBilumeWidthClass,
+        contentWidth = contentWidth,
+        widthClass = bilumeContentWidthClass(contentWidth),
     )
     return (base - extraInset).coerceAtLeast(1.dp)
 }

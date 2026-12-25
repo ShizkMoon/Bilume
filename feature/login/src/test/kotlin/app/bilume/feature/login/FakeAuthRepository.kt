@@ -18,7 +18,6 @@ import app.bilume.core.network.RiskCaptcha
 import app.bilume.core.network.RiskSmsSendResult
 import app.bilume.core.network.RiskTelVerify
 import app.bilume.core.network.SmsCountries
-import app.bilume.core.network.SmsCountry
 import app.bilume.core.network.SmsSendResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -29,13 +28,6 @@ data class AwaitCall(
     val ticket: QrLoginTicket,
     val pollIntervalMs: Long,
     val timeoutMs: Long,
-)
-
-data class SmsLoginCall(
-    val cid: String,
-    val tel: String,
-    val code: String,
-    val captchaKey: String,
 )
 
 /**
@@ -62,25 +54,6 @@ class FakeAuthRepository : AuthRepository {
     var passwordGate: CompletableDeferred<Unit>? = null
     var passwordFailure: Throwable? = null
     var passwordResult: AuthResult<AuthSession> = AuthResult.Success(DEFAULT_SESSION)
-
-    var smsCountriesGate: CompletableDeferred<Unit>? = null
-    var smsCountriesFailure: Throwable? = null
-    var smsCountriesResult: AppResult<SmsCountries> = AppResult.Success(
-        SmsCountries(
-            common = listOf(SmsCountry(1, "中国大陆", "86")),
-            others = listOf(SmsCountry(2, "美国", "1")),
-        ),
-    )
-
-    val smsSendCalls = mutableListOf<Pair<String, String>>()
-    var smsSendGate: CompletableDeferred<Unit>? = null
-    var smsSendFailure: Throwable? = null
-    var smsSendResult: AuthResult<SmsSendResult> = AuthResult.Success(SmsSendResult("captcha-key-1"))
-
-    val smsLoginCalls = mutableListOf<SmsLoginCall>()
-    var smsLoginGate: CompletableDeferred<Unit>? = null
-    var smsLoginFailure: Throwable? = null
-    var smsLoginResult: AuthResult<AuthSession> = AuthResult.Success(DEFAULT_SESSION)
 
     var riskCaptchaResult: AppResult<RiskCaptcha> = AppResult.Success(
         RiskCaptcha(
@@ -181,23 +154,16 @@ class FakeAuthRepository : AuthRepository {
         return passwordResult
     }
 
-    override suspend fun getSmsCountries(): AppResult<SmsCountries> {
-        smsCountriesGate?.await()
-        smsCountriesFailure?.let { throw it }
-        return smsCountriesResult
-    }
+    override suspend fun getSmsCountries(): AppResult<SmsCountries> = unused()
 
     override suspend fun sendSmsCode(
         cid: String,
         tel: String,
         geetest: GeetestResult?,
         source: String,
-    ): AuthResult<SmsSendResult> {
-        smsSendCalls += cid to tel
-        smsSendGate?.await()
-        smsSendFailure?.let { throw it }
-        return smsSendResult
-    }
+    ): AuthResult<SmsSendResult> = AuthResult.Failure(
+        AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null)),
+    )
 
     override suspend fun loginBySms(
         cid: String,
@@ -207,12 +173,9 @@ class FakeAuthRepository : AuthRepository {
         source: String,
         keep: Boolean,
         goUrl: String?,
-    ): AuthResult<AuthSession> {
-        smsLoginCalls += SmsLoginCall(cid, tel, code, captchaKey)
-        smsLoginGate?.await()
-        smsLoginFailure?.let { throw it }
-        return smsLoginResult
-    }
+    ): AuthResult<AuthSession> = AuthResult.Failure(
+        AuthError.TypedError(AuthErrorKind.Server, AppError.Unknown(null)),
+    )
 
     override suspend fun refreshCookieIfNeeded(): AppResult<Unit> = unused()
 

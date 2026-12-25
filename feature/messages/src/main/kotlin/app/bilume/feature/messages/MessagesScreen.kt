@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,12 +62,14 @@ import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeTopAppBar
+import app.bilume.core.designsystem.BilumeWidthTokens
+import app.bilume.core.designsystem.bilumeContentWidthClass
 import app.bilume.core.designsystem.bilumeInitialFocus
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
-import app.bilume.core.designsystem.currentBilumeWidthClass
 import app.bilume.core.model.MessageState
 import app.bilume.core.ui.StatusPage
 import app.bilume.core.ui.StatusPageState
@@ -141,7 +144,9 @@ fun MessagesScreen(
             onSelectConversation = { selectedSessionId = it },
         )
     }
-    if (usesTwoPaneMessages(currentBilumeWidthClass)) {
+    val contentWidth = currentBilumeContentWidth
+    val widthClass = bilumeContentWidthClass(contentWidth)
+    if (usesTwoPaneMessages(contentWidth, widthClass.horizontalPadding)) {
         MessagesTwoPaneScreen(
             messagesViewModel = viewModel,
             state = state,
@@ -206,9 +211,25 @@ private fun MessagesTwoPaneScreen(
     )
 }
 
-/** 私信会话页的双栏断点：Expanded 及以上才并排显示列表与线程。 */
-internal fun usesTwoPaneMessages(widthClass: BilumeWidthClass): Boolean =
-    widthClass != BilumeWidthClass.Compact && widthClass != BilumeWidthClass.Medium
+/** 双栏布局左侧会话列表宽度：最多 360dp，且按内容宽度的 34% 收缩。 */
+internal fun messagesListPaneWidth(contentWidth: Dp): Dp =
+    minOf(
+        BilumeWidthTokens.MessagesListPaneMax,
+        contentWidth * BilumeWidthTokens.MessagesListPaneFraction,
+    )
+
+/** 双栏布局右侧线程可用宽度；已扣除页面水平内边距、左侧列表和栏间距。 */
+internal fun messagesThreadPaneWidth(contentWidth: Dp, horizontalPadding: Dp): Dp {
+    val available = (contentWidth.coerceAtMost(BilumeWidthTokens.Browse) - horizontalPadding * 2)
+        .coerceAtLeast(0.dp)
+    return (available - messagesListPaneWidth(contentWidth) - BilumeSpacing.SectionGap)
+        .coerceAtLeast(0.dp)
+}
+
+/** 私信会话页双栏条件：内容宽度不少于 760dp，且右侧线程至少保留 360dp。 */
+internal fun usesTwoPaneMessages(contentWidth: Dp, horizontalPadding: Dp = 0.dp): Boolean =
+    contentWidth >= BilumeWidthTokens.MessagesTwoPaneMin &&
+        messagesThreadPaneWidth(contentWidth, horizontalPadding) >= BilumeWidthTokens.MessagesThreadPaneMin
 
 @Composable
 internal fun MessagesScreenContent(
@@ -220,7 +241,8 @@ internal fun MessagesScreenContent(
     threadActions: MessageThreadActions = MessageThreadActions(),
     onOpenSearch: () -> Unit = {},
 ) {
-    val widthClass = currentBilumeWidthClass
+    val contentWidth = currentBilumeContentWidth
+    val widthClass = bilumeContentWidthClass(contentWidth)
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -272,6 +294,7 @@ internal fun MessagesScreenContent(
                 is MessagesContent.Conversations -> ConversationsRoute(
                     content = content,
                     state = state,
+                    contentWidth = contentWidth,
                     widthClass = widthClass,
                     actions = actions,
                     threadState = threadState,
@@ -295,6 +318,7 @@ private fun UiMessage.toMessagesStatusState(): StatusPageState =
 private fun ConversationsRoute(
     content: MessagesContent.Conversations,
     state: MessagesUiState,
+    contentWidth: Dp,
     widthClass: BilumeWidthClass,
     actions: MessagesActions,
     threadState: MessageThreadUiState?,
@@ -302,7 +326,7 @@ private fun ConversationsRoute(
     threadActions: MessageThreadActions,
     onOpenSearch: () -> Unit,
 ) {
-    val twoPane = usesTwoPaneMessages(widthClass)
+    val twoPane = usesTwoPaneMessages(contentWidth, widthClass.horizontalPadding)
     if (!twoPane) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -310,7 +334,7 @@ private fun ConversationsRoute(
         ) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 840.dp)
+                    .widthIn(max = BilumeWidthTokens.List)
                     .fillMaxSize()
                     .padding(horizontal = widthClass.horizontalPadding),
             ) {
@@ -328,14 +352,14 @@ private fun ConversationsRoute(
         }
         return
     }
-    val paneWidth = if (widthClass == BilumeWidthClass.Expanded) 360.dp else 412.dp
+    val paneWidth = messagesListPaneWidth(contentWidth)
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 1280.dp)
+                .widthIn(max = BilumeWidthTokens.Browse)
                 .fillMaxSize()
                 .padding(horizontal = widthClass.horizontalPadding),
         ) {
@@ -537,7 +561,7 @@ private fun MessagesLoading(widthClass: BilumeWidthClass) {
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 840.dp)
+                .widthIn(max = BilumeWidthTokens.List)
                 .fillMaxWidth()
                 .padding(horizontal = widthClass.horizontalPadding, vertical = BilumeSpacing.ListItemGap)
                 .clearAndSetSemantics { contentDescription = "正在加载私信" },

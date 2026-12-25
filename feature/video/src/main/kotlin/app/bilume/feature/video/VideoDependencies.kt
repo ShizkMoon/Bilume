@@ -9,9 +9,6 @@ import app.bilume.core.data.comment.CommentInteraction
 import app.bilume.core.data.comment.CommentRepository
 import app.bilume.core.data.danmaku.DanmakuRepository
 import app.bilume.core.data.danmaku.DanmakuSegment
-import app.bilume.core.data.danmaku.DanmakuSendRepository
-import app.bilume.core.data.danmaku.DanmakuSendState
-import app.bilume.core.data.danmaku.PendingDanmaku
 import app.bilume.core.data.library.LibraryRepository
 import app.bilume.core.data.playback.PlaybackRepository
 import app.bilume.core.data.timeline.TimelineMarkRepository
@@ -103,49 +100,6 @@ class RepositoryDanmakuPort(private val repo: DanmakuRepository) : DanmakuPort {
     ): AppResult<DanmakuSegment> = repo.loadSegment(cid, segmentIndex, durationMs, force)
 
     override fun clear(cid: Long) = repo.clear(cid)
-}
-
-/** 弹幕发送端口（由 `DanmakuSendRepository` 适配）。 */
-interface DanmakuSendPort {
-    fun observeState(cid: Long): Flow<DanmakuSendState>
-    fun updateDraft(cid: Long, content: String, progressMs: Int = 0, mode: DanmakuMode = DanmakuMode.Scroll)
-    fun clearDraft(cid: Long)
-    suspend fun submit(cid: Long, content: String, progressMs: Int, mode: DanmakuMode = DanmakuMode.Scroll): AppResult<PendingDanmaku>
-    fun cancel(cid: Long)
-    fun reconcileSegment(cid: Long, serverItems: List<Danmaku>): List<Danmaku>
-    fun setCharLimit(cid: Long, limit: Int?)
-    fun setCooldown(cid: Long, untilMs: Long)
-    fun updateDraftMode(cid: Long, mode: DanmakuMode)
-}
-
-class RepositoryDanmakuSendPort(private val repo: DanmakuSendRepository) : DanmakuSendPort {
-    override fun observeState(cid: Long): Flow<DanmakuSendState> = repo.observeState(cid)
-
-    override fun updateDraft(cid: Long, content: String, progressMs: Int, mode: DanmakuMode) =
-        repo.updateDraft(cid, content, progressMs, mode)
-
-    override fun clearDraft(cid: Long) = repo.clearDraft(cid)
-
-    override suspend fun submit(
-        cid: Long,
-        content: String,
-        progressMs: Int,
-        mode: DanmakuMode,
-    ): AppResult<PendingDanmaku> = repo.submit(cid, content, progressMs, mode)
-
-    override fun cancel(cid: Long) = repo.cancel(cid)
-
-    override fun reconcileSegment(cid: Long, serverItems: List<Danmaku>): List<Danmaku> =
-        repo.reconcileSegment(cid, serverItems)
-
-    override fun setCharLimit(cid: Long, limit: Int?) = repo.setCharLimit(cid, limit)
-
-    override fun setCooldown(cid: Long, untilMs: Long) = repo.setCooldown(cid, untilMs)
-
-    override fun updateDraftMode(cid: Long, mode: DanmakuMode) {
-        val current = repo.state(cid).draft ?: return
-        repo.updateDraft(cid, current.content, current.progressMs, mode)
-    }
 }
 
 /** 评论互动与发送端口（由 `CommentRepository` 适配）。 */
@@ -326,7 +280,6 @@ class VideoDependencies(
     val historyStore: PlaybackHistoryStore,
     val queueSource: PlaybackQueueSource,
     val danmaku: DanmakuPort,
-    val danmakuSend: DanmakuSendPort,
     val comments: VideoCommentPort,
     val actions: VideoActionPort,
     val settings: SettingsRepository,
@@ -346,7 +299,6 @@ fun createVideoDependencies(
     playbackRepository: PlaybackRepository,
     libraryRepository: LibraryRepository,
     danmakuRepository: DanmakuRepository,
-    danmakuSendRepository: DanmakuSendRepository,
     commentRepository: CommentRepository,
     commentPagerFactory: VideoCommentPagerFactory,
     actionRepository: ActionRepository,
@@ -365,7 +317,6 @@ fun createVideoDependencies(
     historyStore = libraryRepository,
     queueSource = videoRepository,
     danmaku = RepositoryDanmakuPort(danmakuRepository),
-    danmakuSend = RepositoryDanmakuSendPort(danmakuSendRepository),
     comments = RepositoryVideoCommentPort(commentRepository, commentPagerFactory),
     actions = RepositoryVideoActionPort(actionRepository),
     settings = settingsRepository,

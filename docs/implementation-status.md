@@ -62,10 +62,10 @@
 | `:core:model` | `core/model/` | 领域模型与值对象 | `VideoDetail`、`VideoPage`、`Comment`、`Reply`、`FeedPage`、`SearchResult`、`UserSpace`、`PgcSeason`、`Conversation`、`Message` | 1 | 9 | 已实现（代码） |
 | `:core:common` | `core/common/` | 结果与错误、分页器、调度器抽象、格式化 | `AppResult`、`AppError`、`CursorPager`、`PagingState`、`DispatcherProvider`、`formatCount`、`formatDuration` | 3 | 24 | 已实现（代码） |
 | `:core:network` | `core/network/` | Ktor/OkHttp 客户端、B 站 API、WBI 签名、CookieJar、错误映射、短链解析、T26 候选契约 | `BiliNetwork`、`BiliApi`、`KtorBiliApi`、`WbiSigner`、`ApiClient`、`CdnClient`、`BiliCookieJar`、`ShortLinkResolver`、`T26PendingApi` | 13 | 108 | 已实现（代码）；实网未验证；T26 接口为占位 |
-| `:core:auth` | `core/auth/` | 扫码、密码、短信、风控登录状态机，会话刷新与失效 | `AuthRepository`、`DefaultAuthRepository`、`AuthState`、`GeetestSolver`、`NativeGeetestSolver` | 4 | 38 | 部分：扫码已实现；原生极验默认 `Unsupported` |
+| `:core:auth` | `core/auth/` | 扫码、密码、风控登录状态机，会话刷新与失效 | `AuthRepository`、`DefaultAuthRepository`、`AuthState`、`GeetestSolver`、`NativeGeetestSolver` | 4 | 38 | 部分：扫码已实现；原生极验默认 `Unsupported`；短信登录已移除 |
 | `:core:datastore` | `core/datastore/` | 设置 DataStore、Keystore AES-GCM 加密会话/Cookie/WBI 存储 | `SettingsRepository`、`DataStoreSettingsRepository`、`PlaybackPreferences`、`SessionManager`、`EncryptedSessionStore`、`EncryptedCookieStore`、`EncryptedWbiKeyStore` | 4 | 36 | 已实现（代码） |
 | `:core:database` | `core/database/` | Room 数据库、DAO、实体、缓存 TTL | `BilumeDatabase`、`BilumeDatabaseFactory`、`FeedSnapshotDao`、`HistoryDao`、`FavoriteDao`、`WatchLaterDao`、`TimelineMarkDao` | 1 | 8 | 已实现（代码） |
-| `:core:data` | `core/data/` | 仓库、快照、分页、乐观更新与回滚、播放器数据端口、登出与缓存清理 | `DataRepositoryFactory`、`DataRepositories`、`FeedRepository`、`VideoRepository`、`PlaybackRepository`、`CommentRepository`、`DynamicRepository`、`SearchRepository`、`LibraryRepository`、`ActionRepository`、`PgcRepository`、`MessageRepository`、`DanmakuRepository`、`DanmakuSendRepository`、`TimelineMarkRepository` | 9 | 40 | 已实现（代码）；写端点与 T26 端点默认 gated |
+| `:core:data` | `core/data/` | 仓库、快照、分页、乐观更新与回滚、播放器数据端口、登出与缓存清理 | `DataRepositoryFactory`、`DataRepositories`、`FeedRepository`、`VideoRepository`、`PlaybackRepository`、`CommentRepository`、`DynamicRepository`、`SearchRepository`、`LibraryRepository`、`ActionRepository`、`PgcRepository`、`MessageRepository`、`DanmakuRepository`、`DanmakuSendRepository`、`TimelineMarkRepository` | 9 | 40 | 已实现（代码）；写接口已接入真实 B站 API；T26 端点默认 gated |
 | `:core:player` | `core/player/` | 播放器契约、DASH 清单、播放控制、CDN 候选、字幕、时间轴标记模型与解析 | `PlayerEngine`、`PlaybackController`、`DashManifestBuilder`、`DefaultCdnCandidateSelector`、`CdnProbeCache`、`SubtitleController`、`TimelineMarkParsers` | 5 | 55 | 已实现（代码） |
 | `:core:player-media3` | `core/player-media3/` | Media3 ExoPlayer 实现、错误映射、视频表面、播放服务类 | `Media3PlayerEngine`、`Media3PlayerFactory`、`Media3ErrorMapper`、`Media3PlayerConfig`、`BilumeVideoSurface`、`PlaybackService` | 4 | 31 | 待真机：DASH 解码与播放未验证；`PlaybackService` 已在模块 Manifest 声明并经合并进入 app，未接入播放流程、不会启动 |
 | `:core:danmaku` | `core/danmaku/` | 弹幕协议解码、过滤、时间轴、轨道调度、配置 | `DanmakuSession`、`DanmakuFilter`、`DanmakuConfig`、`DanmakuSegmentDecoder`、`LaneScheduler`、`DanmakuProtocolConfig` | 5 | 85 | 已实现（代码）；真实协议样本待校验 |
@@ -76,8 +76,8 @@
 | `:feature:home` | `feature/home/` | 首页推荐/热门、继续观看、下拉刷新 | `HomeScreen`、`HomeViewModel`、`HomeUiState`、`HomeFeedState` | 2 | 20 | 已实现（代码）；模拟器已查看 |
 | `:feature:search` | `feature/search/` | 搜索页、历史、建议、结果 Tab、高亮清洗 | `SearchScreen`、`SearchViewModel`、`SearchUiState`、`highlightSegments` | 2 | 19 | 已实现（代码） |
 | `:feature:dynamic` | `feature/dynamic/` | 关注动态流、动态卡片、分页 | `DynamicScreen`、`DynamicViewModel`、`DynamicActionSource` | 2 | 14 | 已实现（代码）；点赞/转发写端点 gated |
-| `:feature:video` | `feature/video/` | 视频详情、播放器宿主、手势、字幕、画质、倍速、键盘策略、PiP、弹幕 UI、评论、时间轴、发送入口 | `VideoScreen`、`VideoViewModel`、`VideoDependencies`、`PlayerPane`、`SpeedSheet`、`PlaybackKeyPolicy`、`CommentSheet`、`DanmakuSheets`、`TimelineSheet` | 3 | 43 | 部分：模拟器验证 DASH 播放、弹幕、SpeedSheet、记住倍速与详情操作条/播放器控件；真机交互未验证；评论/弹幕/动作写端点 gated |
-| `:feature:login` | `feature/login/` | 扫码、密码、短信登录页与状态机、二维码编码 | `LoginScreen`、`LoginViewModel`、`QrEncoder`、`LoginUrlPolicy`、`LoginErrorMapper` | 4 | 47 | 部分：扫码可用；密码/短信被极验求解器阻塞 |
+| `:feature:video` | `feature/video/` | 视频详情、播放器宿主、手势、字幕、画质、倍速、键盘策略、PiP、弹幕 UI、评论、时间轴、发送入口 | `VideoScreen`、`VideoViewModel`、`VideoDependencies`、`PlayerPane`、`SpeedSheet`、`PlaybackKeyPolicy`、`CommentSheet`、`DanmakuSheets`、`TimelineSheet` | 3 | 43 | 部分：模拟器验证 DASH 播放、弹幕、SpeedSheet、记住倍速与详情操作条/播放器控件；真机交互未验证；评论写接口已接入；弹幕发送 gated |
+| `:feature:login` | `feature/login/` | 扫码、密码登录页与状态机、二维码编码 | `LoginScreen`、`LoginViewModel`、`QrEncoder`、`LoginUrlPolicy`、`LoginErrorMapper` | 4 | 47 | 部分：扫码可用；密码被极验求解器阻塞；短信登录已移除 |
 | `:feature:profile` | `feature/profile/` | 我的、历史、收藏、稍后再看、用户空间入口 | `ProfileScreen`、`ProfileViewModel`、`ProfileTab` | 1 | 26 | 已实现（代码）；游客态账号卡 + 我的服务 2×2 已模拟器查看；稍后再看远端同步 gated |
 | `:feature:bangumi` | `feature/bangumi/` | 番剧首页、番剧详情、选集与权限状态 | `BangumiScreen`、`BangumiDetailScreen`、`BangumiViewModel`、`BangumiDetailViewModel` | 2 | 13 | 门禁占位：T26 PGC 端点未冻结，默认显示占位状态 |
 | `:feature:messages` | `feature/messages/` | 会话列表、会话详情、文本发送与未读 | `MessagesScreen`、`MessageThreadScreen`、`MessagesViewModel`、`MessageThreadViewModel` | 3 | 22 | 门禁占位：T26 私信端点未冻结，默认显示占位状态 |
@@ -90,9 +90,9 @@
 
 | 里程碑 | 交付物 | 实际落地 | 状态 |
 | --- | --- | --- | --- |
-| M1 骨架 | 约定插件、主题与自适应壳、登录、首页、视频详情 + Media3 DASH、评论只读 | 约定插件、主题与自适应壳、扫码登录、首页、视频详情与 Media3 DASH 代码、评论只读均存在；关键模块带单测且全量单测通过；密码/短信登录被极验占位阻塞；真机流程与性能初值未验收 | 部分 |
+| M1 骨架 | 约定插件、主题与自适应壳、登录、首页、视频详情 + Media3 DASH、评论只读 | 约定插件、主题与自适应壳、扫码登录、首页、视频详情与 Media3 DASH 代码、评论只读均存在；关键模块带单测且全量单测通过；密码登录被极验占位阻塞；短信登录已移除；真机流程与性能初值未验收 | 部分 |
 | M2 播放与弹幕 | 弹幕引擎、弹幕设置、手势/字幕/画质/PiP、发送弹幕、CDN 优选、空降与时间轴、播放内开关 | 弹幕引擎与覆盖层、弹幕设置、手势/字幕/画质/PiP、CDN 候选选择、时间轴标记与自动跳过设置均存在并带单测；弹幕发送 gated T26；真机与实网验收未做 | 部分 |
-| M3 完整核心 | 动态、搜索、用户空间、历史/收藏/稍后再看、写操作、评论发送、番剧、私信、设置 | 动态、搜索、用户空间、历史/收藏/稍后再看、设置代码存在；动态、搜索、我的页与设置有单测；评论发送、点赞/投币/收藏/关注、稍后再看远端同步 gated；番剧与私信 gated T26 | 部分 |
+| M3 完整核心 | 动态、搜索、用户空间、历史/收藏/稍后再看、写操作、评论发送、番剧、私信、设置 | 动态、搜索、用户空间、历史/收藏/稍后再看、设置代码存在；动态、搜索、我的页与设置有单测；评论发送、点赞/投币/收藏/关注已接入真实写接口；稍后再看远端同步 gated；番剧与私信 gated T26 | 部分 |
 | M4 大屏与设计验收 | list-detail、视频双栏、键盘快捷键、Roborazzi 截图、无障碍、设计审计 | 五档断点、导航外壳、双栏模式、紧凑首页顶栏与其余根页 Flexible AppBar、无边框视频卡、游客我的页服务入口、设置分组图标与 56dp 行、视频操作条、焦点描边与键盘快捷键已实现，既有模块单测通过；Roborazzi 未接入；NavDisplay 页面转场已接入；视频页 v3 分页（VID-18/T27）设计+HTML 原型已完成、Android 未迁移；真机键盘矩阵、宽屏回归与无障碍未验收 | 部分 |
 | M5 性能与发布 | Baseline/Startup Profile、稳定性配置、图像/内存/APK 门禁、宏基准、许可门禁 | release unsigned APK 3.81 MB（15 MB 预算内），dev APK 24,957,136 bytes，Lint 0 errors / 14 warnings；单测 92 suites / 780 tests 通过；Baseline/Startup Profile 已生成，宏基准未运行；无 CI；SEC-06 许可扫描未实现；真机性能预算未测量 | 部分 |
 | M6 后续 | Linux CMP、下载、高级弹幕、直播 | 未做；仅保留纯 JVM core 接缝 | 未做 |
@@ -106,15 +106,15 @@
 | T03 | `core:designsystem` 与 Roborazzi 骨架 | 主题、五档断点、对比度、图标、组件（含 `BilumeButton`/`BilumeIconButton` 按下形状 morph）与单测存在；Roborazzi 未接入 | 部分 |
 | T04 | `core:network`、WbiSigner、BiliApi、fixtures、原生极验门禁 | 客户端、API、签名、CookieJar、错误映射、短链解析、fixtures 单测存在；`T26PendingApi` 为占位；原生极验门禁未通过 | 部分 |
 | T05 | 加密 SessionStore、设置 DataStore、AuthRepository | 加密存储、设置仓库、登录状态机与单测存在；登录失效回调与串行清理已接入 | 已完成（代码） |
-| T06 | `core:data` Feed/Video/Playback/Comment 仓库与快照 | 仓库、快照、分页与单测存在；写端点默认 gated | 已完成（代码） |
+| T06 | `core:data` Feed/Video/Playback/Comment 仓库与快照 | 仓库、快照、分页与单测存在；写接口已接入真实 B站 API | 已完成（代码） |
 | T07 | `:app` 外壳、Nav3、主题、启动入口 | 手工 DI `AppContainer`、`BilumeNavDisplay`、`AppScaffold`、主题与单测存在；NavDisplay 配置 entryDecorators | 已完成（代码） |
 | T08 | `feature:home` | 推荐/热门、继续观看、紧凑顶栏搜索胶囊与无边框视频卡、刷新与单测存在；模拟器已查看 | 已完成（代码） |
-| T09 | `feature:login` | 扫码、密码/短信 UI 与状态机、QR 编码、URL 策略与单测存在；GeetestHost 回退未实现；密码/短信被极验阻塞 | 部分 |
+| T09 | `feature:login` | 扫码、密码 UI 与状态机、QR 编码、URL 策略与单测存在；GeetestHost 回退未实现；密码被极验阻塞；短信登录已移除 | 部分 |
 | T10 | `core:player`、`core:player-media3` | 接口、DASH 清单、Media3 引擎、错误映射与单测存在；`PlaybackService` Manifest 已声明但未接入；真机 DASH 播放未验证 | 待真机 |
 | T11 | `feature:video` | 详情、播放器宿主、手势、字幕、画质、PiP、详情操作条与播放器 Reduced Motion、单测存在；模拟器已查看详情/操作条/控件；真机流程未验证；当前仍为旧纵向详情布局，v3 内容分页迁移另列 T27 | 待真机 |
 | T12 | `core:danmaku` | 解码、过滤、时间轴、轨道、配置与单测存在；真实协议样本待校验 | 部分 |
 | T13 | `core:danmaku-ui`、发送弹幕 | 覆盖层、布局缓存、弹幕设置 sheet 存在；发送 gated T26 | 门禁占位 |
-| T14 | 评论、视频动作 | 评论只读、排序、回复展开存在；评论发送/点赞/点踩与视频动作 gated | 门禁占位 |
+| T14 | 评论、视频动作 | 评论只读、排序、回复展开存在；评论发送/点赞/点踩与视频动作已接入真实写接口；真实账号写操作未实网验证 | 已完成（代码） |
 | T15 | `feature:dynamic`、点赞/转发 | 动态流、卡片、分页与单测存在；点赞/转发 gated | 门禁占位 |
 | T16 | `feature:search` | 搜索页、历史、建议、结果 Tab、高亮清洗与单测存在 | 已完成（代码） |
 | T17 | profile/library/settings | 我的、历史、收藏、稍后再看、用户空间、设置代码存在；ProfileViewModel 与 SettingsViewModel/SettingsSectionTest 有单测；游客我的页账号卡 + 我的服务 2×2、设置分组图标与 56dp 行已模拟器查看；设置页缓存清理等待真实结果；稍后再看远端同步 gated | 部分 |
@@ -135,9 +135,9 @@
 | --- | --- | --- | --- |
 | 应用名 | Bilume 已定 | 无待决 | `app/src/main/res/values/strings.xml` |
 | 包名 | `app.bilume` 已定；dev 后缀 `.dev`，benchmark 后缀 `.benchmark` | 无待决 | `build-logic/convention/` |
-| 原生极验 | `NativeGeetestSolver` 默认返回 `Unsupported`；T04 门禁未通过；未启用 AUTH-09 WebView 回退 | 密码与短信登录不可用 | `core/auth/GeetestSolver.kt`、`docs/technical-design.md` §13.1 |
+| 原生极验 | `NativeGeetestSolver` 默认返回 `Unsupported`；T04 门禁未通过；未启用 AUTH-09 WebView 回退 | 密码登录不可用；短信登录已移除 | `core/auth/GeetestSolver.kt`、`docs/technical-design.md` §13.1 |
 | T26 契约冻结 | 未做；PGC、私信、弹幕发送使用 `T26PendingApi` 占位 | 番剧、私信、弹幕发送显示占位状态 | `core/network/T26Pending.kt`、`docs/technical-design.md` §13.2 |
-| 写端点启用 | 评论发送、评论点赞/点踩、视频点赞/投币/收藏/关注、稍后再看远端同步默认 `Unsupported*` | 写操作返回类型化失败 | `core/data/DataRepositories.kt` |
+| 写端点启用 | 评论发送、评论点赞/点踩、视频点赞/投币/收藏/关注已接入真实 B站 API（`BiliWriteApi`、`BiliCommentWriteApi`、`BiliActionApi`）；稍后再看远端同步仍默认 `Unsupported*` | 写操作可发起真实请求；真实账号未实网验证 | `core/data/DataRepositories.kt`、`core/network/BiliWriteApi.kt` |
 | 许可冲突 | GPL-3.0-or-later 加 NoClaude；与 GPL 兼容性冲突；SEC-06 未执行 | 许可声明存在冲突 | `LICENSE`、`docs/technical-design.md` ADR-005 与 §13.3 |
 | 桌面栈 | 1.0 不做；仅预留纯 JVM core 接缝 | 无 1.0 交付 | `docs/technical-design.md` §13.4 |
 | 真机与实网验证 | 模拟器已验证首页（搜索胶囊/无边框列表）、我的游客态（账号卡 + 服务 2×2）、设置（分组图标 + 56dp 行）、视频详情（统计/UP/操作条/控件）、宽屏 800/1100dp、200% 字体首页与 Reduce Motion 首页/我的；真机 DASH 解码、AV1/HEVC/HDR、Surface、PiP、手势、硬件键盘焦点/快捷键、CDN 探测、弹幕协议样本、时间轴节点、短链解析、真实账号/扫码/写操作、T26 PGC/私信/弹幕发送、macrobenchmark、TalkBack 全量朗读、200% 全页面逐页未验证 | 验收缺口 | `docs/PRD.md` §7、`docs/technical-design.md` §12 |

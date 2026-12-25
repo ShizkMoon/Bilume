@@ -3,9 +3,11 @@ package app.bilume.navigation
 import app.bilume.core.common.AppResult
 import app.bilume.core.data.pgc.PgcRepository
 import app.bilume.core.model.PgcSeason
+import app.bilume.core.model.UnifiedAnimeCard
 import app.bilume.core.navigation.AnimeEmbyDetailRoute
 import app.bilume.core.navigation.AnimeEmbyPlayerRoute
 import app.bilume.core.navigation.AnimePlayerRoute
+import app.bilume.core.navigation.AnimeUnifiedDetailRoute
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.LoginRoute
 import app.bilume.core.navigation.MessageThreadRoute
@@ -61,6 +63,26 @@ internal fun embyDetailRoute(seriesId: String): AnimeEmbyDetailRoute? {
     return runCatching { AnimeEmbyDetailRoute(seriesId = trimmed) }.getOrNull()
 }
 
+/** 把统一番剧卡片映射为统一详情路由；标题为空时使用占位名，无法编码的字段直接丢弃。 */
+internal fun animeUnifiedDetailRoute(card: UnifiedAnimeCard): AnimeUnifiedDetailRoute? {
+    val subject = card.subject
+    val title = subject.nameCn.trim()
+        .ifBlank { subject.name.trim() }
+        .ifBlank { "未命名番剧" }
+        .take(120)
+    val embySeriesId = card.embySeriesId?.trim()
+        ?.takeIf { it.isNotEmpty() && it.length <= 128 && it.none { ch -> ch.isWhitespace() || ch.isISOControl() } }
+    return runCatching {
+        AnimeUnifiedDetailRoute(
+            title = title,
+            year = card.year,
+            bgmId = card.bgmId?.takeIf { it > 0L },
+            biliSeasonId = card.biliSeasonId?.takeIf { it > 0L },
+            embySeriesId = embySeriesId,
+        )
+    }.getOrNull()
+}
+
 /** 把 Emby 详情页选中的剧集目标映射为播放路由，不携带请求头或凭证。 */
 internal fun animeEmbyPlayerRoute(target: EmbyPlayTarget): AnimeEmbyPlayerRoute = AnimeEmbyPlayerRoute(
     subjectId = target.subjectId,
@@ -69,6 +91,7 @@ internal fun animeEmbyPlayerRoute(target: EmbyPlayTarget): AnimeEmbyPlayerRoute 
     episodeSort = target.episodeSort,
     seriesId = target.seriesId,
     episodeExternalId = target.episodeExternalId,
+    container = target.container,
 )
 
 /** Builds a safe `returnTo` value for [LoginRoute] from the current top route. */

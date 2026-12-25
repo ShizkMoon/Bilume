@@ -66,12 +66,14 @@ import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.BilumeWidthTokens
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeContentWidthClass
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.rememberReduceMotion
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.model.MessageState
 import app.bilume.core.ui.StatusPage
 import app.bilume.core.ui.StatusPageState
@@ -170,7 +172,7 @@ internal fun MessageThreadScreenContent(
     onLogin: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = bilumeContentWidthClass(currentBilumeContentWidth)
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -195,7 +197,7 @@ internal fun MessageThreadScreenContent(
                 onLogin = onLogin,
                 horizontalPadding = widthClass.horizontalPadding,
                 modifier = Modifier
-                    .widthIn(max = 840.dp)
+                    .widthIn(max = BilumeWidthTokens.List)
                     .fillMaxSize(),
                 onOpenSearch = onOpenSearch,
             )

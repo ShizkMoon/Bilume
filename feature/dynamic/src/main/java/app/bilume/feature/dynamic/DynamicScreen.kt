@@ -68,14 +68,16 @@ import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMotion
+import app.bilume.core.designsystem.BilumeWidthTokens
 import app.bilume.core.designsystem.bilumeAnimateItem
+import app.bilume.core.designsystem.bilumeContentWidthClass
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeSurface
-import app.bilume.core.designsystem.currentBilumeWidthClass
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.model.DynamicItem
@@ -85,10 +87,6 @@ import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** Reading width cap for the single-column dynamics feed (DESIGN.md §3). */
-internal const val DynamicReadingWidthDp: Int = 720
-
-private val DynamicReadingWidth = DynamicReadingWidthDp.dp
-
 /** Converts a lazy-list position to a dynamic-item index after discounting full-width headers. */
 internal fun dynamicItemIndexForVisiblePosition(
     visibleIndex: Int,
@@ -176,7 +174,7 @@ internal fun DynamicScreenContent(
     modifier: Modifier = Modifier,
     onSearchClick: (() -> Unit)? = null,
 ) {
-    val widthClass = currentBilumeWidthClass
+    val widthClass = bilumeContentWidthClass(currentBilumeContentWidth)
     val horizontalPadding = widthClass.horizontalPadding
     val nowSec = remember { System.currentTimeMillis() / 1000L }
     var viewerImage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -210,7 +208,7 @@ internal fun DynamicScreenContent(
                 ) {
                     Column(
                         modifier = Modifier
-                            .widthIn(max = DynamicReadingWidth)
+                            .widthIn(max = BilumeWidthTokens.Reading)
                             .fillMaxWidth()
                             .fillMaxHeight(),
                     ) {

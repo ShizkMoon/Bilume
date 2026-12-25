@@ -298,15 +298,20 @@ fun BilumeInlineStateMessage(
         Modifier
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(liveRegionModifier),
-        shape = MaterialTheme.shapes.large,
-        color = containerColor,
-        contentColor = contentColor,
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
+        Surface(
+            modifier = Modifier
+                .widthIn(max = BilumeWidthTokens.InlineStateMax)
+                .fillMaxWidth()
+                .then(liveRegionModifier),
+            shape = MaterialTheme.shapes.large,
+            color = containerColor,
+            contentColor = contentColor,
+        ) {
+            Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = BilumeSpacing.TouchTarget)
@@ -353,6 +358,7 @@ fun BilumeInlineStateMessage(
                     onClick = onRetry,
                     style = BilumeButtonStyle.Secondary,
                 )
+            }
             }
         }
     }

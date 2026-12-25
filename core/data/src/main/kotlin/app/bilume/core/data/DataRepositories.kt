@@ -7,10 +7,12 @@ import app.bilume.core.common.DispatcherProvider
 import app.bilume.core.common.runCatchingApp
 import app.bilume.core.data.action.ActionApi
 import app.bilume.core.data.action.ActionRepository
+import app.bilume.core.data.action.BiliActionApi
 import app.bilume.core.data.action.UnsupportedActionApi
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.AnimeRuleEngineAdapter
 import app.bilume.core.data.anime.RepositoryAnimeDanmakuPort
+import app.bilume.core.data.comment.BiliCommentWriteApi
 import app.bilume.core.data.comment.CommentRepository
 import app.bilume.core.data.comment.CommentWriteApi
 import app.bilume.core.data.comment.UnsupportedCommentWriteApi
@@ -41,6 +43,7 @@ import app.bilume.core.database.BilumeDatabase
 import app.bilume.core.datastore.CacheClearTarget
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.network.BiliApi
+import app.bilume.core.network.BiliWriteApi
 import app.bilume.core.network.CookieStore
 import app.bilume.core.network.T26Pending
 import app.bilume.core.network.anime.AnimeRuleFetcher
@@ -181,6 +184,7 @@ object DataRepositoryFactory {
     @OptIn(T26Pending::class)
     fun create(
         api: BiliApi,
+        writeApi: BiliWriteApi? = null,
         database: BilumeDatabase?,
         cookieStore: CookieStore?,
         settingsRepository: SettingsRepository?,
@@ -192,8 +196,8 @@ object DataRepositoryFactory {
         appVersion: String = "1.0.0",
         timelineTransport: SponsorBlockTransport = OkHttpSponsorBlockTransport(),
         watchLaterRemote: WatchLaterRemote = UnsupportedWatchLaterRemote(),
-        actionApi: ActionApi = UnsupportedActionApi(),
-        commentWriteApi: CommentWriteApi = UnsupportedCommentWriteApi(),
+        actionApi: ActionApi = writeApi?.let(::BiliActionApi) ?: UnsupportedActionApi(),
+        commentWriteApi: CommentWriteApi = writeApi?.let(::BiliCommentWriteApi) ?: UnsupportedCommentWriteApi(),
         pgcEndpoint: PgcEndpoint = T26PendingPgcEndpoint(),
         messageEndpoint: MessageEndpoint = T26PendingMessageEndpoint(),
         danmakuSendEndpoint: DanmakuSendEndpoint = T26PendingDanmakuSendEndpoint(),

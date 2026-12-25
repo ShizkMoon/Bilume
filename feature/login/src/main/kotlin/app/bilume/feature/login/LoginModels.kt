@@ -4,11 +4,10 @@ import androidx.compose.runtime.Immutable
 import app.bilume.core.auth.QrLoginMode
 import app.bilume.core.ui.UiMessage
 
-/** 登录方式的三个选项（扫码、密码、短信）；默认使用扫码登录（docs/PRD.md AUTH-01）。 */
+/** 登录方式的选项（扫码、密码）；默认使用扫码登录（docs/PRD.md AUTH-01）。 */
 enum class LoginTab {
     Qr,
     Password,
-    Sms,
 }
 
 /** 扫码单步状态（由 [app.bilume.core.auth.QrLoginState] 映射而来）。 */
@@ -72,32 +71,7 @@ data class PasswordFormState(
     val error: UiMessage? = null,
 )
 
-/** 国际区号选项，[cid] 为短信接口的 `cid`（国际冠字码）。 */
-data class CountryOption(
-    val cid: String,
-    val label: String,
-)
-
-const val DEFAULT_COUNTRY_ID: String = "86"
-const val SMS_COUNTDOWN_SECONDS: Int = 60
-
-val DEFAULT_COUNTRIES: List<CountryOption> = listOf(CountryOption(DEFAULT_COUNTRY_ID, "中国大陆 +86"))
-
-/** 短信表单状态（AUTH-08）。 */
-data class SmsFormState(
-    val cid: String = DEFAULT_COUNTRY_ID,
-    val countries: List<CountryOption> = DEFAULT_COUNTRIES,
-    val isLoadingCountries: Boolean = false,
-    val countryLoadFailed: Boolean = false,
-    val tel: String = "",
-    val code: String = "",
-    val isSending: Boolean = false,
-    val countdownSeconds: Int = 0,
-    val captchaKey: String? = null,
-    val notice: String? = null,
-    val isSubmitting: Boolean = false,
-    val error: UiMessage? = null,
-)
+const val RISK_COOLDOWN_SECONDS: Int = 60
 
 enum class SecurityChallengeReason {
     Captcha,
@@ -135,7 +109,6 @@ data class LoginUiState(
     val qrMode: QrLoginMode = QrLoginMode.Tv,
     val qr: QrCodeState = QrCodeState.Idle,
     val password: PasswordFormState = PasswordFormState(),
-    val sms: SmsFormState = SmsFormState(),
     val securityChallenge: SecurityChallengeState? = null,
     val riskVerification: RiskVerificationState? = null,
 )

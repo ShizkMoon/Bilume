@@ -123,6 +123,14 @@ object ProtocolConfig {
         const val FAV_ITEMS = "/x/v3/fav/resource/list"
         const val HISTORY_CURSOR = "/x/web-interface/history/cursor"
         const val HEARTBEAT = "/x/click-interface/web/heartbeat"
+        const val ARCHIVE_LIKE = "/x/web-interface/archive/like"
+        const val COIN_ADD = "/x/web-interface/coin/add"
+        const val FAV_RESOURCE_DEAL = "/x/v3/fav/resource/deal"
+        const val RELATION_MODIFY = "/x/relation/modify"
+        const val SHARE_ADD = "/x/web-interface/share/add"
+        const val REPLY_ADD = "/x/v2/reply/add"
+        const val REPLY_ACTION = "/x/v2/reply/action"
+        const val REPLY_HATE = "/x/v2/reply/hate"
 
         // 以下端点为 T26 抓包冻结候选（docs/research-2026-12-22/login-pgc.md §4），不默认启用。
         const val PGC_SEASON = "/pgc/view/web/season"

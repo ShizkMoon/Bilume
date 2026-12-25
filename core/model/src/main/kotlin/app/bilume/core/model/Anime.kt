@@ -7,6 +7,13 @@ enum class AnimeSource {
     EMBY,
 }
 
+/** 统一详情页可选择的播放来源；固定顺序为 Kazumi、B 站、Emby。 */
+enum class AnimePlaySource {
+    KAZUMI,
+    BILIBILI,
+    EMBY,
+}
+
 /**
  * 番剧条目摘要，用于番剧搜索、日历与详情页头部。
  *
@@ -54,6 +61,8 @@ data class AnimeEpisode(
     val pubTimeSec: Long = 0L,
     /** 外源剧集的服务端 ID（如 Emby episode itemId）；旧来源为空。 */
     val externalId: String = "",
+    /** 外源剧集的容器或扩展名（如 Emby 的 m3u8），用于判断播放类型。 */
+    val container: String = "",
 ) {
     val playable: Boolean
         get() = (bvid.isNotBlank() && cid > 0L) || externalId.isNotBlank()
@@ -107,4 +116,28 @@ data class RuleChapter(
 data class RuleChapterRoad(
     val name: String,
     val chapters: List<RuleChapter>,
+)
+
+/**
+ * 跨来源合并后的番剧卡片。
+ *
+ * [key] 带来源前缀（`bgm:`、`bili:`、`emby:`）以保证列表 key 稳定且不冲突；
+ * 各来源 ID 缺失时为 null，不代表空字符串。
+ */
+data class UnifiedAnimeCard(
+    val key: String,
+    val subject: AnimeSubject,
+    val bgmId: Long? = null,
+    val biliSeasonId: Long? = null,
+    val embySeriesId: String? = null,
+    val sources: List<AnimeSource> = emptyList(),
+    val year: Int? = null,
+)
+
+/** 统一详情页的来源选项及其不可用原因。 */
+data class PlaySourceOption(
+    val source: AnimePlaySource,
+    val label: String,
+    val available: Boolean,
+    val reason: String? = null,
 )

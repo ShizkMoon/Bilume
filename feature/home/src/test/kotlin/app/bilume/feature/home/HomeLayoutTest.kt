@@ -25,12 +25,12 @@ class HomeLayoutTest {
 
     @Test
     fun `continue watching card width fits the content area`() {
-        assertEquals(300.dp, continueWatchingCardWidth(BilumeWidthClass.Compact, 360))
-        assertEquals(300.dp, continueWatchingCardWidth(BilumeWidthClass.Compact, 412))
-        assertEquals(340.dp, continueWatchingCardWidth(BilumeWidthClass.Medium, 840))
-        assertEquals(340.dp, continueWatchingCardWidth(BilumeWidthClass.Expanded, 1280))
-        assertEquals(288.dp, continueWatchingCardWidth(BilumeWidthClass.Compact, 320))
-        assertEquals(0.dp, continueWatchingCardWidth(BilumeWidthClass.Compact, 20))
+        assertEquals(300.dp, continueWatchingCardWidth(BilumeWidthClass.Compact, 360.dp))
+        assertEquals(300.dp, continueWatchingCardWidth(BilumeWidthClass.Compact, 412.dp))
+        assertEquals(340.dp, continueWatchingCardWidth(BilumeWidthClass.Medium, 840.dp))
+        assertEquals(340.dp, continueWatchingCardWidth(BilumeWidthClass.Expanded, 1280.dp))
+        assertEquals(288.dp, continueWatchingCardWidth(BilumeWidthClass.Compact, 320.dp))
+        assertEquals(0.dp, continueWatchingCardWidth(BilumeWidthClass.Compact, 20.dp))
     }
 
     @Test

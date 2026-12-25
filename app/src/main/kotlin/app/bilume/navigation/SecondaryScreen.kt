@@ -26,6 +26,7 @@ import app.bilume.core.navigation.AnimeEmbyDetailRoute
 import app.bilume.core.navigation.AnimeEmbyPlayerRoute
 import app.bilume.core.navigation.AnimePlayerRoute
 import app.bilume.core.navigation.AnimeRulesRoute
+import app.bilume.core.navigation.AnimeUnifiedDetailRoute
 import app.bilume.core.navigation.BangumiDetailRoute
 import app.bilume.core.navigation.BangumiRoute
 import app.bilume.core.navigation.BilumeRoute
@@ -44,6 +45,7 @@ import app.bilume.core.navigation.VideoRoute
 import app.bilume.core.navigation.WatchLaterRoute
 import app.bilume.feature.bangumi.AnimeDetailScreen
 import app.bilume.feature.bangumi.AnimePlayerScreen
+import app.bilume.feature.bangumi.AnimeUnifiedDetailScreen
 import app.bilume.feature.bangumi.AnimeRulesScreen
 import app.bilume.feature.bangumi.BangumiDetailScreen
 import app.bilume.feature.bangumi.BiliAnimeDetailScreen
@@ -142,6 +144,21 @@ fun SecondaryScreen(
                     modifier = modifier,
                 )
             }
+
+            is AnimeUnifiedDetailRoute -> AnimeUnifiedDetailScreen(
+                repository = container.repositories.anime,
+                title = route.title,
+                year = route.year,
+                bgmId = route.bgmId,
+                biliSeasonId = route.biliSeasonId,
+                embySeriesId = route.embySeriesId,
+                onBack = onBack,
+                onOpenRules = { onOpenRoute(AnimeRulesRoute) },
+                onPlayKazumi = { request -> onOpenRoute(animePlayerRoute(request)) },
+                onPlayBili = { bvid, cid -> openVideo(bvid, cid, 1) },
+                onPlayEmby = { target -> onOpenRoute(animeEmbyPlayerRoute(target)) },
+                modifier = modifier,
+            )
 
             is AnimeDetailRoute -> AnimeDetailScreen(
                 repository = container.repositories.anime,

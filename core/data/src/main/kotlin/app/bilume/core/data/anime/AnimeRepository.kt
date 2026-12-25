@@ -36,7 +36,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -341,11 +343,19 @@ class AnimeRepository(
 
     // region 外源配置（Emby / 弹弹play）
 
-    fun observeEmbyConfig(): Flow<EmbySourceConfigSummary?> =
-        settingsRepository?.embyConfig?.map { it?.toSummary() } ?: flowOf(null)
+    fun observeEmbyConfig(): Flow<EmbySourceConfigSummary?> {
+        val settings = settingsRepository ?: return flowOf(null)
+        return flow {
+            emitAll(settings.embyConfig.map { it?.toSummary() })
+        }.flowOn(dispatchers.io)
+    }
 
-    fun observeDandanplayConfig(): Flow<DandanplaySourceConfigSummary?> =
-        settingsRepository?.dandanplayConfig?.map { it?.toSummary() } ?: flowOf(null)
+    fun observeDandanplayConfig(): Flow<DandanplaySourceConfigSummary?> {
+        val settings = settingsRepository ?: return flowOf(null)
+        return flow {
+            emitAll(settings.dandanplayConfig.map { it?.toSummary() })
+        }.flowOn(dispatchers.io)
+    }
 
     /**
      * 校验并测试 Emby 连接后保存配置；连接或写入失败时不覆盖既有配置。
@@ -508,8 +518,9 @@ class AnimeRepository(
         )
     }
 
-    private suspend fun embyConfigOrFailure(): EmbyConfig? =
+    private suspend fun embyConfigOrFailure(): EmbyConfig? = withContext(dispatchers.io) {
         settingsRepository?.embyConfig?.first()?.takeIf { it.configured }
+    }
 
     private fun embyConfigFailure(): AppResult.Failure =
         configFailure("尚未配置 Emby 源")
@@ -648,38 +659,44 @@ class AnimeRepository(
         subjectTitle: String,
         episodeLabel: String,
     ): List<DanmakuCandidate>? {
-        val endpoint = dandanplayEndpoint ?: return null
-        val settings = settingsRepository ?: return null
-        val config = settings.dandanplayConfig.first() ?: return null
-        if (!config.enabled || !config.configured) return null
-        val episodes = when (
-            val result = endpoint.search(
-                anime = subjectTitle,
-                episode = episodeLabel,
-                appId = config.appId.trim(),
-                appSecret = config.appSecret.trim(),
-            )
-        ) {
-            is AppResult.Success -> result.value
-            is AppResult.Failure -> return null
+        return try {
+            val endpoint = dandanplayEndpoint ?: return null
+            val settings = settingsRepository ?: return null
+            val config = settings.dandanplayConfig.first() ?: return null
+            if (!config.enabled || !config.configured) return null
+            val episodes = when (
+                val result = endpoint.search(
+                    anime = subjectTitle,
+                    episode = episodeLabel,
+                    appId = config.appId.trim(),
+                    appSecret = config.appSecret.trim(),
+                )
+            ) {
+                is AppResult.Success -> result.value
+                is AppResult.Failure -> return null
+            }
+            if (episodes.isEmpty()) return null
+            val seenIds = HashSet<Long>()
+            val candidates = ArrayList<DanmakuCandidate>(minOf(episodes.size, MAX_DANMAKU_CANDIDATES))
+            for (episode in episodes) {
+                if (episode.episodeId <= 0L || !seenIds.add(episode.episodeId)) continue
+                candidates += DanmakuCandidate(
+                    cid = 0L,
+                    bvid = "",
+                    title = episode.episodeTitle,
+                    author = "弹弹play",
+                    score = 1.0,
+                    provider = DANMAKU_PROVIDER_DANDANPLAY,
+                    episodeId = episode.episodeId,
+                )
+                if (candidates.size >= MAX_DANMAKU_CANDIDATES) break
+            }
+            candidates.takeIf { it.isNotEmpty() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
         }
-        if (episodes.isEmpty()) return null
-        val seenIds = HashSet<Long>()
-        val candidates = ArrayList<DanmakuCandidate>(minOf(episodes.size, MAX_DANMAKU_CANDIDATES))
-        for (episode in episodes) {
-            if (episode.episodeId <= 0L || !seenIds.add(episode.episodeId)) continue
-            candidates += DanmakuCandidate(
-                cid = 0L,
-                bvid = "",
-                title = episode.episodeTitle,
-                author = "弹弹play",
-                score = 1.0,
-                provider = DANMAKU_PROVIDER_DANDANPLAY,
-                episodeId = episode.episodeId,
-            )
-            if (candidates.size >= MAX_DANMAKU_CANDIDATES) break
-        }
-        return candidates.takeIf { it.isNotEmpty() }
     }
 
     private suspend fun loadDandanplaySegment(
@@ -901,44 +918,6 @@ class AnimeRepository(
                 match.groupValues.getOrNull(1)?.toDoubleOrNull()?.let { return it }
             }
             return null
-        }
-
-        internal fun normalizeTitle(text: String): String {
-            val lowered = text.lowercase(Locale.ROOT)
-            val out = StringBuilder(lowered.length)
-            for (ch in lowered) {
-                if (ch.isLetterOrDigit()) out.append(ch)
-            }
-            return out.toString()
-        }
-
-        internal fun titleSimilarity(query: String, candidate: String): Double {
-            val a = normalizeTitle(query)
-            val b = normalizeTitle(candidate)
-            if (a.isEmpty() || b.isEmpty()) return 0.0
-            if (a == b) return 1.0
-            if (b.contains(a)) return 0.8 + 0.2 * (a.length.toDouble() / b.length)
-            if (a.contains(b)) return 0.65 + 0.2 * (b.length.toDouble() / a.length)
-            return diceCoefficient(a, b)
-        }
-
-        private fun diceCoefficient(a: String, b: String): Double {
-            if (a.length < 2 || b.length < 2) return 0.0
-            val remaining = HashMap<String, Int>()
-            for (index in 0 until a.length - 1) {
-                val gram = a.substring(index, index + 2)
-                remaining[gram] = (remaining[gram] ?: 0) + 1
-            }
-            var overlap = 0
-            for (index in 0 until b.length - 1) {
-                val gram = b.substring(index, index + 2)
-                val count = remaining[gram] ?: 0
-                if (count > 0) {
-                    overlap += 1
-                    remaining[gram] = count - 1
-                }
-            }
-            return 2.0 * overlap / ((a.length - 1) + (b.length - 1))
         }
 
         private fun sha256Hex(text: String): String {

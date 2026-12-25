@@ -5,13 +5,8 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.common.PageResult
 import app.bilume.core.common.PagingState
 import app.bilume.core.danmaku.Danmaku
-import app.bilume.core.danmaku.DanmakuMode
 import app.bilume.core.data.comment.CommentInteraction
-import app.bilume.core.data.danmaku.DanmakuDraft
-import app.bilume.core.data.danmaku.DanmakuSendPhase
 import app.bilume.core.data.danmaku.DanmakuSegment
-import app.bilume.core.data.danmaku.DanmakuSendState
-import app.bilume.core.data.danmaku.PendingDanmaku
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.datastore.CacheClearTarget
 import app.bilume.core.datastore.SettingsRepository
@@ -40,7 +35,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 val TEST_UP = UserSummary(
@@ -358,73 +352,6 @@ class FakeDanmakuPort : DanmakuPort {
     }
 }
 
-class FakeDanmakuSendPort : DanmakuSendPort {
-    private val states = MutableStateFlow<Map<Long, DanmakuSendState>>(emptyMap())
-    val draftUpdates = mutableListOf<DanmakuDraft>()
-    val reconcileCalls = mutableListOf<Pair<Long, List<Danmaku>>>()
-    var clearDraftCalls: Int = 0
-    var submitCalls: Int = 0
-    var submitHandler: suspend (Long, String, Int, DanmakuMode) -> AppResult<PendingDanmaku> = { cid, content, progress, mode ->
-        AppResult.Failure(AppError.Api(400, "T26 endpoint unavailable", app.bilume.core.common.ApiErrorKind.Unknown))
-    }
-
-    override fun observeState(cid: Long): Flow<DanmakuSendState> =
-        states.map { it[cid] ?: DanmakuSendState(cid = cid) }.distinctUntilChanged()
-
-    override fun updateDraft(cid: Long, content: String, progressMs: Int, mode: DanmakuMode) {
-        val draft = DanmakuDraft(cid = cid, content = content, progressMs = progressMs, mode = mode, updatedAtMs = draftUpdates.size.toLong())
-        draftUpdates += draft
-        states.value = states.value + (cid to (states.value[cid] ?: DanmakuSendState(cid = cid)).copy(draft = draft))
-    }
-
-    override fun clearDraft(cid: Long) {
-        clearDraftCalls++
-        val current = states.value[cid] ?: DanmakuSendState(cid = cid)
-        states.value = states.value + (cid to current.copy(draft = null))
-    }
-
-    override suspend fun submit(
-        cid: Long,
-        content: String,
-        progressMs: Int,
-        mode: DanmakuMode,
-    ): AppResult<PendingDanmaku> {
-        submitCalls++
-        val result = submitHandler(cid, content, progressMs, mode)
-        if (result is AppResult.Success) {
-            val current = states.value[cid] ?: DanmakuSendState(cid = cid)
-            states.value = states.value + (
-                cid to current.copy(
-                    phase = DanmakuSendPhase.Confirmed,
-                    pending = current.pending + result.value,
-                )
-                )
-        }
-        return result
-    }
-
-    override fun cancel(cid: Long) = Unit
-
-    override fun reconcileSegment(cid: Long, serverItems: List<Danmaku>): List<Danmaku> {
-        reconcileCalls += cid to serverItems
-        return serverItems
-    }
-
-    override fun setCharLimit(cid: Long, limit: Int?) = Unit
-
-    override fun setCooldown(cid: Long, untilMs: Long) = Unit
-
-    override fun updateDraftMode(cid: Long, mode: DanmakuMode) {
-        val current = states.value[cid] ?: return
-        val draft = current.draft ?: return
-        states.value = states.value + (cid to current.copy(draft = draft.copy(mode = mode)))
-    }
-
-    fun emit(state: DanmakuSendState) {
-        states.value = states.value + (state.cid to state)
-    }
-}
-
 class FakeCommentPager(
     initial: PagingState<Comment> = PagingState(),
 ) : VideoCommentPager {
@@ -594,7 +521,6 @@ class VideoTestHarness(
     val history: FakeHistoryStore = FakeHistoryStore(),
     val queue: FakeQueueSource = FakeQueueSource(),
     val danmaku: FakeDanmakuPort = FakeDanmakuPort(),
-    val danmakuSend: FakeDanmakuSendPort = FakeDanmakuSendPort(),
     val comments: FakeCommentPort = FakeCommentPort(),
     val actions: FakeActionPort = FakeActionPort(),
     val timelineMarks: FakeTimelineMarksPort = FakeTimelineMarksPort(),
@@ -609,7 +535,6 @@ class VideoTestHarness(
         historyStore = history,
         queueSource = queue,
         danmaku = danmaku,
-        danmakuSend = danmakuSend,
         comments = comments,
         actions = actions,
         settings = settings,

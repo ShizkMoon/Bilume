@@ -89,6 +89,7 @@ import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumeSnackbarHost
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
+import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeSharedBounds
 import app.bilume.core.designsystem.rememberReduceMotion
@@ -161,14 +162,13 @@ fun VideoScreen(
     val currentDanmakuSegment by viewModel.currentDanmakuSegment.collectAsStateWithLifecycle()
     val skippableMark by viewModel.skippableMark.collectAsStateWithLifecycle()
     val danmakuPrefs by viewModel.danmakuPreferences.collectAsStateWithLifecycle()
-    val danmakuSendState by viewModel.danmakuSendState.collectAsStateWithLifecycle()
     val commentSheet by viewModel.commentSheet.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val activity = LocalActivity.current
     val configuration = LocalConfiguration.current
     val twoPane = useTwoPaneMediaLayout(
-        widthDp = configuration.screenWidthDp.toFloat(),
+        widthDp = currentBilumeContentWidth.value,
         heightDp = configuration.screenHeightDp.toFloat(),
     )
 
@@ -178,7 +178,6 @@ fun VideoScreen(
     var inPip by remember { mutableStateOf(false) }
     var pipEntering by remember { mutableStateOf(false) }
     var showDanmakuSettings by rememberSaveable { mutableStateOf(false) }
-    var showDanmakuSend by rememberSaveable { mutableStateOf(false) }
     var showTimeline by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(route) { viewModel.syncRoute(route) }
@@ -402,7 +401,6 @@ fun VideoScreen(
         onSubtitlePositionChange = { atTop -> viewModel.setSubtitleAtTop(atTop) },
         onToggleDanmaku = { viewModel.toggleDanmaku() },
         onOpenDanmakuSettings = { showDanmakuSettings = true },
-        onOpenDanmakuSend = { showDanmakuSend = true },
         onEnterPip = { if (!enterPip()) showPipFailure() },
         onRetry = { viewModel.retry() },
         onReplay = { viewModel.replay() },
@@ -430,7 +428,7 @@ fun VideoScreen(
     val panelContentVisible by remember(immersive, fullscreenProgress) {
         derivedStateOf { !immersive || fullscreenProgress.value < 1f }
     }
-    val externalPanelOpen = showDanmakuSettings || showDanmakuSend || showTimeline || commentSheet.visible
+    val externalPanelOpen = showDanmakuSettings || showTimeline || commentSheet.visible
 
     Box(
         modifier = modifier
@@ -537,19 +535,6 @@ fun VideoScreen(
                 prefs = danmakuPrefs,
                 onUpdate = { transform -> viewModel.updateDanmaku(transform) },
                 onDismiss = { showDanmakuSettings = false },
-                isWide = twoPane,
-            )
-        }
-        if (showDanmakuSend) {
-            VideoDanmakuSendSheet(
-                cid = uiState.selectedCid,
-                state = danmakuSendState,
-                isLoggedIn = uiState.isLoggedIn,
-                onDraftChange = { content, mode -> viewModel.updateDanmakuDraft(content, mode) },
-                onClearDraft = { viewModel.clearDanmakuDraft() },
-                onSend = { content, mode -> viewModel.sendDanmaku(content, mode) },
-                onDismiss = { showDanmakuSend = false },
-                onLogin = onLogin,
                 isWide = twoPane,
             )
         }

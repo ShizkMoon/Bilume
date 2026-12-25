@@ -29,6 +29,7 @@ object RouteKeys {
     const val LOGIN = "login"
 
     const val ANIME_DETAIL = "anime_detail"
+    const val ANIME_UNIFIED_DETAIL = "anime_unified_detail"
     const val ANIME_BILI_DETAIL = "anime_bili_detail"
     const val ANIME_PLAYER = "anime_player"
     const val ANIME_RULES = "anime_rules"
@@ -52,6 +53,7 @@ object RouteKeys {
         SETTINGS,
         LOGIN,
         ANIME_DETAIL,
+        ANIME_UNIFIED_DETAIL,
         ANIME_BILI_DETAIL,
         ANIME_PLAYER,
         ANIME_RULES,
@@ -235,6 +237,34 @@ data class AnimeDetailRoute(
     val bgmId: Long,
 ) : BilumeRoute {
     override val routeKey: String get() = RouteKeys.ANIME_DETAIL
+}
+
+/**
+ * 统一番剧详情：只带定位所需字段，来源选择在详情页内完成。
+ *
+ * [title] 为 1..120 字符的展示标题；其余 ID 可为空，详情页按标题搜索匹配来源。
+ */
+@Serializable
+@SerialName(RouteKeys.ANIME_UNIFIED_DETAIL)
+data class AnimeUnifiedDetailRoute(
+    val title: String,
+    val year: Int? = null,
+    val bgmId: Long? = null,
+    val biliSeasonId: Long? = null,
+    val embySeriesId: String? = null,
+) : BilumeRoute {
+    init {
+        require(title.isNotBlank() && title.length <= 120) {
+            "title must contain 1..120 characters"
+        }
+        require(bgmId == null || bgmId > 0L) { "bgmId must be positive" }
+        require(biliSeasonId == null || biliSeasonId > 0L) { "biliSeasonId must be positive" }
+        require(embySeriesId == null || RouteValidation.isValidRouteId(embySeriesId)) {
+            "embySeriesId must be a valid route id"
+        }
+    }
+
+    override val routeKey: String get() = RouteKeys.ANIME_UNIFIED_DETAIL
 }
 
 @Serializable

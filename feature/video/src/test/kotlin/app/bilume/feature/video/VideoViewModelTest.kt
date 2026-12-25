@@ -7,10 +7,6 @@ import app.bilume.core.common.MediaErrorKind
 import app.bilume.core.common.PagingState
 import app.bilume.core.data.action.ActionState
 import app.bilume.core.data.comment.CommentInteraction
-import app.bilume.core.data.danmaku.DanmakuDraft
-import app.bilume.core.data.danmaku.DanmakuSendPhase
-import app.bilume.core.data.danmaku.DanmakuSendState
-import app.bilume.core.data.danmaku.PendingDanmaku
 import app.bilume.core.datastore.AppPreferences
 import app.bilume.core.ui.UiNextAction
 import app.bilume.core.datastore.CodecPreference
@@ -708,59 +704,20 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `danmaku cache and pending merge into current segment`() = runTest(mainRule.dispatcher) {
+    fun `danmaku cache populates current segment`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
         val vm = createViewModel(h)
         advanceUntilIdle()
-        h.nowMs = 0L
 
         h.danmaku.emitCache(
             mapOf(0 to listOf(Danmaku(id = 1L, progressMs = 1_000, mode = DanmakuMode.Scroll, content = "hi"))),
         )
         advanceUntilIdle()
-        assertEquals(1, vm.danmakuSegments.value[0]?.size)
-
-        h.danmakuSend.emit(
-            DanmakuSendState(
-                cid = 1001L,
-                pending = listOf(
-                    PendingDanmaku(
-                        localId = -1L,
-                        cid = 1001L,
-                        content = "mine",
-                        progressMs = 2_000,
-                        mode = DanmakuMode.Scroll,
-                        createdAtMs = 0L,
-                        expiresAtMs = 100_000L,
-                        phase = DanmakuSendPhase.Submitting,
-                    ),
-                ),
-            ),
-        )
-        advanceUntilIdle()
 
         val items = vm.danmakuSegments.value[0].orEmpty()
-        assertEquals(2, items.size)
-        assertEquals(listOf(1_000, 2_000), items.map { it.progressMs })
-        assertEquals(-1L, items[1].id)
-    }
-
-    @Test
-    fun `danmaku send is disabled with concise message and no network call`() = runTest(mainRule.dispatcher) {
-        val h = VideoTestHarness()
-        val vm = createViewModel(h)
-        val events = mutableListOf<VideoEvent>()
-        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
-        advanceUntilIdle()
-
-        vm.sendDanmaku("好耶", DanmakuMode.Scroll)
-        advanceUntilIdle()
-
-        assertEquals(0, h.danmakuSend.submitCalls)
-        assertEquals(0, h.danmakuSend.draftUpdates.size)
-        assertTrue(events.contains(VideoEvent.Message("弹幕发送暂不可用")))
-        assertFalse(events.contains(VideoEvent.Message("弹幕已发送")))
-        collector.cancel()
+        assertEquals(1, items.size)
+        assertEquals(1L, items[0].id)
+        assertEquals(1_000, items[0].progressMs)
     }
 
     @Test
@@ -792,25 +749,6 @@ class VideoViewModelTest {
         vm.refreshRelated()
         advanceUntilIdle()
         assertEquals(listOf("BV1dup000002", "BV1dup000001"), vm.uiState.value.related.map { it.bvid })
-    }
-
-    @Test
-    fun `danmaku draft change keeps merged segment map and lists unchanged`() = runTest(mainRule.dispatcher) {
-        val h = VideoTestHarness()
-        val vm = createViewModel(h)
-        advanceUntilIdle()
-        val segment0 = listOf(Danmaku(id = 1L, progressMs = 1_000, mode = DanmakuMode.Scroll, content = "a"))
-        val segment1 = listOf(Danmaku(id = 2L, progressMs = 60_000, mode = DanmakuMode.Scroll, content = "b"))
-        h.danmaku.emitCache(mapOf(0 to segment0, 1 to segment1))
-        advanceUntilIdle()
-        val beforeMap = vm.danmakuSegments.value
-        val beforeSegment1 = beforeMap[1]
-
-        h.danmakuSend.emit(DanmakuSendState(cid = 1001L, draft = DanmakuDraft(cid = 1001L, content = "草稿", mode = DanmakuMode.Scroll)))
-        advanceUntilIdle()
-
-        assertTrue(vm.danmakuSegments.value === beforeMap)
-        assertTrue(vm.danmakuSegments.value[1] === beforeSegment1)
     }
 
     @Test
@@ -893,6 +831,7 @@ class VideoViewModelTest {
         assertEquals("我的评论", vm.commentSheet.value.draft)
         assertNotNull(vm.commentSheet.value.sendError)
         assertFalse(vm.commentSheet.value.sending)
+        assertEquals(listOf(501L), vm.commentSheet.value.items.map { it.rpid })
 
         h.comments.sendHandler = { _, content, _, _ -> AppResult.Success(testComment(rpid = 999L, content = content)) }
         vm.sendComment()
@@ -900,6 +839,8 @@ class VideoViewModelTest {
         assertEquals("", vm.commentSheet.value.draft)
         assertNull(vm.commentSheet.value.sendError)
         assertNull(vm.commentSheet.value.replyTarget)
+        assertEquals(999L, vm.commentSheet.value.items.first().rpid)
+        assertEquals("我的评论", vm.commentSheet.value.items.first().content)
 
         h.isLoggedIn.value = false
         advanceUntilIdle()
@@ -907,6 +848,39 @@ class VideoViewModelTest {
         vm.sendComment()
         advanceUntilIdle()
         assertEquals(UiNextAction.Login, vm.commentSheet.value.sendError?.nextAction)
+    }
+
+    @Test
+    fun `comment send inserts returned comment immediately and dedupes when pager catches up`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        vm.openComments()
+        advanceUntilIdle()
+        val pager = h.comments.pagers.single().third
+        val refreshBefore = pager.refreshCalls
+
+        h.comments.sendHandler = { _, content, _, _ -> AppResult.Success(testComment(rpid = 777L, content = content)) }
+        vm.setCommentDraft("刚发的新评论")
+        vm.sendComment()
+        advanceUntilIdle()
+
+        val items = vm.commentSheet.value.items
+        assertEquals(listOf(777L, 501L), items.map { it.rpid })
+        assertEquals("刚发的新评论", items.first().content)
+        assertEquals(refreshBefore, pager.refreshCalls)
+
+        pager.emit(
+            PagingState(
+                items = listOf(testComment(rpid = 888L), testComment(rpid = 777L)),
+                initialized = true,
+                end = true,
+            ),
+        )
+        advanceUntilIdle()
+        val merged = vm.commentSheet.value.items
+        assertEquals(listOf(888L, 777L), merged.map { it.rpid })
+        assertEquals(1, merged.count { it.rpid == 777L })
     }
 
     @Test
@@ -975,25 +949,11 @@ class VideoViewModelTest {
         advanceUntilIdle()
         assertEquals(afterFirstTick, h.danmaku.prefetchCalls.size)
 
-        val nextSegmentItem = Danmaku(
-            id = 2L,
-            progressMs = 370_000,
-            mode = DanmakuMode.Scroll,
-            content = "next",
-        )
-        h.danmaku.emitCache(mapOf(1 to listOf(nextSegmentItem)))
-        advanceUntilIdle()
-
         h.engine.emitPosition(DanmakuProtocolConfig.SEGMENT_DURATION_MS + 1_000L)
         advanceUntilIdle()
 
         assertEquals(1, vm.currentDanmakuSegment.value)
         assertEquals(afterFirstTick + 1, h.danmaku.prefetchCalls.size)
-        assertTrue(
-            h.danmakuSend.reconcileCalls.any { (cid, items) ->
-                cid == 1001L && items == listOf(nextSegmentItem)
-            },
-        )
     }
 
     @Test
