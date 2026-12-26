@@ -32,10 +32,13 @@ import app.bilume.core.player.PlaybackSupplement
 import app.bilume.core.player.ResolvedPlayback
 import app.bilume.core.player.SubtitleParser
 import app.bilume.core.player.SubtitleTrack
+import app.bilume.core.player.awaitCdnSelection
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -96,7 +99,7 @@ class PlaybackRepository(
     private val playUrlFlight = SingleFlight<CacheKey, AppResult<PlayUrl>>()
     private val playerInfoFlight = SingleFlight<CachePlayerKey, Box<PlayerV2Info?>>()
     private val cdnSelector = DefaultCdnCandidateSelector()
-    private val probingHosts = HashSet<String>()
+    private val inFlightProbes = HashMap<String, CompletableDeferred<List<CdnProbeRecord>>>()
 
     override suspend fun resolve(request: PlaybackRequest): AppResult<ResolvedPlayback> {
         if (request.bvid.isBlank()) {
@@ -241,49 +244,112 @@ class PlaybackRepository(
     suspend fun downloadPlayUrl(bvid: String, cid: Long, qn: Int): AppResult<PlayUrl> =
         resolvePlayUrl(PlaybackRequest(bvid = bvid, cid = cid, qn = qn))
 
-    private fun applyCdnPolicy(playUrl: PlayUrl, prefs: AppPreferences): PlayUrl {
-        val context = CdnSelectionContext(
-            enabled = prefs.privacy.cdnOptimizationEnabled,
-            network = networkClassProvider(),
-            nowMs = clockMs(),
-        )
-        if (!context.enabled) return playUrl
-        val candidates = CdnCandidates.fromPlayUrl(playUrl)
-        if (candidates.isEmpty()) return playUrl
-        val cached = cdnProbeCache?.snapshot(context.nowMs).orEmpty()
-        val ordered = cdnSelector.order(candidates, cached, context)
-        launchCdnProbe(candidates, cached, context)
-        return reorderPlayUrl(playUrl, ordered)
-    }
+    private suspend fun applyCdnPolicy(playUrl: PlayUrl, prefs: AppPreferences): PlayUrl =
+        withContext(dispatcherProvider.io) {
+            val context = CdnSelectionContext(
+                enabled = prefs.privacy.cdnOptimizationEnabled,
+                network = networkClassProvider(),
+                nowMs = clockMs(),
+            )
+            if (!context.enabled) return@withContext playUrl
+            val candidates = CdnCandidates.fromPlayUrl(playUrl)
+            if (candidates.isEmpty()) return@withContext playUrl
+            val cached = cdnProbeCache?.snapshot(context.nowMs).orEmpty()
+            val pendingProbes = startCdnProbe(candidates, cached, context)
+            val probeProvider: (suspend () -> List<CdnProbeRecord>)? = pendingProbes?.let { pending ->
+                {
+                    try {
+                        pending.awaitAll().flatten()
+                    } catch (cancellation: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        emptyList()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }
+            val ordered = awaitCdnSelection(
+                candidates = candidates,
+                cached = cached,
+                context = context,
+                probeProvider = probeProvider,
+                clockMs = clockMs,
+                selector = cdnSelector,
+            )
+            reorderPlayUrl(playUrl, ordered)
+        }
 
-    private fun launchCdnProbe(
+    /**
+     * 启动缺少缓存的线路探测，并返回当前调用需要等待的探测句柄。
+     *
+     * 探测在 [probeScope] 中独立运行，等待超时不会取消探测；完成后仍写入 [cdnProbeCache]。
+     */
+    private fun startCdnProbe(
         candidates: List<CdnCandidate>,
         cached: List<CdnProbeRecord>,
         context: CdnSelectionContext,
-    ) {
-        val runner = cdnProbeRunner ?: return
-        val scope = probeScope ?: return
-        val cache = cdnProbeCache ?: return
-        if (!CdnProbePolicy.shouldProbe(context)) return
-        val plan = synchronized(probingHosts) {
-            CdnProbePolicy.planProbes(candidates, cached, context)
-                .filter { candidate -> probingHosts.add(candidate.host) }
-        }
-        if (plan.isEmpty()) return
-        scope.launch {
-            try {
-                val records = try {
-                    runner(plan, context)
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Exception) {
-                    emptyList()
+    ): List<Deferred<List<CdnProbeRecord>>>? {
+        val runner = cdnProbeRunner ?: return null
+        val scope = probeScope ?: return null
+        val cache = cdnProbeCache ?: return null
+        if (!CdnProbePolicy.shouldProbe(context)) return null
+        val plan = CdnProbePolicy.planProbes(candidates, cached, context)
+        if (plan.isEmpty()) return null
+        val awaiting = ArrayList<Deferred<List<CdnProbeRecord>>>()
+        val newCandidates = ArrayList<CdnCandidate>()
+        val created = HashMap<String, CompletableDeferred<List<CdnProbeRecord>>>()
+        synchronized(inFlightProbes) {
+            for (candidate in plan) {
+                val existing = inFlightProbes[candidate.host]
+                if (existing != null && !existing.isCompleted && !existing.isCancelled) {
+                    if (awaiting.none { it === existing }) awaiting += existing
+                } else {
+                    val deferred = CompletableDeferred<List<CdnProbeRecord>>()
+                    inFlightProbes[candidate.host] = deferred
+                    newCandidates += candidate
+                    created[candidate.host] = deferred
+                    awaiting += deferred
                 }
-                records.forEach(cache::put)
-            } finally {
-                synchronized(probingHosts) { probingHosts.removeAll(plan.map { it.host }.toSet()) }
             }
         }
+        if (newCandidates.isNotEmpty()) {
+            val job = scope.launch {
+                try {
+                    val records = try {
+                        runner(newCandidates, context)
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    records.forEach(cache::put)
+                    created.values.forEach { it.complete(records) }
+                } catch (cancellation: CancellationException) {
+                    created.values.forEach { it.cancel(cancellation) }
+                    throw cancellation
+                } catch (throwable: Throwable) {
+                    created.values.forEach { it.completeExceptionally(throwable) }
+                    throw throwable
+                } finally {
+                    synchronized(inFlightProbes) {
+                        created.forEach { (host, deferred) ->
+                            if (inFlightProbes[host] === deferred) inFlightProbes.remove(host)
+                        }
+                    }
+                }
+            }
+            job.invokeOnCompletion { cause ->
+                if (created.values.all { it.isCompleted }) return@invokeOnCompletion
+                val cancellation = cause ?: CancellationException("CDN 探测未启动")
+                created.forEach { (host, deferred) ->
+                    deferred.completeExceptionally(cancellation)
+                    synchronized(inFlightProbes) {
+                        if (inFlightProbes[host] === deferred) inFlightProbes.remove(host)
+                    }
+                }
+            }
+        }
+        return awaiting
     }
 
     private fun reorderPlayUrl(playUrl: PlayUrl, ordered: List<CdnCandidate>): PlayUrl {

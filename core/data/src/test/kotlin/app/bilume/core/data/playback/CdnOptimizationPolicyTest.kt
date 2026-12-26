@@ -20,6 +20,7 @@ import app.bilume.core.player.OfflinePlaybackSource
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlaybackRequest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -245,5 +246,79 @@ class CdnOptimizationPolicyTest {
         assertTrue(xml.contains("https://primary.example/v.m4s?sign=1"))
         assertFalse(xml.contains("fast.example"))
         assertFalse(xml.contains("https://primary.example/a.m4s?sign=3") && xml.contains("fast.example"))
+    }
+
+    @Test
+    fun `wifi cache miss waits for fast probe and reorders first play`() = runTest {
+        val cache = CdnProbeCache()
+        val repository = PlaybackRepository(
+            api = fakeApi(),
+            settingsRepository = FakeSettingsRepository(preferences(enabled = true)),
+            dispatcherProvider = testDispatchers(),
+            clockMs = { 1_000L },
+            networkClassProvider = { NetworkClass.Wifi },
+            cdnProbeRunner = { _, _ ->
+                delay(100L)
+                listOf(
+                    CdnProbeRecord(
+                        host = "fast.example",
+                        network = NetworkClass.Wifi,
+                        ok = true,
+                        latencyMs = 15L,
+                        bytesPerSec = 20_000_000L,
+                        measuredAtMs = 1_000L,
+                    ),
+                )
+            },
+            cdnProbeCache = cache,
+            probeScope = this,
+        )
+
+        val startedAt = testScheduler.currentTime
+        val playUrl = (repository.downloadPlayUrl("BV1", 1L, 80) as AppResult.Success).value
+
+        assertEquals(100L, testScheduler.currentTime - startedAt)
+        assertEquals("https://fast.example/v.m4s?sign=2", playUrl.dash!!.video.single().baseUrl)
+        advanceUntilIdle()
+        assertTrue(cache.snapshot(1_000L).any { it.host == "fast.example" })
+    }
+
+    @Test
+    fun `wifi cache miss falls back after 500ms and background probe still writes cache`() = runTest {
+        val cache = CdnProbeCache()
+        val repository = PlaybackRepository(
+            api = fakeApi(),
+            settingsRepository = FakeSettingsRepository(preferences(enabled = true)),
+            dispatcherProvider = testDispatchers(),
+            clockMs = { 1_000L },
+            networkClassProvider = { NetworkClass.Wifi },
+            cdnProbeRunner = { _, _ ->
+                delay(5_000L)
+                listOf(
+                    CdnProbeRecord(
+                        host = "fast.example",
+                        network = NetworkClass.Wifi,
+                        ok = true,
+                        latencyMs = 15L,
+                        bytesPerSec = 20_000_000L,
+                        measuredAtMs = 1_000L,
+                    ),
+                )
+            },
+            cdnProbeCache = cache,
+            probeScope = this,
+        )
+
+        val startedAt = testScheduler.currentTime
+        val playUrl = (repository.downloadPlayUrl("BV1", 1L, 80) as AppResult.Success).value
+        val elapsed = testScheduler.currentTime - startedAt
+
+        assertTrue("elapsed=$elapsed", elapsed in 450L..550L)
+        assertEquals("https://primary.example/v.m4s?sign=1", playUrl.dash!!.video.single().baseUrl)
+        assertTrue(cache.snapshot(1_000L).isEmpty())
+
+        advanceUntilIdle()
+
+        assertTrue(cache.snapshot(1_000L).any { it.host == "fast.example" && it.ok })
     }
 }

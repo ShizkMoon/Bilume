@@ -92,6 +92,22 @@ object CdnProbePolicy {
     fun shouldProbe(context: CdnSelectionContext): Boolean =
         shouldProbe(context.enabled, context.network)
 
+    /** 首帧等待进行中探测结果的上限；不改变探测自身 800ms 总预算。 */
+    const val DEFAULT_PROBE_WAIT_MS: Long = 500L
+
+    /**
+     * 是否需要等待探测结果再排序：启用优选、WiFi/Ethernet、存在候选，
+     * 且当前网络仍有缺少有效缓存的待探测线路。
+     */
+    fun shouldAwaitProbe(
+        candidates: List<CdnCandidate>,
+        cached: List<CdnProbeRecord>,
+        context: CdnSelectionContext,
+        config: CdnSelectionConfig = CdnSelectionConfig(),
+    ): Boolean = candidates.isNotEmpty() &&
+        shouldProbe(context) &&
+        planProbes(candidates, cached, context, config).isNotEmpty()
+
     /**
      * 规划本轮并发探测的备份候选：跳过 API 首选，跳过 TTL 内已有缓存的主机，按主机去重，最多 [config] 限制的条数。
      */
