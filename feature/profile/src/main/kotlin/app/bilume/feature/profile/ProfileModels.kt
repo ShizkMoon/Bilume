@@ -1,78 +1,94 @@
 package app.bilume.feature.profile
 
 import androidx.compose.runtime.Immutable
-import app.bilume.core.model.FavoriteFolder
-import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
 import app.bilume.core.model.UserSummary
 import app.bilume.core.model.WatchLaterItem
 import app.bilume.core.ui.UiMessage
 
-/** 登录后个人中心的三类本地内容。 */
-@Immutable
-enum class ProfileTab(val label: String) {
-    History("历史"),
-    Favorites("收藏"),
-    WatchLater("稍后再看"),
-}
+/** 货架最多展示的条目数；与 Bilby 的 `ShelfMaxCount` 一致。 */
+internal const val SHELF_MAX_COUNT = 10
 
-/** 当前账号区域状态；访客页不展示伪造的个人资料。 */
+/**
+ * 身份区所需账号资料。
+ *
+ * [following] 与 [coins] 为空时快捷胶囊只展示图标与标签，不显示占位数字。
+ */
+@Immutable
+data class ProfileSummary(
+    val user: UserSummary,
+    val following: Int? = null,
+    val coins: Double? = null,
+)
+
+/**
+ * 单个货架概览状态。
+ *
+ * [loading] 为 true 且 [items] 为空时展示骨架；[error] 非空时展示行内错误与重试，即使已有旧
+ * [items] 也以错误态为准；[items] 为空时展示空态文案。
+ */
+@Immutable
+data class ProfilePreviewState<T>(
+    val loading: Boolean = true,
+    val error: UiMessage? = null,
+    val items: List<T> = emptyList(),
+)
+
+/** 当前账号区域状态；访客不展示伪造的个人资料。 */
 @Immutable
 sealed interface ProfileAccount {
-    /** 启动恢复登录态或读取账号信息中。 */
     data object Loading : ProfileAccount
-
-    /** 未登录；展示访客账号卡、快捷服务入口与登录入口。 */
     data object Guest : ProfileAccount
-
-    /** 已登录；账号摘要先来自会话，[profile] 由资料接口补齐。 */
     data class LoggedIn(
         val mid: Long,
         val uname: String,
         val avatarUrl: String? = null,
-        val profile: UserSummary? = null,
+        val profile: ProfileSummary? = null,
         val isLoadingProfile: Boolean = false,
         val profileError: UiMessage? = null,
     ) : ProfileAccount
 }
 
 /**
- * 单个内容列表的分页与刷新状态。
+ * 收藏夹货架条目。
  *
- * [items] 为空且 [isLoading] 为 true 时展示列表骨架；[error] 非空且 [items] 非空时在列表顶部
- * 展示可重试提示并保留已缓存数据。
+ * core:model 的 [app.bilume.core.model.FavoriteFolder] 暂无封面与公开性字段，仓库映射时使用
+ * 空封面（展示文件夹图标）与公开默认值。
  */
 @Immutable
-data class ProfileContentState<T>(
-    val items: List<T> = emptyList(),
-    val isLoading: Boolean = false,
-    val isRefreshing: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val hasMore: Boolean = false,
-    val error: UiMessage? = null,
-    val isOffline: Boolean = false,
+data class ProfileFavoriteFolder(
+    val mediaId: String,
+    val title: String,
+    val count: Int = 0,
+    val coverUrl: String = "",
+    val isPublic: Boolean = true,
 )
 
-/** 收藏标签页：收藏夹列表与进入文件夹后的条目列表。 */
+/** 离线货架条目：一行是一个已完成的缓存分 P。 */
 @Immutable
-data class ProfileFavoritesState(
-    val folders: ProfileContentState<FavoriteFolder> = ProfileContentState(),
-    val selectedFolder: FavoriteFolder? = null,
-    val items: ProfileContentState<FavoriteItem> = ProfileContentState(),
+data class ProfileOfflineItem(
+    val id: String,
+    val bvid: String,
+    val cid: Long,
+    val page: Int,
+    val title: String,
+    val coverUrl: String,
+    val upName: String,
+    val pageTitle: String,
+    val durationMs: Long,
+    val downloadedBytes: Long,
+    val createdAtMs: Long,
 )
 
 /** 个人中心整页状态。 */
 @Immutable
 data class ProfileUiState(
     val account: ProfileAccount = ProfileAccount.Loading,
-    val selectedTab: ProfileTab = ProfileTab.History,
-    val history: ProfileContentState<HistoryItem> = ProfileContentState(),
-    val favorites: ProfileFavoritesState = ProfileFavoritesState(),
-    val watchLater: ProfileContentState<WatchLaterItem> = ProfileContentState(),
-    val showLogoutDialog: Boolean = false,
-    val isLoggingOut: Boolean = false,
-    val showClearHistoryDialog: Boolean = false,
-    val isClearingHistory: Boolean = false,
+    val history: ProfilePreviewState<HistoryItem> = ProfilePreviewState(),
+    val toView: ProfilePreviewState<WatchLaterItem> = ProfilePreviewState(),
+    val favFolders: ProfilePreviewState<ProfileFavoriteFolder> = ProfilePreviewState(),
+    val offline: List<ProfileOfflineItem> = emptyList(),
+    val offlineUsedBytes: Long = 0L,
 )
 
 /** 列表条目打开视频页所需的目标信息。 */
@@ -90,13 +106,6 @@ internal fun HistoryItem.toVideoTarget(): ProfileVideoTarget = ProfileVideoTarge
     page = 1,
 )
 
-/** 收藏条目只携带 bvid，由视频详情按第一个分集加载。 */
-internal fun FavoriteItem.toVideoTarget(): ProfileVideoTarget = ProfileVideoTarget(
-    bvid = bvid,
-    cid = null,
-    page = 1,
-)
-
 /** 稍后再看条目只携带 bvid，由视频详情按第一个分集加载。 */
 internal fun WatchLaterItem.toVideoTarget(): ProfileVideoTarget = ProfileVideoTarget(
     bvid = bvid,
@@ -104,18 +113,9 @@ internal fun WatchLaterItem.toVideoTarget(): ProfileVideoTarget = ProfileVideoTa
     page = 1,
 )
 
-/** 收藏夹内有选中夹时系统返回先回到收藏夹列表。 */
-internal fun shouldHandleFavoriteFolderBack(selectedFolder: FavoriteFolder?): Boolean =
-    selectedFolder != null
-
-/** 可撤销操作；撤销时由 ViewModel 重新执行对应的服务端与本地写入。 */
-sealed interface ProfileUndo {
-    data class WatchLater(val item: WatchLaterItem) : ProfileUndo
-}
-
-/** 一次性提示；页面只负责展示 snackbar，并在用户点“撤销”时回传 [ProfileUndo]。 */
-sealed interface ProfileEffect {
-    data class Message(val text: String) : ProfileEffect
-
-    data class UndoableMessage(val text: String, val undo: ProfileUndo) : ProfileEffect
-}
+/** 离线条目携带 bvid、cid 与分 P 序号，直接打开对应分集。 */
+internal fun ProfileOfflineItem.toVideoTarget(): ProfileVideoTarget = ProfileVideoTarget(
+    bvid = bvid,
+    cid = cid.takeIf { it > 0L },
+    page = page.coerceAtLeast(1),
+)

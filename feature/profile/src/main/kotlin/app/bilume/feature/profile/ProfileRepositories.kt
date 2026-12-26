@@ -1,77 +1,73 @@
 package app.bilume.feature.profile
 
-import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
-import app.bilume.core.data.action.ActionRepository
 import app.bilume.core.data.library.LibraryRepository
 import app.bilume.core.data.user.UserRepository
 import app.bilume.core.model.FavoriteFolder
-import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
-import app.bilume.core.model.UserSummary
 import app.bilume.core.model.WatchLaterItem
+import app.bilume.core.offline.DownloadStatus
+import app.bilume.core.offline.OfflineDownloads
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /** 个人中心对用户资料接口的最小依赖；测试用 fake 替换。 */
 internal interface ProfileUserRepository {
-    suspend fun profile(mid: Long): AppResult<UserSummary>
+    suspend fun profile(mid: Long): AppResult<ProfileSummary>
 }
 
-/** 个人中心对历史、收藏、稍后再看与本地缓存的最小依赖；测试用 fake 替换。 */
+/** 个人中心对历史、收藏夹、稍后再看三个货架的最小依赖；测试用 fake 替换。 */
 internal interface ProfileLibraryRepository {
     fun observeHistory(limit: Int): Flow<List<HistoryItem>>
 
-    suspend fun historyPage(limit: Int, offset: Int): List<HistoryItem>
-
     suspend fun syncHistory(): AppResult<List<HistoryItem>>
-
-    suspend fun deleteHistory(bvid: String): AppResult<Unit>
-
-    suspend fun clearHistory(): AppResult<Unit>
 
     fun observeFavoriteFolders(limit: Int): Flow<List<FavoriteFolder>>
 
     suspend fun syncFavoriteFolders(mid: Long): AppResult<List<FavoriteFolder>>
 
-    fun observeFavoriteItems(mediaId: String, limit: Int, offset: Int): Flow<List<FavoriteItem>>
-
-    suspend fun favoriteItemsPage(mediaId: String, limit: Int, offset: Int): List<FavoriteItem>
-
-    suspend fun syncFavoriteItems(mediaId: String): AppResult<List<FavoriteItem>>
-
-    suspend fun unfavorite(item: FavoriteItem): AppResult<Unit>
-
     fun observeWatchLater(limit: Int): Flow<List<WatchLaterItem>>
 
     suspend fun syncWatchLater(): AppResult<List<WatchLaterItem>>
+}
 
-    suspend fun removeWatchLater(bvid: String): AppResult<Unit>
+/** 离线货架数据源；未注入时货架展示空态。 */
+internal interface ProfileOfflineRepository {
+    val items: Flow<List<ProfileOfflineItem>>
 
-    suspend fun addWatchLater(item: WatchLaterItem): AppResult<Unit>
-
-    suspend fun clearUserCaches(): AppResult<Unit>
+    suspend fun usedBytes(): Long
 }
 
 internal class CoreProfileUserRepository(
     private val delegate: UserRepository,
 ) : ProfileUserRepository {
-    override suspend fun profile(mid: Long): AppResult<UserSummary> = delegate.profile(mid)
+    /**
+     * 资料与关注数都来自用户空间接口：委托 `space(mid, 1)` 一次请求取回，
+     * 避免分别调用 `profile` 与 `space` 造成重复网络访问。
+     *
+     * 硬币余额当前 core:network 没有对应端点，保持 null，由界面隐藏数值。
+     */
+    override suspend fun profile(mid: Long): AppResult<ProfileSummary> =
+        when (val result = delegate.space(mid = mid, page = 1)) {
+            is AppResult.Success -> AppResult.Success(
+                ProfileSummary(
+                    user = result.value.user,
+                    following = result.value.followingCount,
+                    coins = null,
+                ),
+            )
+
+            is AppResult.Failure -> AppResult.Failure(result.error)
+        }
 }
 
 internal class CoreProfileLibraryRepository(
     private val library: LibraryRepository,
-    private val action: ActionRepository,
 ) : ProfileLibraryRepository {
-    override fun observeHistory(limit: Int): Flow<List<HistoryItem>> = library.observeHistory(limit)
-
-    override suspend fun historyPage(limit: Int, offset: Int): List<HistoryItem> =
-        library.historyPage(limit = limit, offset = offset)
+    override fun observeHistory(limit: Int): Flow<List<HistoryItem>> =
+        library.observeHistory(limit)
 
     override suspend fun syncHistory(): AppResult<List<HistoryItem>> = library.syncHistory()
-
-    override suspend fun deleteHistory(bvid: String): AppResult<Unit> = library.deleteHistory(bvid)
-
-    override suspend fun clearHistory(): AppResult<Unit> = library.clearHistory()
 
     override fun observeFavoriteFolders(limit: Int): Flow<List<FavoriteFolder>> =
         library.observeFavoriteFolders(limit)
@@ -79,53 +75,44 @@ internal class CoreProfileLibraryRepository(
     override suspend fun syncFavoriteFolders(mid: Long): AppResult<List<FavoriteFolder>> =
         library.syncFavoriteFolders(mid)
 
-    override fun observeFavoriteItems(
-        mediaId: String,
-        limit: Int,
-        offset: Int,
-    ): Flow<List<FavoriteItem>> = library.observeFavoriteItems(mediaId, limit, offset)
-
-    override suspend fun favoriteItemsPage(
-        mediaId: String,
-        limit: Int,
-        offset: Int,
-    ): List<FavoriteItem> = library.favoriteItemsPage(mediaId, limit, offset)
-
-    override suspend fun syncFavoriteItems(mediaId: String): AppResult<List<FavoriteItem>> =
-        library.syncFavoriteItems(mediaId)
-
-    /**
-     * 通过 [ActionRepository] 的收藏开关取消收藏；收藏夹同步沿用其失效事件语义。
-     * 在途去重返回的仍是已收藏状态时按失败处理，避免界面误以为已取消。
-     */
-    override suspend fun unfavorite(item: FavoriteItem): AppResult<Unit> =
-        when (
-            val result = action.toggleFavorite(
-                bvid = item.bvid,
-                aid = 0L,
-                currentFavorited = true,
-                folderId = item.mediaId.toLongOrNull(),
-            )
-        ) {
-            is AppResult.Success -> if (result.value.favorited) {
-                AppResult.Failure(AppError.Unknown(IllegalStateException("取消收藏未生效")))
-            } else {
-                AppResult.Success(Unit)
-            }
-
-            is AppResult.Failure -> AppResult.Failure(result.error)
-        }
-
     override fun observeWatchLater(limit: Int): Flow<List<WatchLaterItem>> =
         library.observeWatchLater(limit)
 
-    override suspend fun syncWatchLater(): AppResult<List<WatchLaterItem>> = library.syncWatchLater()
-
-    override suspend fun removeWatchLater(bvid: String): AppResult<Unit> =
-        library.removeWatchLater(bvid)
-
-    override suspend fun addWatchLater(item: WatchLaterItem): AppResult<Unit> =
-        library.addWatchLater(item)
-
-    override suspend fun clearUserCaches(): AppResult<Unit> = library.clearUserCaches()
+    override suspend fun syncWatchLater(): AppResult<List<WatchLaterItem>> =
+        library.syncWatchLater()
 }
+
+internal class CoreProfileOfflineRepository(
+    private val downloads: OfflineDownloads,
+) : ProfileOfflineRepository {
+    override val items: Flow<List<ProfileOfflineItem>> = downloads.state.map { state ->
+        state.records
+            .filter { it.status == DownloadStatus.Completed }
+            .map { record ->
+                ProfileOfflineItem(
+                    id = record.id,
+                    bvid = record.bvid,
+                    cid = record.cid,
+                    page = record.page,
+                    title = record.title,
+                    coverUrl = record.coverUrl,
+                    upName = record.upName,
+                    pageTitle = record.pageTitle,
+                    durationMs = record.durationMs,
+                    downloadedBytes = record.downloadedBytes.takeIf { it > 0L } ?: record.totalBytes,
+                    createdAtMs = record.createdAtMs,
+                )
+            }
+    }
+
+    override suspend fun usedBytes(): Long = downloads.usageBytes()
+}
+
+internal fun FavoriteFolder.toProfileFavoriteFolder(): ProfileFavoriteFolder =
+    ProfileFavoriteFolder(
+        mediaId = mediaId,
+        title = title,
+        count = count,
+        coverUrl = "",
+        isPublic = true,
+    )

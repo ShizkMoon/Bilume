@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
  * Bilume icon set: hand-picked Material Symbols Rounded style vectors drawn inline with
  * [ImageVector.Builder].
  *
- * The set contains 51 icons (limit: 60), is drawn on a 24x24 viewport with round caps and joins,
+ * The set contains 56 icons (limit: 60), is drawn on a 24x24 viewport with round caps and joins,
  * and keeps the app free of `material-icons-extended`. Icons are tinted by [BilumeIcon].
  *
  * Navigation mapping: [Home], [OndemandVideo], [Explore] (动态), [Chat] (消息), [Person] (我的).
@@ -689,6 +689,66 @@ object BilumeIcons {
         }
     }
 
+    val PeopleAlt: ImageVector by lazy {
+        icon("PeopleAlt") {
+            circle(9f, 8f, 3f)
+            moveTo(3.5f, 19f)
+            curveTo(3.5f, 15f, 6f, 13f, 9f, 13f)
+            curveTo(12f, 13f, 14.5f, 15f, 14.5f, 19f)
+            moveTo(15f, 6f)
+            curveTo(16.8f, 6f, 18f, 7.4f, 18f, 9f)
+            curveTo(18f, 10.6f, 16.8f, 12f, 15f, 12f)
+            moveTo(17f, 14f)
+            curveTo(19.5f, 14.5f, 20.5f, 16.5f, 20.5f, 19f)
+        }
+    }
+
+    val Mail: ImageVector by lazy {
+        icon("Mail") {
+            moveTo(4f, 6f)
+            lineTo(20f, 6f)
+            lineTo(20f, 18f)
+            lineTo(4f, 18f)
+            close()
+            moveTo(4f, 7f)
+            lineTo(12f, 13f)
+            lineTo(20f, 7f)
+        }
+    }
+
+    val Folder: ImageVector by lazy {
+        icon("Folder") {
+            moveTo(3f, 7f)
+            lineTo(10f, 7f)
+            lineTo(12f, 9f)
+            lineTo(21f, 9f)
+            lineTo(21f, 19f)
+            lineTo(3f, 19f)
+            close()
+        }
+    }
+
+    val ContentCopy: ImageVector by lazy {
+        icon("ContentCopy") {
+            moveTo(9f, 9f)
+            lineTo(19f, 9f)
+            lineTo(19f, 19f)
+            lineTo(9f, 19f)
+            close()
+            moveTo(5f, 15f)
+            lineTo(5f, 5f)
+            lineTo(15f, 5f)
+        }
+    }
+
+    val MoreHoriz: ImageVector by lazy {
+        icon("MoreHoriz") {
+            circle(5f, 12f, 1.2f)
+            circle(12f, 12f, 1.2f)
+            circle(19f, 12f, 1.2f)
+        }
+    }
+
     internal val all: List<ImageVector> by lazy {
         listOf(
             Home, OndemandVideo, Explore, Chat, Person,
@@ -699,6 +759,7 @@ object BilumeIcons {
             Bookmark, History, AccountCircle, Edit, Info, Warning, WifiOff, ExpandMore,
             ChevronRight, Lock, Visibility, Menu, Tune, FilterList, Sort, PictureInPicture,
             PlaylistPlay, Inbox, MusicNote,
+            PeopleAlt, Mail, Folder, ContentCopy, MoreHoriz,
         )
     }
 }

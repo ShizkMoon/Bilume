@@ -38,6 +38,17 @@ object BilumeFixedColors {
      */
     val DurationBadgeScrim: Color = Color(0x99000000)
 
+    /**
+     * Media scrim behind badges, carousel gradients, and progress tracks, 55% black (`#8C000000`).
+     *
+     * Same value as [PlayerScrim], exposed under the Bilby media token name so shelf cards and
+     * overlays read as media surfaces rather than player chrome.
+     */
+    val ScrimOnMedia: Color = Color(0x8C000000)
+
+    /** Foreground text and icons drawn on top of media covers, always pure white. */
+    val OnMedia: Color = Color.White
+
     /** QR code quiet zone and module background; always white regardless of theme. */
     val QrBackground: Color = Color.White
 

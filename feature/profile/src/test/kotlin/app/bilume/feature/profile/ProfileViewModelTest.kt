@@ -1,18 +1,15 @@
 package app.bilume.feature.profile
 
 import app.bilume.core.auth.AuthState
-import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.model.FavoriteFolder
-import app.bilume.core.model.FavoriteItem
 import app.bilume.core.model.HistoryItem
 import app.bilume.core.model.UserSummary
 import app.bilume.core.model.WatchLaterItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -50,750 +47,519 @@ class ProfileViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(): ProfileViewModel =
-        ProfileViewModel(auth, user, library)
-
     private fun createLoggedIn(
         summary: UserSummary = sampleUser(),
+        profile: ProfileSummary = ProfileSummary(summary, following = 128, coins = null),
+        offline: ProfileOfflineRepository? = null,
         configureLibrary: FakeProfileLibraryRepository.() -> Unit = {},
     ): ProfileViewModel {
         auth = FakeProfileAuthRepository(
             initialState = AuthState.LoggedIn(summary.mid, summary.name, summary.avatarUrl),
             events = events,
         )
-        user = FakeProfileUserRepository().apply { profileResult = AppResult.Success(summary) }
+        user = FakeProfileUserRepository().apply { profileResult = AppResult.Success(profile) }
         library = FakeProfileLibraryRepository(events).apply(configureLibrary)
-        return createViewModel()
+        return ProfileViewModel(auth, user, library, offline)
     }
-
-    private suspend fun ProfileViewModel.nextEffect(): ProfileEffect = effects.first()
 
     // ---- 访客与登录恢复 ----
 
     @Test
-    fun guestPageHasNoFakeDataAndDoesNotRequestUserData() = runTest(dispatcher) {
+    fun guestPageDoesNotRequestUserData() = runTest(dispatcher) {
         auth = FakeProfileAuthRepository(AuthState.Guest, events)
         user = FakeProfileUserRepository()
         library = FakeProfileLibraryRepository(events)
-        val vm = createViewModel()
+
+        val viewModel = ProfileViewModel(auth, user, library)
         advanceUntilIdle()
 
-        val state = vm.uiState.value
+        val state = viewModel.uiState.value
         assertIs<ProfileAccount.Guest>(state.account)
+        assertFalse(state.history.loading)
+        assertFalse(state.toView.loading)
+        assertFalse(state.favFolders.loading)
         assertTrue(state.history.items.isEmpty())
-        assertTrue(state.favorites.folders.items.isEmpty())
-        assertTrue(state.watchLater.items.isEmpty())
+        assertTrue(state.toView.items.isEmpty())
+        assertTrue(state.favFolders.items.isEmpty())
         assertTrue(user.profileCalls.isEmpty())
         assertTrue(library.calls.isEmpty())
         assertEquals(0, auth.restoreCalls)
     }
 
     @Test
-    fun unknownSessionStartsLoadingThenRestoresToGuestOnFailure() = runTest(dispatcher) {
-        auth = FakeProfileAuthRepository(AuthState.Unknown, events)
-        auth.restoreError = IllegalStateException("no session")
+    fun unknownSessionRestoresToGuestOnFailure() = runTest(dispatcher) {
+        auth = FakeProfileAuthRepository(AuthState.Unknown, events).apply {
+            restoreError = IllegalStateException("restore failed")
+        }
         user = FakeProfileUserRepository()
         library = FakeProfileLibraryRepository(events)
-        val vm = createViewModel()
 
-        assertEquals(ProfileAccount.Loading, vm.uiState.value.account)
+        val viewModel = ProfileViewModel(auth, user, library)
+        runCurrent()
+        assertEquals(1, auth.restoreCalls)
+
         advanceUntilIdle()
 
-        assertEquals(ProfileAccount.Guest, vm.uiState.value.account)
-        assertEquals(1, auth.restoreCalls)
+        assertIs<ProfileAccount.Guest>(viewModel.uiState.value.account)
         assertTrue(user.profileCalls.isEmpty())
     }
 
     @Test
-    fun unknownSessionRestoresToLoggedInAndLoadsProfileAndHistory() = runTest(dispatcher) {
-        val summary = sampleUser(mid = 42L, name = "已登录用户")
-        val item = historyItem("BV1")
-        auth = FakeProfileAuthRepository(AuthState.Unknown, events)
-        auth.restoreAction = {
-            auth.emit(AuthState.LoggedIn(summary.mid, summary.name, "https://example.com/a.jpg"))
+    fun unknownSessionRestoresToLoggedInAndLoadsEverything() = runTest(dispatcher) {
+        val summary = sampleUser()
+        auth = FakeProfileAuthRepository(AuthState.Unknown, events).apply {
+            restoreAction = { state.value = AuthState.LoggedIn(summary.mid, summary.name, summary.avatarUrl) }
         }
-        user = FakeProfileUserRepository().apply { profileResult = AppResult.Success(summary) }
-        library = FakeProfileLibraryRepository(events).apply { historyFlow.value = listOf(item) }
-        val vm = createViewModel()
+        user = FakeProfileUserRepository().apply {
+            profileResult = AppResult.Success(ProfileSummary(summary, following = 12))
+        }
+        library = FakeProfileLibraryRepository(events)
+
+        val viewModel = ProfileViewModel(auth, user, library)
         advanceUntilIdle()
 
-        val state = vm.uiState.value
-        val account = assertIs<ProfileAccount.LoggedIn>(state.account)
+        val account = assertIs<ProfileAccount.LoggedIn>(viewModel.uiState.value.account)
         assertEquals(summary.mid, account.mid)
-        assertEquals(summary.name, account.uname)
-        assertEquals(summary, account.profile)
-        assertFalse(account.isLoadingProfile)
-        assertNull(account.profileError)
-        assertEquals(listOf(42L), user.profileCalls)
-        assertEquals(listOf(item), state.history.items)
-        assertTrue(events.contains("restore"))
-        assertTrue(events.contains("syncHistory"))
-        assertEquals(1, auth.restoreCalls)
+        assertEquals(12, account.profile?.following)
+        assertEquals(listOf(summary.mid), user.profileCalls)
+        assertEquals(
+            listOf("syncHistory", "syncWatchLater", "syncFavoriteFolders:${summary.mid}"),
+            library.calls,
+        )
     }
 
-    // ---- 资料加载 ----
+    // ---- 身份区 ----
 
     @Test
-    fun profileShowsLoadingUntilRequestCompletes() = runTest(dispatcher) {
-        val summary = sampleUser()
+    fun profileShowsLoadingUntilRequestCompletesWithoutBlockingShelves() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
-        val vm = createLoggedIn(summary) {
-            syncHistoryResult = AppResult.Success(emptyList())
-        }
+        val viewModel = createLoggedIn(configureLibrary = {
+            historyFlow.value = listOf(sampleHistory("BV1"))
+        })
         user.profileGate = gate
+
         runCurrent()
 
-        val loading = assertIs<ProfileAccount.LoggedIn>(vm.uiState.value.account)
-        assertTrue(loading.isLoadingProfile)
-        assertNull(loading.profile)
+        val loadingAccount = assertIs<ProfileAccount.LoggedIn>(viewModel.uiState.value.account)
+        assertTrue(loadingAccount.isLoadingProfile)
+        assertNull(loadingAccount.profile)
+        // 身份资料未返回时，历史货架已完成同步并展示数据。
+        val history = viewModel.uiState.value.history
+        assertFalse(history.loading)
+        assertNull(history.error)
+        assertEquals(listOf("BV1"), history.items.map { it.bvid })
 
         gate.complete(Unit)
         advanceUntilIdle()
-        val loaded = assertIs<ProfileAccount.LoggedIn>(vm.uiState.value.account)
+
+        val loaded = assertIs<ProfileAccount.LoggedIn>(viewModel.uiState.value.account)
         assertFalse(loaded.isLoadingProfile)
-        assertEquals(summary, loaded.profile)
-        assertEquals(listOf(summary.mid), user.profileCalls)
+        assertEquals(128, loaded.profile?.following)
+        assertNull(loaded.profileError)
     }
 
     @Test
     fun profileFailureShowsErrorAndRetryReloads() = runTest(dispatcher) {
         val summary = sampleUser()
-        auth = FakeProfileAuthRepository(AuthState.LoggedIn(summary.mid, summary.name), events)
-        user = FakeProfileUserRepository().apply {
-            profileResult = AppResult.Failure(AppError.NetworkUnavailable)
-        }
-        library = FakeProfileLibraryRepository(events).apply {
-            syncHistoryResult = AppResult.Success(emptyList())
-        }
-        val vm = createViewModel()
+        val viewModel = createLoggedIn(summary = summary)
+        user.profileError = IllegalStateException("profile boom")
         advanceUntilIdle()
 
-        val failed = assertIs<ProfileAccount.LoggedIn>(vm.uiState.value.account)
-        assertNull(failed.profile)
+        val failed = assertIs<ProfileAccount.LoggedIn>(viewModel.uiState.value.account)
         assertFalse(failed.isLoadingProfile)
-        assertNotNull(failed.profileError)
+        assertNull(failed.profile)
+        val error = assertNotNull(failed.profileError)
+        assertTrue(error.description.isNotBlank())
 
-        user.profileResult = AppResult.Success(summary)
-        vm.onRetryProfile()
+        user.profileError = null
+        user.profileResult = AppResult.Success(ProfileSummary(summary, following = 7))
+        viewModel.onRetryProfile()
         advanceUntilIdle()
 
-        val retried = assertIs<ProfileAccount.LoggedIn>(vm.uiState.value.account)
-        assertEquals(summary, retried.profile)
+        val retried = assertIs<ProfileAccount.LoggedIn>(viewModel.uiState.value.account)
         assertNull(retried.profileError)
-        assertFalse(retried.isLoadingProfile)
+        assertEquals(7, retried.profile?.following)
         assertEquals(2, user.profileCalls.size)
     }
 
-    // ---- 历史 ----
+    // ---- 货架独立加载与重试 ----
 
     @Test
-    fun historyShowsEmptyStateAfterSuccessfulSync() = runTest(dispatcher) {
-        val vm = createLoggedIn { syncHistoryResult = AppResult.Success(emptyList()) }
+    fun shelvesLoadIndependentlyAndOneFailureDoesNotBlockOthers() = runTest(dispatcher) {
+        val viewModel = createLoggedIn(configureLibrary = {
+            historyFlow.value = listOf(sampleHistory("BV1"))
+            foldersFlow.value = listOf(FavoriteFolder(mediaId = "9", title = "默认收藏夹", count = 3))
+            syncWatchLaterResult = AppResult.Failure(AppError.Http(500))
+        })
         advanceUntilIdle()
 
-        val history = vm.uiState.value.history
-        assertTrue(history.items.isEmpty())
-        assertFalse(history.isLoading)
-        assertFalse(history.isRefreshing)
-        assertFalse(history.isLoadingMore)
-        assertNull(history.error)
-        assertFalse(history.isOffline)
+        val state = viewModel.uiState.value
+        assertFalse(state.history.loading)
+        assertNull(state.history.error)
+        assertEquals(listOf("BV1"), state.history.items.map { it.bvid })
+        assertFalse(state.favFolders.loading)
+        assertNull(state.favFolders.error)
+        assertEquals(listOf("9"), state.favFolders.items.map { it.mediaId })
+        assertEquals(3, state.favFolders.items.single().count)
+
+        assertFalse(state.toView.loading)
+        assertNotNull(state.toView.error)
+        assertTrue(state.toView.items.isEmpty())
+
+        library.syncWatchLaterResult = AppResult.Success(listOf(sampleWatchLater("BV2")))
+        viewModel.onRetryWatchLater()
+        advanceUntilIdle()
+
+        val retried = viewModel.uiState.value.toView
+        assertFalse(retried.loading)
+        assertNull(retried.error)
+        assertEquals(listOf("BV2"), retried.items.map { it.bvid })
     }
 
     @Test
-    fun historyDeleteFailureKeepsItemAndSuccessRemovesIt() = runTest(dispatcher) {
-        val first = historyItem("BV1")
-        val second = historyItem("BV2")
-        val vm = createLoggedIn { historyFlow.value = listOf(first, second) }
-        advanceUntilIdle()
-        assertEquals(listOf(first, second), vm.uiState.value.history.items)
-
-        library.deleteHistoryResult = AppResult.Failure(AppError.NetworkUnavailable)
-        vm.onHistoryDelete(first)
+    fun syncFailureKeepsCachedItemsAndShowsErrorUntilRetry() = runTest(dispatcher) {
+        val viewModel = createLoggedIn(configureLibrary = {
+            historyFlow.value = listOf(sampleHistory("BV1"), sampleHistory("BV2"))
+            syncHistoryResult = AppResult.Failure(AppError.Http(500))
+        })
         advanceUntilIdle()
 
-        assertEquals(listOf(first, second), vm.uiState.value.history.items)
-        val failure = assertIs<ProfileEffect.Message>(vm.nextEffect())
-        assertTrue(failure.text.contains("删除失败"))
-
-        library.deleteHistoryResult = AppResult.Success(Unit)
-        vm.onHistoryDelete(first)
-        advanceUntilIdle()
-
-        assertEquals(listOf(second), vm.uiState.value.history.items)
-        val success = assertIs<ProfileEffect.Message>(vm.nextEffect())
-        assertEquals("已删除", success.text)
-        assertTrue(library.calls.contains("deleteHistory:BV1"))
-    }
-
-    @Test
-    fun historyClearNeedsConfirmationAndFailureKeepsItems() = runTest(dispatcher) {
-        val first = historyItem("BV1")
-        val second = historyItem("BV2")
-        val vm = createLoggedIn { historyFlow.value = listOf(first, second) }
-        advanceUntilIdle()
-
-        vm.onRequestClearHistory()
-        assertTrue(vm.uiState.value.showClearHistoryDialog)
-        vm.onDismissClearHistoryDialog()
-        assertFalse(vm.uiState.value.showClearHistoryDialog)
-
-        library.clearHistoryResult = AppResult.Failure(AppError.NetworkUnavailable)
-        vm.onRequestClearHistory()
-        vm.onConfirmClearHistory()
-        advanceUntilIdle()
-        assertFalse(vm.uiState.value.showClearHistoryDialog)
-        assertFalse(vm.uiState.value.isClearingHistory)
-        assertEquals(listOf(first, second), vm.uiState.value.history.items)
-        val failure = assertIs<ProfileEffect.Message>(vm.nextEffect())
-        assertTrue(failure.text.contains("清空失败"))
-
-        library.clearHistoryResult = AppResult.Success(Unit)
-        vm.onRequestClearHistory()
-        vm.onConfirmClearHistory()
-        advanceUntilIdle()
-        assertFalse(vm.uiState.value.showClearHistoryDialog)
-        assertTrue(vm.uiState.value.history.items.isEmpty())
-        val success = assertIs<ProfileEffect.Message>(vm.nextEffect())
-        assertEquals("已清空历史", success.text)
-        assertTrue(library.calls.contains("clearHistory"))
-    }
-
-    @Test
-    fun historyPaginationLoadsNextPageUntilExhausted() = runTest(dispatcher) {
-        val items = (1..25).map { historyItem("BV$it") }
-        val vm = createLoggedIn { historyFlow.value = items }
-        advanceUntilIdle()
-
-        val firstPage = vm.uiState.value.history
-        assertEquals(20, firstPage.items.size)
-        assertTrue(firstPage.hasMore)
-        assertFalse(firstPage.isLoadingMore)
-
-        vm.onLoadMoreHistory()
-        advanceUntilIdle()
-
-        val secondPage = vm.uiState.value.history
-        assertEquals(25, secondPage.items.size)
-        assertFalse(secondPage.hasMore)
-        assertFalse(secondPage.isLoadingMore)
-    }
-
-    @Test
-    fun historyOfflineSyncKeepsLocalItemsAndRetryClearsError() = runTest(dispatcher) {
-        val local = historyItem("BV1")
-        val vm = createLoggedIn {
-            historyFlow.value = listOf(local)
-            syncHistoryResult = AppResult.Failure(AppError.NetworkUnavailable)
-        }
-        advanceUntilIdle()
-
-        val offline = vm.uiState.value.history
-        assertEquals(listOf(local), offline.items)
-        assertFalse(offline.isLoading)
-        assertTrue(offline.isOffline)
-        assertNotNull(offline.error)
-
-        library.syncHistoryResult = null
-        vm.onRetry()
-        advanceUntilIdle()
-
-        val recovered = vm.uiState.value.history
-        assertEquals(listOf(local), recovered.items)
-        assertNull(recovered.error)
-        assertFalse(recovered.isOffline)
-    }
-
-    @Test
-    fun historyOfflineWithEmptyCacheShowsOfflineError() = runTest(dispatcher) {
-        val vm = createLoggedIn {
-            syncHistoryResult = AppResult.Failure(AppError.Timeout)
-        }
-        advanceUntilIdle()
-
-        val history = vm.uiState.value.history
-        assertTrue(history.items.isEmpty())
-        assertTrue(history.isOffline)
-        assertNotNull(history.error)
-        assertFalse(history.isLoading)
-    }
-
-    // ---- 收藏 ----
-
-    @Test
-    fun favoritesFoldersLoadAndRetryAfterFailure() = runTest(dispatcher) {
-        val folder = folder()
-        val vm = createLoggedIn {
-            syncFoldersResult = AppResult.Failure(AppError.NetworkUnavailable)
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.Favorites)
-        advanceUntilIdle()
-
-        val failed = vm.uiState.value.favorites.folders
-        assertTrue(failed.items.isEmpty())
+        val failed = viewModel.uiState.value.history
+        assertFalse(failed.loading)
         assertNotNull(failed.error)
-        assertTrue(failed.isOffline)
+        assertEquals(listOf("BV1", "BV2"), failed.items.map { it.bvid })
 
-        library.syncFoldersResult = AppResult.Success(listOf(folder))
-        vm.onRetry()
+        library.syncHistoryResult = AppResult.Success(listOf(sampleHistory("BV3")))
+        viewModel.onRetryHistory()
         advanceUntilIdle()
 
-        val loaded = vm.uiState.value.favorites.folders
-        assertEquals(listOf(folder), loaded.items)
-        assertNull(loaded.error)
-        assertFalse(loaded.isOffline)
-        assertTrue(library.calls.contains("syncFavoriteFolders:${sampleUser().mid}"))
+        val retried = viewModel.uiState.value.history
+        assertFalse(retried.loading)
+        assertNull(retried.error)
+        assertEquals(listOf("BV3"), retried.items.map { it.bvid })
     }
 
     @Test
-    fun favoriteFolderOpensItemsAndReturnsToFolders() = runTest(dispatcher) {
-        val folder = folder(mediaId = "88", title = "学习")
-        val first = favoriteItem(mediaId = "88", bvid = "BV1")
-        val second = favoriteItem(mediaId = "88", bvid = "BV2")
-        val vm = createLoggedIn {
-            foldersFlow.value = listOf(folder)
-            itemsFlow("88").value = listOf(first, second)
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.Favorites)
-        advanceUntilIdle()
-        assertEquals(listOf(folder), vm.uiState.value.favorites.folders.items)
-
-        vm.onFolderClick(folder)
+    fun historyFlowErrorShowsErrorAndRetryRestartsObserver() = runTest(dispatcher) {
+        val viewModel = createLoggedIn(configureLibrary = {
+            historyFlowError = IllegalStateException("db error")
+        })
         advanceUntilIdle()
 
-        val favorites = vm.uiState.value.favorites
-        assertEquals(folder, favorites.selectedFolder)
-        assertEquals(listOf(first, second), favorites.items.items)
-        assertFalse(favorites.items.isLoading)
-        assertNull(favorites.items.error)
-        assertTrue(library.calls.contains("syncFavoriteItems:88"))
+        val failed = viewModel.uiState.value.history
+        assertFalse(failed.loading)
+        assertNotNull(failed.error)
+        assertTrue(failed.items.isEmpty())
 
-        vm.onFolderBack()
-        advanceUntilIdle()
-        assertNull(vm.uiState.value.favorites.selectedFolder)
-        assertTrue(vm.uiState.value.favorites.items.items.isEmpty())
-        assertEquals(listOf(folder), vm.uiState.value.favorites.folders.items)
-    }
-
-    @Test
-    fun favoriteItemsPaginationLoadsNextPage() = runTest(dispatcher) {
-        val folder = folder(mediaId = "88")
-        val items = (1..25).map { favoriteItem(mediaId = "88", bvid = "BV$it") }
-        val vm = createLoggedIn {
-            foldersFlow.value = listOf(folder)
-            itemsFlow("88").value = items
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.Favorites)
-        advanceUntilIdle()
-        vm.onFolderClick(folder)
+        library.historyFlowError = null
+        library.historyFlow.value = listOf(sampleHistory("BV9"))
+        viewModel.onRetryHistory()
         advanceUntilIdle()
 
-        assertEquals(20, vm.uiState.value.favorites.items.items.size)
-        assertTrue(vm.uiState.value.favorites.items.hasMore)
-
-        vm.onLoadMoreFavoriteItems()
-        advanceUntilIdle()
-
-        val page = vm.uiState.value.favorites.items
-        assertEquals(25, page.items.size)
-        assertFalse(page.hasMore)
-        assertFalse(page.isLoadingMore)
-    }
-
-    @Test
-    fun favoriteItemsEmptyFolderHasNoError() = runTest(dispatcher) {
-        val folder = folder(mediaId = "88")
-        val vm = createLoggedIn { foldersFlow.value = listOf(folder) }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.Favorites)
-        advanceUntilIdle()
-        vm.onFolderClick(folder)
-        advanceUntilIdle()
-
-        val items = vm.uiState.value.favorites.items
-        assertTrue(items.items.isEmpty())
-        assertFalse(items.isLoading)
-        assertNull(items.error)
-        assertFalse(items.hasMore)
-    }
-
-    @Test
-    fun unfavoriteSuccessRemovesItemAndEmitsMessage() = runTest(dispatcher) {
-        val folder = folder(mediaId = "1")
-        val first = favoriteItem(mediaId = "1", bvid = "BV1")
-        val second = favoriteItem(mediaId = "1", bvid = "BV2")
-        val vm = createLoggedIn {
-            foldersFlow.value = listOf(folder)
-            itemsFlow("1").value = listOf(first, second)
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.Favorites)
-        advanceUntilIdle()
-        vm.onFolderClick(folder)
-        advanceUntilIdle()
-
-        vm.onFavoriteUnfavorite(first)
-        advanceUntilIdle()
-
-        assertEquals(listOf(second), vm.uiState.value.favorites.items.items)
-        val effect = assertIs<ProfileEffect.Message>(vm.nextEffect())
-        assertEquals("已取消收藏", effect.text)
-        assertTrue(library.calls.contains("unfavorite:1:BV1"))
-    }
-
-    @Test
-    fun unfavoriteFailureRestoresItemInOriginalPosition() = runTest(dispatcher) {
-        val folder = folder(mediaId = "1")
-        val first = favoriteItem(mediaId = "1", bvid = "BV1")
-        val second = favoriteItem(mediaId = "1", bvid = "BV2")
-        val vm = createLoggedIn {
-            foldersFlow.value = listOf(folder)
-            itemsFlow("1").value = listOf(first, second)
-            unfavoriteResult = AppResult.Failure(AppError.NetworkUnavailable)
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.Favorites)
-        advanceUntilIdle()
-        vm.onFolderClick(folder)
-        advanceUntilIdle()
-
-        vm.onFavoriteUnfavorite(first)
-        advanceUntilIdle()
-
-        assertEquals(listOf(first, second), vm.uiState.value.favorites.items.items)
-        val effect = assertIs<ProfileEffect.Message>(vm.nextEffect())
-        assertTrue(effect.text.contains("取消收藏失败"))
-    }
-
-    @Test
-    fun favoriteFolderSyncFailureKeepsErrorAndRetryReloads() = runTest(dispatcher) {
-        val folder = folder(mediaId = "7")
-        val item = favoriteItem(mediaId = "7", bvid = "BV7")
-        val vm = createLoggedIn {
-            foldersFlow.value = listOf(folder)
-            itemsFlow("7").value = listOf(item)
-            syncFavoriteItemsResult = AppResult.Failure(AppError.NetworkUnavailable)
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.Favorites)
-        advanceUntilIdle()
-        vm.onFolderClick(folder)
-        advanceUntilIdle()
-
-        val offline = vm.uiState.value.favorites.items
-        assertEquals(listOf(item), offline.items)
-        assertTrue(offline.isOffline)
-        assertNotNull(offline.error)
-
-        library.syncFavoriteItemsResult = null
-        vm.onRetry()
-        advanceUntilIdle()
-
-        val recovered = vm.uiState.value.favorites.items
+        val recovered = viewModel.uiState.value.history
+        assertFalse(recovered.loading)
         assertNull(recovered.error)
-        assertFalse(recovered.isOffline)
-        assertEquals(listOf(item), recovered.items)
+        assertEquals(listOf("BV9"), recovered.items.map { it.bvid })
     }
 
     @Test
-    fun favoriteFolderWithNonNumericMediaIdSyncsAndOpensItems() = runTest(dispatcher) {
-        val folder = folder(mediaId = "folder_abc-09", title = "字符串收藏夹")
-        val item = favoriteItem(mediaId = "folder_abc-09", bvid = "BV9")
-        val vm = createLoggedIn {
-            foldersFlow.value = listOf(folder)
-            itemsFlow("folder_abc-09").value = listOf(item)
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.Favorites)
-        advanceUntilIdle()
-        vm.onFolderClick(folder)
-        advanceUntilIdle()
+    fun shelfStaysLoadingWhileSyncGateIsPending() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val viewModel = createLoggedIn(configureLibrary = {
+            historySyncGate = gate
+        })
+        runCurrent()
 
-        val favorites = vm.uiState.value.favorites
-        assertEquals(folder, favorites.selectedFolder)
-        assertEquals(listOf(item), favorites.items.items)
-        assertNull(favorites.items.error)
-        assertTrue(library.calls.contains("syncFavoriteItems:folder_abc-09"))
-    }
+        assertTrue(viewModel.uiState.value.history.loading)
+        assertNull(viewModel.uiState.value.history.error)
 
-    // ---- 稍后再看 ----
-
-    @Test
-    fun watchLaterLoadsAndRemoveOffersUndoThatRestoresItem() = runTest(dispatcher) {
-        val first = watchLaterItem("BV1")
-        val second = watchLaterItem("BV2")
-        val vm = createLoggedIn { watchLaterFlow.value = listOf(first, second) }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.WatchLater)
-        advanceUntilIdle()
-        assertEquals(listOf(first, second), vm.uiState.value.watchLater.items)
-
-        vm.onWatchLaterRemove(first)
+        gate.complete(Unit)
         advanceUntilIdle()
 
-        assertEquals(listOf(second), vm.uiState.value.watchLater.items)
-        val effect = assertIs<ProfileEffect.UndoableMessage>(vm.nextEffect())
-        assertEquals("已移出稍后再看", effect.text)
-        val undo = assertIs<ProfileUndo.WatchLater>(effect.undo)
-        assertEquals(first, undo.item)
-        assertTrue(library.calls.contains("removeWatchLater:BV1"))
-
-        vm.onUndo(undo)
-        advanceUntilIdle()
-
-        assertEquals(listOf(first, second), vm.uiState.value.watchLater.items)
-        assertTrue(library.calls.contains("addWatchLater:BV1"))
+        assertFalse(viewModel.uiState.value.history.loading)
+        assertNull(viewModel.uiState.value.history.error)
     }
 
     @Test
-    fun watchLaterRemoveFailureRestoresItemWithoutUndo() = runTest(dispatcher) {
-        val first = watchLaterItem("BV1")
-        val second = watchLaterItem("BV2")
-        val vm = createLoggedIn {
-            watchLaterFlow.value = listOf(first, second)
-            removeWatchLaterResult = AppResult.Failure(AppError.NetworkUnavailable)
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.WatchLater)
+    fun shelvesTakeAtMostTenItemsFromFlow() = runTest(dispatcher) {
+        val viewModel = createLoggedIn(configureLibrary = {
+            historyFlow.value = (1..15).map { sampleHistory("BV$it") }
+            watchLaterFlow.value = (1..15).map { sampleWatchLater("BV$it") }
+            foldersFlow.value = (1..15).map { FavoriteFolder(mediaId = "$it", title = "夹 $it") }
+        })
         advanceUntilIdle()
 
-        vm.onWatchLaterRemove(first)
-        advanceUntilIdle()
-
-        assertEquals(listOf(first, second), vm.uiState.value.watchLater.items)
-        val effect = assertIs<ProfileEffect.Message>(vm.nextEffect())
-        assertTrue(effect.text.contains("移除失败"))
+        val state = viewModel.uiState.value
+        assertEquals(SHELF_MAX_COUNT, state.history.items.size)
+        assertEquals(SHELF_MAX_COUNT, state.toView.items.size)
+        assertEquals(SHELF_MAX_COUNT, state.favFolders.items.size)
+        assertEquals((1..10).map { "BV$it" }, state.history.items.map { it.bvid })
     }
 
     @Test
-    fun watchLaterOfflineSyncKeepsLocalItemsAndShowsError() = runTest(dispatcher) {
-        val local = watchLaterItem("BV1")
-        val vm = createLoggedIn {
-            watchLaterFlow.value = listOf(local)
-            syncWatchLaterResult = AppResult.Failure(AppError.NetworkUnavailable)
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.WatchLater)
+    fun refreshReloadsProfileAndAllThreeShelves() = runTest(dispatcher) {
+        val viewModel = createLoggedIn()
         advanceUntilIdle()
 
-        val state = vm.uiState.value.watchLater
-        assertEquals(listOf(local), state.items)
-        assertTrue(state.isOffline)
-        assertNotNull(state.error)
-        assertFalse(state.isLoading)
+        assertEquals(1, user.profileCalls.size)
+        assertEquals(3, library.calls.size)
 
-        library.syncWatchLaterResult = null
-        vm.onRefresh()
+        library.historyFlow.value = listOf(sampleHistory("BV-new"))
+        library.watchLaterFlow.value = listOf(sampleWatchLater("BV-watch"))
+        library.foldersFlow.value = listOf(FavoriteFolder(mediaId = "5", title = "新夹"))
+        viewModel.onRefresh()
         advanceUntilIdle()
-        val recovered = vm.uiState.value.watchLater
-        assertNull(recovered.error)
-        assertFalse(recovered.isOffline)
-        assertEquals(listOf(local), recovered.items)
-    }
 
-    // ---- 列表打开视频目标 ----
+        assertEquals(2, user.profileCalls.size)
+        assertEquals(2, library.calls.count { it == "syncHistory" })
+        assertEquals(2, library.calls.count { it == "syncWatchLater" })
+        assertEquals(2, library.calls.count { it.startsWith("syncFavoriteFolders:") })
 
-    @Test
-    fun `history favorite and watch later targets keep available cid and page`() {
-        val history = historyItem("BV1").copy(cid = 202L)
-        assertEquals(ProfileVideoTarget("BV1", 202L, 1), history.toVideoTarget())
-        assertEquals(ProfileVideoTarget("BV2", null, 1), favoriteItem(bvid = "BV2").toVideoTarget())
-        assertEquals(ProfileVideoTarget("BV3", null, 1), watchLaterItem("BV3").toVideoTarget())
-        assertEquals(
-            ProfileVideoTarget("BV4", null, 1),
-            historyItem("BV4").copy(cid = 0L).toVideoTarget(),
-        )
+        val state = viewModel.uiState.value
+        assertEquals(listOf("BV-new"), state.history.items.map { it.bvid })
+        assertEquals(listOf("BV-watch"), state.toView.items.map { it.bvid })
+        assertEquals(listOf("5"), state.favFolders.items.map { it.mediaId })
     }
 
     @Test
-    fun `system back returns to favorite folders only when a folder is open`() {
-        assertFalse(shouldHandleFavoriteFolderBack(null))
-        assertTrue(shouldHandleFavoriteFolderBack(folder()))
+    fun refreshClearsShelfErrorAndShowsRefreshingWhileItemsExist() = runTest(dispatcher) {
+        val viewModel = createLoggedIn(configureLibrary = {
+            historyFlow.value = listOf(sampleHistory("BV1"))
+            syncHistoryResult = AppResult.Failure(AppError.Http(500))
+        })
+        advanceUntilIdle()
+        assertNotNull(viewModel.uiState.value.history.error)
+
+        val gate = CompletableDeferred<Unit>()
+        library.historySyncGate = gate
+        library.syncHistoryResult = null
+        viewModel.onRefresh()
+        runCurrent()
+
+        val refreshing = viewModel.uiState.value
+        assertTrue(refreshing.history.loading)
+        assertNull(refreshing.history.error)
+        assertTrue(profileHeaderRefreshing(refreshing))
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(profileHeaderRefreshing(viewModel.uiState.value))
+        assertNull(viewModel.uiState.value.history.error)
     }
 
-    // ---- 访客登录后回到目标标签 ----
+    // ---- 登录切换与失效 ----
 
     @Test
-    fun `guest requested watch later tab is restored after login`() = runTest(dispatcher) {
+    fun switchingAccountResetsShelvesAndReloadsNewUser() = runTest(dispatcher) {
+        val first = sampleUser(mid = 1001L, name = "甲")
+        val second = sampleUser(mid = 2002L, name = "乙")
+        val viewModel = createLoggedIn(summary = first, configureLibrary = {
+            historyFlow.value = listOf(sampleHistory("BV-old"))
+        })
+        advanceUntilIdle()
+        assertEquals(listOf("BV-old"), viewModel.uiState.value.history.items.map { it.bvid })
+
+        val profileGate = CompletableDeferred<Unit>()
+        val syncGate = CompletableDeferred<Unit>()
+        user.profileGate = profileGate
+        library.historySyncGate = syncGate
+        library.historyFlow.value = emptyList()
+        user.profileResult = AppResult.Success(ProfileSummary(second, following = 3))
+        auth.emit(AuthState.LoggedIn(second.mid, second.name, second.avatarUrl))
+        runCurrent()
+
+        val switched = viewModel.uiState.value
+        val account = assertIs<ProfileAccount.LoggedIn>(switched.account)
+        assertEquals(second.mid, account.mid)
+        assertTrue(account.isLoadingProfile)
+        assertNull(account.profile)
+        assertTrue(switched.history.loading)
+        assertTrue(switched.history.items.isEmpty())
+        assertTrue(switched.toView.items.isEmpty())
+        assertTrue(switched.favFolders.items.isEmpty())
+
+        profileGate.complete(Unit)
+        syncGate.complete(Unit)
+        advanceUntilIdle()
+
+        val loaded = assertIs<ProfileAccount.LoggedIn>(viewModel.uiState.value.account)
+        assertEquals(3, loaded.profile?.following)
+        assertEquals(listOf(1001L, 2002L), user.profileCalls)
+    }
+
+    @Test
+    fun sameAccountAuthUpdateKeepsLoadedProfileAndShelves() = runTest(dispatcher) {
         val summary = sampleUser()
-        val local = watchLaterItem("BV1")
-        auth = FakeProfileAuthRepository(AuthState.Guest, events)
-        user = FakeProfileUserRepository().apply { profileResult = AppResult.Success(summary) }
-        library = FakeProfileLibraryRepository(events).apply {
-            watchLaterFlow.value = listOf(local)
-        }
-        val vm = createViewModel()
+        val viewModel = createLoggedIn(summary = summary, configureLibrary = {
+            historyFlow.value = listOf(sampleHistory("BV1"))
+        })
         advanceUntilIdle()
 
-        vm.onGuestTabRequest(ProfileTab.WatchLater)
-        auth.emit(AuthState.LoggedIn(summary.mid, summary.name))
+        auth.emit(AuthState.LoggedIn(summary.mid, "新昵称", "https://example.com/avatar.jpg"))
         advanceUntilIdle()
 
-        assertEquals(ProfileTab.WatchLater, vm.uiState.value.selectedTab)
-        assertEquals(listOf(local), vm.uiState.value.watchLater.items)
-        assertTrue(events.contains("syncWatchLater"))
+        val account = assertIs<ProfileAccount.LoggedIn>(viewModel.uiState.value.account)
+        assertEquals("新昵称", account.uname)
+        assertEquals("https://example.com/avatar.jpg", account.avatarUrl)
+        assertEquals(128, account.profile?.following)
+        assertEquals(listOf("BV1"), viewModel.uiState.value.history.items.map { it.bvid })
+        assertEquals(1, user.profileCalls.size)
+        assertEquals(3, library.calls.size)
     }
 
     @Test
-    fun `watch later unsupported remote failure keeps local entries visible`() = runTest(dispatcher) {
-        val local = watchLaterItem("BV1")
-        val vm = createLoggedIn {
-            watchLaterFlow.value = listOf(local)
-            syncWatchLaterResult = AppResult.Failure(
-                AppError.Api(code = -1, message = "稍后再看同步端点未启用", kind = ApiErrorKind.Unknown),
-            )
-        }
-        advanceUntilIdle()
-        vm.onTabSelected(ProfileTab.WatchLater)
+    fun guestAuthResetsShelvesAndAccount() = runTest(dispatcher) {
+        val viewModel = createLoggedIn(configureLibrary = {
+            historyFlow.value = listOf(sampleHistory("BV1"))
+        })
         advanceUntilIdle()
 
-        val state = vm.uiState.value.watchLater
-        assertEquals(listOf(local), state.items)
-        assertFalse(state.isLoading)
-        assertNotNull(state.error)
-        assertFalse(state.isOffline)
-    }
-
-    // ---- 退出登录 ----
-
-    @Test
-    fun logoutDialogDismissAndConfirmShowsGuestWithoutLocalCleanup() = runTest(dispatcher) {
-        val summary = sampleUser()
-        val vm = createLoggedIn(summary) {
-            historyFlow.value = listOf(historyItem("BV1"))
-            watchLaterFlow.value = listOf(watchLaterItem("BV2"))
-        }
+        auth.state.value = AuthState.Guest
         advanceUntilIdle()
 
-        vm.onLogoutClick()
-        assertTrue(vm.uiState.value.showLogoutDialog)
-        vm.onLogoutDismiss()
-        assertFalse(vm.uiState.value.showLogoutDialog)
-
-        vm.onLogoutClick()
-        vm.onLogoutConfirm()
-        advanceUntilIdle()
-
-        assertFalse(vm.uiState.value.showLogoutDialog)
-        assertFalse(vm.uiState.value.isLoggingOut)
-        assertEquals(ProfileAccount.Guest, vm.uiState.value.account)
-        assertTrue(vm.uiState.value.history.items.isEmpty())
-        assertTrue(vm.uiState.value.watchLater.items.isEmpty())
-        assertTrue(events.contains("logout"))
-        assertFalse(events.contains("clearUserCaches"))
+        val state = viewModel.uiState.value
+        assertIs<ProfileAccount.Guest>(state.account)
+        assertFalse(state.history.loading)
+        assertTrue(state.history.items.isEmpty())
+        assertTrue(state.toView.items.isEmpty())
+        assertTrue(state.favFolders.items.isEmpty())
     }
 
     @Test
-    fun logoutSkipsLocalCacheCleanupEvenWhenProfileRepositoryWouldFail() = runTest(dispatcher) {
-        val vm = createLoggedIn {
-            clearUserCachesResult = AppResult.Failure(AppError.NetworkUnavailable)
-        }
-        advanceUntilIdle()
-
-        vm.onLogoutClick()
-        vm.onLogoutConfirm()
-        advanceUntilIdle()
-
-        assertEquals(ProfileAccount.Guest, vm.uiState.value.account)
-        assertFalse(vm.uiState.value.isLoggingOut)
-        assertTrue(events.contains("logout"))
-        assertFalse(events.contains("clearUserCaches"))
-    }
-
-    @Test
-    fun logoutFailureKeepsLoggedInAccountAndShowsMessage() = runTest(dispatcher) {
-        val summary = sampleUser()
-        val vm = createLoggedIn(summary) {
-            syncHistoryResult = AppResult.Success(emptyList())
-        }
-        advanceUntilIdle()
-        auth.logoutError = IllegalStateException("network")
-
-        vm.onLogoutClick()
-        vm.onLogoutConfirm()
-        advanceUntilIdle()
-
-        val account = assertIs<ProfileAccount.LoggedIn>(vm.uiState.value.account)
-        assertEquals(summary.mid, account.mid)
-        assertFalse(vm.uiState.value.isLoggingOut)
-        val effect = assertIs<ProfileEffect.Message>(vm.nextEffect())
-        assertEquals("退出登录失败，请重试", effect.text)
-        assertTrue(events.contains("logout"))
-        assertFalse(events.contains("clearUserCaches"))
-    }
-
-    @Test
-    fun unauthorizedFailureDelegatesToAuthRepositoryAndReturnsToGuest() = runTest(dispatcher) {
-        val first = historyItem("BV1")
-        val vm = createLoggedIn { historyFlow.value = listOf(first) }
-        advanceUntilIdle()
+    fun unauthorizedProfileFailureDelegatesToAuthRepository() = runTest(dispatcher) {
+        val viewModel = createLoggedIn()
         auth.handleAuthErrorResult = true
-        library.deleteHistoryResult = AppResult.Failure(
-            AppError.Api(code = -101, message = "账号未登录", kind = ApiErrorKind.Unauthorized),
-        )
-
-        vm.onHistoryDelete(first)
+        user.profileResult = AppResult.Failure(AppError.Http(401))
         advanceUntilIdle()
 
-        assertEquals(listOf("handleAuthError"), events.filter { it == "handleAuthError" })
-        assertEquals(ProfileAccount.Guest, vm.uiState.value.account)
-        assertTrue(vm.uiState.value.history.items.isEmpty())
-        assertTrue(library.calls.contains("deleteHistory:BV1"))
+        assertEquals(1, auth.handledAuthErrors.size)
+        assertTrue(auth.events.contains("handleAuthError"))
+        assertIs<ProfileAccount.Guest>(viewModel.uiState.value.account)
     }
 
-    // ---- 数据 ----
+    @Test
+    fun unauthorizedShelfFailureDelegatesToAuthRepository() = runTest(dispatcher) {
+        val viewModel = createLoggedIn(configureLibrary = {
+            syncHistoryResult = AppResult.Failure(
+                AppError.Api(code = 401, message = "未登录", kind = app.bilume.core.common.ApiErrorKind.Unauthorized),
+            )
+        })
+        auth.handleAuthErrorResult = true
+        advanceUntilIdle()
+
+        assertEquals(1, auth.handledAuthErrors.size)
+        assertIs<ProfileAccount.Guest>(viewModel.uiState.value.account)
+    }
+
+    @Test
+    fun nonAuthShelfFailureDoesNotCallAuthRepository() = runTest(dispatcher) {
+        val viewModel = createLoggedIn(configureLibrary = {
+            syncHistoryResult = AppResult.Failure(AppError.NetworkUnavailable)
+        })
+        advanceUntilIdle()
+
+        assertTrue(auth.handledAuthErrors.isEmpty())
+        assertIs<ProfileAccount.LoggedIn>(viewModel.uiState.value.account)
+        assertNotNull(viewModel.uiState.value.history.error)
+    }
+
+    // ---- 离线货架 ----
+
+    @Test
+    fun offlineRepositoryFeedsItemsAndUsedBytes() = runTest(dispatcher) {
+        val offline = FakeProfileOfflineRepository(
+            itemsFlow = kotlinx.coroutines.flow.MutableStateFlow(
+                listOf(sampleOffline("off-1", "BV1"), sampleOffline("off-2", "BV2")),
+            ),
+        ).apply { usedBytesValue = 12L * 1024L * 1024L + 512L * 1024L }
+
+        val viewModel = createLoggedIn(offline = offline)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf("off-1", "off-2"), state.offline.map { it.id })
+        assertEquals(12L * 1024L * 1024L + 512L * 1024L, state.offlineUsedBytes)
+        assertEquals(1, offline.usedBytesCalls)
+
+        offline.usedBytesValue = 25L * 1024L * 1024L
+        offline.itemsFlow.value = listOf(sampleOffline("off-3", "BV3"))
+        advanceUntilIdle()
+
+        val updated = viewModel.uiState.value
+        assertEquals(listOf("off-3"), updated.offline.map { it.id })
+        assertEquals(25L * 1024L * 1024L, updated.offlineUsedBytes)
+        assertEquals(2, offline.usedBytesCalls)
+    }
+
+    @Test
+    fun offlineWithoutRepositoryStaysEmptyAndDoesNotCrash() = runTest(dispatcher) {
+        val viewModel = createLoggedIn()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.offline.isEmpty())
+        assertEquals(0L, state.offlineUsedBytes)
+    }
+
+    @Test
+    fun offlineUsedBytesFailureFallsBackToZeroAndKeepsItems() = runTest(dispatcher) {
+        val offline = FakeProfileOfflineRepository(
+            itemsFlow = kotlinx.coroutines.flow.MutableStateFlow(listOf(sampleOffline("off-1", "BV1"))),
+        ).apply {
+            usedBytesError = IllegalStateException("usage failed")
+        }
+
+        val viewModel = createLoggedIn(offline = offline)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf("off-1"), state.offline.map { it.id })
+        assertEquals(0L, state.offlineUsedBytes)
+    }
 
     private fun sampleUser(mid: Long = 1001L, name: String = "测试用户"): UserSummary = UserSummary(
         mid = mid,
         name = name,
-        avatarUrl = "https://example.com/avatar.jpg",
+        avatarUrl = "",
         level = 5,
         isVip = true,
         vipLabel = "年度大会员",
-        sign = "这是一条签名",
+        sign = "一句话签名",
     )
 
-    private fun historyItem(bvid: String, title: String = "视频 $bvid"): HistoryItem = HistoryItem(
+    private fun sampleHistory(bvid: String, title: String = "视频 $bvid"): HistoryItem = HistoryItem(
         bvid = bvid,
         cid = 1L,
         title = title,
-        coverUrl = "https://example.com/cover-$bvid.jpg",
-        upName = "UP主",
-        progressMs = 30_000L,
-        durationMs = 120_000L,
-        updatedAtSec = 1_700_000_000L,
-    )
-
-    private fun folder(mediaId: String = "1", title: String = "默认收藏夹"): FavoriteFolder = FavoriteFolder(
-        mediaId = mediaId,
-        title = title,
-        count = 2,
-        updatedAtSec = 1_700_000_000L,
-    )
-
-    private fun favoriteItem(
-        mediaId: String = "1",
-        bvid: String = "BV1",
-        title: String = "收藏视频 $bvid",
-    ): FavoriteItem = FavoriteItem(
-        mediaId = mediaId,
-        bvid = bvid,
-        title = title,
-        coverUrl = "https://example.com/cover-$bvid.jpg",
-        upName = "UP主",
-        addedAtSec = 1_700_000_000L,
-    )
-
-    private fun watchLaterItem(bvid: String, title: String = "稍后看 $bvid"): WatchLaterItem = WatchLaterItem(
-        bvid = bvid,
-        title = title,
-        coverUrl = "https://example.com/cover-$bvid.jpg",
-        upName = "UP主",
+        coverUrl = "",
+        upName = "UP",
         progressMs = 10_000L,
-        durationMs = 120_000L,
-        addedAtSec = 1_700_000_000L,
+        durationMs = 60_000L,
+        updatedAtSec = 1L,
+    )
+
+    private fun sampleWatchLater(bvid: String, title: String = "稍后看 $bvid"): WatchLaterItem = WatchLaterItem(
+        bvid = bvid,
+        title = title,
+        coverUrl = "",
+        upName = "UP",
+        progressMs = 0L,
+        durationMs = 60_000L,
+        addedAtSec = 1L,
+    )
+
+    private fun sampleOffline(id: String, bvid: String): ProfileOfflineItem = ProfileOfflineItem(
+        id = id,
+        bvid = bvid,
+        cid = 10L,
+        page = 1,
+        title = "离线 $bvid",
+        coverUrl = "",
+        upName = "UP",
+        pageTitle = "P1",
+        durationMs = 60_000L,
+        downloadedBytes = 1024L * 1024L,
+        createdAtMs = 1L,
     )
 }

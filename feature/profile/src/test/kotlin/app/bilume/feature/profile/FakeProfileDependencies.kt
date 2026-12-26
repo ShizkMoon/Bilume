@@ -146,12 +146,12 @@ class FakeProfileAuthRepository(
 }
 
 class FakeProfileUserRepository : ProfileUserRepository {
-    var profileResult: AppResult<UserSummary> = AppResult.Success(UserSummary())
+    var profileResult: AppResult<ProfileSummary> = AppResult.Success(ProfileSummary(UserSummary()))
     var profileError: Throwable? = null
     var profileGate: CompletableDeferred<Unit>? = null
     val profileCalls = mutableListOf<Long>()
 
-    override suspend fun profile(mid: Long): AppResult<UserSummary> {
+    override suspend fun profile(mid: Long): AppResult<ProfileSummary> {
         profileCalls += mid
         profileGate?.await()
         profileError?.let { throw it }
@@ -164,47 +164,38 @@ class FakeProfileLibraryRepository(
 ) : ProfileLibraryRepository {
     val historyFlow = MutableStateFlow<List<HistoryItem>>(emptyList())
     val foldersFlow = MutableStateFlow<List<FavoriteFolder>>(emptyList())
-    val favoriteItemsFlows = mutableMapOf<String, MutableStateFlow<List<FavoriteItem>>>()
     val watchLaterFlow = MutableStateFlow<List<WatchLaterItem>>(emptyList())
 
     var historyFlowError: Throwable? = null
-    var favoriteItemsFlowError: Throwable? = null
+    var foldersFlowError: Throwable? = null
+    var watchLaterFlowError: Throwable? = null
 
     var historySyncGate: CompletableDeferred<Unit>? = null
+    var foldersSyncGate: CompletableDeferred<Unit>? = null
+    var watchLaterSyncGate: CompletableDeferred<Unit>? = null
+
     var syncHistoryResult: AppResult<List<HistoryItem>>? = null
     var syncFoldersResult: AppResult<List<FavoriteFolder>>? = null
-    var syncFavoriteItemsResult: AppResult<List<FavoriteItem>>? = null
     var syncWatchLaterResult: AppResult<List<WatchLaterItem>>? = null
 
-    var deleteHistoryResult: AppResult<Unit> = AppResult.Success(Unit)
-    var clearHistoryResult: AppResult<Unit> = AppResult.Success(Unit)
-    var unfavoriteResult: AppResult<Unit> = AppResult.Success(Unit)
-    var removeWatchLaterResult: AppResult<Unit> = AppResult.Success(Unit)
-    var addWatchLaterResult: AppResult<Unit> = AppResult.Success(Unit)
-    var clearUserCachesResult: AppResult<Unit> = AppResult.Success(Unit)
-    var clearUserCachesGate: CompletableDeferred<Unit>? = null
-
     val calls = mutableListOf<String>()
-
-    fun itemsFlow(mediaId: String): MutableStateFlow<List<FavoriteItem>> =
-        favoriteItemsFlows.getOrPut(mediaId) { MutableStateFlow(emptyList()) }
 
     private fun record(call: String) {
         calls += call
         events += call
     }
 
-    override fun observeHistory(limit: Int): Flow<List<HistoryItem>> {
-        val error = historyFlowError
-        return if (error != null) {
-            flow { throw error }
-        } else {
-            historyFlow.map { items -> items.take(limit) }
-        }
+    private fun <T> MutableStateFlow<List<T>>.observe(
+        limit: Int,
+        error: Throwable?,
+    ): Flow<List<T>> = if (error != null) {
+        flow { throw error }
+    } else {
+        map { items -> items.take(limit) }
     }
 
-    override suspend fun historyPage(limit: Int, offset: Int): List<HistoryItem> =
-        historyFlow.value.drop(offset).take(limit)
+    override fun observeHistory(limit: Int): Flow<List<HistoryItem>> =
+        historyFlow.observe(limit, historyFlowError)
 
     override suspend fun syncHistory(): AppResult<List<HistoryItem>> {
         record("syncHistory")
@@ -216,29 +207,12 @@ class FakeProfileLibraryRepository(
         return result
     }
 
-    override suspend fun deleteHistory(bvid: String): AppResult<Unit> {
-        record("deleteHistory:$bvid")
-        val result = deleteHistoryResult
-        if (result is AppResult.Success) {
-            historyFlow.value = historyFlow.value.filterNot { it.bvid == bvid }
-        }
-        return result
-    }
-
-    override suspend fun clearHistory(): AppResult<Unit> {
-        record("clearHistory")
-        val result = clearHistoryResult
-        if (result is AppResult.Success) {
-            historyFlow.value = emptyList()
-        }
-        return result
-    }
-
     override fun observeFavoriteFolders(limit: Int): Flow<List<FavoriteFolder>> =
-        foldersFlow.map { folders -> folders.take(limit) }
+        foldersFlow.observe(limit, foldersFlowError)
 
     override suspend fun syncFavoriteFolders(mid: Long): AppResult<List<FavoriteFolder>> {
         record("syncFavoriteFolders:$mid")
+        foldersSyncGate?.await()
         val result = syncFoldersResult ?: AppResult.Success(foldersFlow.value)
         if (result is AppResult.Success) {
             foldersFlow.value = result.value
@@ -246,89 +220,33 @@ class FakeProfileLibraryRepository(
         return result
     }
 
-    override fun observeFavoriteItems(
-        mediaId: String,
-        limit: Int,
-        offset: Int,
-    ): Flow<List<FavoriteItem>> {
-        val base = itemsFlow(mediaId)
-        val error = favoriteItemsFlowError
-        return if (error != null) {
-            flow { throw error }
-        } else {
-            base.map { items -> items.drop(offset).take(limit) }
-        }
-    }
-
-    override suspend fun favoriteItemsPage(
-        mediaId: String,
-        limit: Int,
-        offset: Int,
-    ): List<FavoriteItem> = itemsFlow(mediaId).value.drop(offset).take(limit)
-
-    override suspend fun syncFavoriteItems(mediaId: String): AppResult<List<FavoriteItem>> {
-        record("syncFavoriteItems:$mediaId")
-        val result = syncFavoriteItemsResult
-            ?: AppResult.Success(itemsFlow(mediaId.toString()).value)
-        if (result is AppResult.Success) {
-            itemsFlow(mediaId.toString()).value = result.value
-        }
-        return result
-    }
-
-    override suspend fun unfavorite(item: FavoriteItem): AppResult<Unit> {
-        record("unfavorite:${item.mediaId}:${item.bvid}")
-        val result = unfavoriteResult
-        if (result is AppResult.Success) {
-            val flow = itemsFlow(item.mediaId)
-            flow.value = flow.value.filterNot { it.bvid == item.bvid }
-        }
-        return result
-    }
-
     override fun observeWatchLater(limit: Int): Flow<List<WatchLaterItem>> =
-        watchLaterFlow.map { items -> items.take(limit) }
+        watchLaterFlow.observe(limit, watchLaterFlowError)
 
     override suspend fun syncWatchLater(): AppResult<List<WatchLaterItem>> {
         record("syncWatchLater")
+        watchLaterSyncGate?.await()
         val result = syncWatchLaterResult ?: AppResult.Success(watchLaterFlow.value)
         if (result is AppResult.Success) {
             watchLaterFlow.value = result.value
         }
         return result
     }
+}
 
-    override suspend fun removeWatchLater(bvid: String): AppResult<Unit> {
-        record("removeWatchLater:$bvid")
-        val result = removeWatchLaterResult
-        if (result is AppResult.Success) {
-            watchLaterFlow.value = watchLaterFlow.value.filterNot { it.bvid == bvid }
-        }
-        return result
-    }
+class FakeProfileOfflineRepository(
+    val itemsFlow: MutableStateFlow<List<ProfileOfflineItem>> = MutableStateFlow(emptyList()),
+) : ProfileOfflineRepository {
+    override val items: Flow<List<ProfileOfflineItem>> = itemsFlow
 
-    override suspend fun addWatchLater(item: WatchLaterItem): AppResult<Unit> {
-        record("addWatchLater:${item.bvid}")
-        val result = addWatchLaterResult
-        if (result is AppResult.Success) {
-            val current = watchLaterFlow.value
-            if (current.none { it.bvid == item.bvid }) {
-                watchLaterFlow.value = listOf(item) + current
-            }
-        }
-        return result
-    }
+    var usedBytesValue: Long = 0L
+    var usedBytesError: Throwable? = null
+    var usedBytesCalls: Int = 0
+        private set
 
-    override suspend fun clearUserCaches(): AppResult<Unit> {
-        record("clearUserCaches")
-        clearUserCachesGate?.await()
-        val result = clearUserCachesResult
-        if (result is AppResult.Success) {
-            historyFlow.value = emptyList()
-            foldersFlow.value = emptyList()
-            favoriteItemsFlows.values.forEach { it.value = emptyList() }
-            watchLaterFlow.value = emptyList()
-        }
-        return result
+    override suspend fun usedBytes(): Long {
+        usedBytesCalls += 1
+        usedBytesError?.let { throw it }
+        return usedBytesValue
     }
 }

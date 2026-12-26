@@ -30,8 +30,13 @@ class BilumeIconsTest {
             BilumeIcons.MoreVert,
             BilumeIcons.ThumbUp,
             BilumeIcons.Comment,
+            BilumeIcons.PeopleAlt,
+            BilumeIcons.Mail,
+            BilumeIcons.Folder,
+            BilumeIcons.ContentCopy,
+            BilumeIcons.MoreHoriz,
         )
-        assertEquals(12, required.size)
+        assertEquals(17, required.size)
         assertTrue(BilumeIcons.ArrowBack.autoMirror)
     }
 }
