@@ -1,6 +1,11 @@
 package app.bilume.feature.video
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,26 +21,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -43,13 +52,16 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bilume.core.common.formatCount
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
 import app.bilume.core.designsystem.BilumeCircularWavyProgressIndicator
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumePaneSheet
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
@@ -260,7 +272,7 @@ private fun CommentListPane(
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (state.refreshError != null) {
                         item(key = "refresh-error", contentType = "error") {
@@ -270,22 +282,29 @@ private fun CommentListPane(
                             )
                         }
                     }
-                    items(
+                    itemsIndexed(
                         items = state.items,
-                        key = { it.rpid },
-                        contentType = { "comment" },
-                    ) { comment ->
-                        VideoCommentRow(
-                            comment = comment,
-                            onLike = onLike,
-                            onDislike = onDislike,
-                            onReply = { onReplyTarget(comment) },
-                            onOpenReplies = onOpenReplies,
-                            modifier = bilumeAnimateItem(),
-                            showReplies = true,
-                            maxContentLines = 6,
-                            upAuthorMid = upAuthorMid,
-                        )
+                        key = { _, item -> item.rpid },
+                        contentType = { _, _ -> "comment" },
+                    ) { index, comment ->
+                        Column(modifier = bilumeAnimateItem()) {
+                            VideoCommentRow(
+                                comment = comment,
+                                onLike = onLike,
+                                onDislike = onDislike,
+                                onReply = { onReplyTarget(comment) },
+                                onOpenReplies = onOpenReplies,
+                                showReplies = true,
+                                maxContentLines = 6,
+                                upAuthorMid = upAuthorMid,
+                            )
+                            if (index < state.items.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(top = 10.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                )
+                            }
+                        }
                     }
                     item(key = "load-more", contentType = "footer") {
                         CommentLoadMoreFooter(
@@ -444,60 +463,26 @@ private fun CommentComposer(
     ) {
         val replyTarget = state.replyTarget
         if (replyTarget != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "回复 @${replyTarget.author.name}",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = { onReplyTarget(null) },
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                        .semantics { contentDescription = "取消回复" },
-                ) {
-                    Text(
-                        text = "取消回复",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                    )
-                }
-            }
+            CommentReplyTargetBanner(
+                targetLabel = "回复 @${replyTarget.author.name}",
+                onCancel = { onReplyTarget(null) },
+            )
         }
-        OutlinedTextField(
+        CommentInputRow(
             value = state.draft,
             onValueChange = onDraftChange,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !state.sending,
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ),
-            placeholder = {
-                Text(
-                    text = when {
-                        !isLoggedIn -> "登录后发表评论"
-                        replyTarget != null -> "回复 @${replyTarget.author.name}"
-                        else -> "发一条友善的评论"
-                    },
-                )
+            placeholder = when {
+                !isLoggedIn -> "登录后发表评论"
+                replyTarget != null -> "回复 @${replyTarget.author.name}"
+                else -> "发一条友善的评论"
             },
-            maxLines = 4,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(
-                onSend = {
-                    if (state.draft.isNotBlank() && !state.sending) {
-                        if (isLoggedIn) onSend() else onLogin()
-                    }
-                },
-            ),
+            enabled = !state.sending,
+            sending = state.sending,
+            isLoggedIn = isLoggedIn,
+            canSend = state.draft.isNotBlank() && !state.sending,
+            onSend = onSend,
+            onLogin = onLogin,
+            loginLabel = "登录后评论",
         )
         val error = state.sendError
         if (error != null) {
@@ -508,26 +493,130 @@ private fun CommentComposer(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End,
+    }
+}
+
+@Composable
+private fun CommentReplyTargetBanner(
+    targetLabel: String,
+    onCancel: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = targetLabel,
+            style = MaterialTheme.typography.labelLargeEmphasized,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            onClick = onCancel,
+            modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                .semantics { contentDescription = "取消回复" },
         ) {
-            if (!isLoggedIn) {
-                BilumeButton(
-                    text = "登录后评论",
-                    onClick = onLogin,
-                    style = BilumeButtonStyle.Primary,
-                    icon = BilumeIcons.AccountCircle,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                )
-            } else {
-                CommentSendButton(
-                    sending = state.sending,
-                    enabled = state.draft.isNotBlank() && !state.sending,
-                    onClick = onSend,
-                )
-            }
+            Text(
+                text = "取消回复",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommentInputRow(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    enabled: Boolean,
+    sending: Boolean,
+    isLoggedIn: Boolean,
+    canSend: Boolean,
+    onSend: () -> Unit,
+    onLogin: () -> Unit,
+    loginLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val containerColor by animateColorAsState(
+        targetValue = if (focused) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = BilumeMotion.effectsFast(),
+        label = "commentInputContainer",
+    )
+    val shape = MaterialTheme.shapes.largeIncreased
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = CommentInputMinHeight)
+            .clip(shape)
+            .background(containerColor)
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = enabled,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                color = MaterialTheme.colorScheme.onSurface,
+            ),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            maxLines = 4,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(
+                onSend = {
+                    if (value.isNotBlank() && !sending) {
+                        if (isLoggedIn) onSend() else onLogin()
+                    }
+                },
+            ),
+            interactionSource = interactionSource,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = "评论输入框" },
+            decorationBox = { innerTextField ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = CommentInputInnerHeight),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
+        if (!isLoggedIn) {
+            BilumeButton(
+                text = loginLabel,
+                onClick = onLogin,
+                style = BilumeButtonStyle.Primary,
+                icon = BilumeIcons.AccountCircle,
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+        } else {
+            CommentSendButton(
+                sending = sending,
+                enabled = canSend && !sending,
+                onClick = onSend,
+            )
         }
     }
 }
@@ -539,40 +628,32 @@ private fun CommentSendButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    Button(
+    FilledIconButton(
         onClick = onClick,
         enabled = enabled,
-        shapes = ButtonDefaults.shapes(),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+        shapes = IconButtonDefaults.shapes(),
         modifier = Modifier
-            .heightIn(min = 48.dp)
-            .bilumeFocusBorder(ButtonDefaults.shape),
+            .size(48.dp)
+            .bilumeFocusBorder(IconButtonDefaults.filledShape)
+            .semantics { contentDescription = if (sending) "发送中" else "发送" },
     ) {
         if (sending) {
             BilumeCircularWavyProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 color = LocalContentColor.current,
             )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "发送中…",
-                style = MaterialTheme.typography.labelLargeEmphasized,
-            )
         } else {
             BilumeIcon(
                 icon = BilumeIcons.Send,
                 contentDescription = null,
-                size = 18.dp,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "发送",
-                style = MaterialTheme.typography.labelLargeEmphasized,
+                size = 20.dp,
             )
         }
     }
 }
 
+private val CommentInputMinHeight = 56.dp
+private val CommentInputInnerHeight = 48.dp
 
 /**
  * 完整回复线程面板：根评论 + 楼中楼分页列表 + 回复输入框。
@@ -667,6 +748,10 @@ private fun ReplyThreadPane(
             maxContentLines = 10,
             isUpAuthor = upAuthorMid != null && state.root.author.mid == upAuthorMid,
         )
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        )
         when {
             state.refreshing && state.replies.isEmpty() -> {
                 BilumeStateMessage(
@@ -704,13 +789,24 @@ private fun ReplyThreadPane(
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (state.refreshError != null) {
                         item(key = "reply-refresh-error", contentType = "error") {
                             BilumeStateMessage(
                                 state = state.refreshError.toBilumeState(canRetry = true),
                                 onRetry = onRefresh,
+                            )
+                        }
+                    }
+                    if (state.replies.isNotEmpty()) {
+                        item(key = "reply-count", contentType = "header") {
+                            val total = maxOf(state.total, state.replies.size)
+                            Text(
+                                text = "共 ${formatCount(total.toLong())} 条回复",
+                                style = MaterialTheme.typography.labelMediumEmphasized,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                             )
                         }
                     }
@@ -728,6 +824,10 @@ private fun ReplyThreadPane(
                             modifier = bilumeAnimateItem(),
                             maxLines = 6,
                             isUpAuthor = upAuthorMid != null && reply.author.mid == upAuthorMid,
+                            rootAuthorName = state.root.author.name,
+                            isThreadAuthor = state.root.author.mid != 0L &&
+                                reply.author.mid == state.root.author.mid,
+                            tonalContainer = true,
                         )
                     }
                     item(key = "reply-load-more", contentType = "footer") {
@@ -764,60 +864,26 @@ private fun ReplyComposer(
     ) {
         val target = state.replyTarget
         if (target != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "回复 @${target.author.name}",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = { onReplyTarget(null) },
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                        .semantics { contentDescription = "取消回复" },
-                ) {
-                    Text(
-                        text = "取消回复",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                    )
-                }
-            }
+            CommentReplyTargetBanner(
+                targetLabel = "回复 @${target.author.name}",
+                onCancel = { onReplyTarget(null) },
+            )
         }
-        OutlinedTextField(
+        CommentInputRow(
             value = state.draft,
             onValueChange = onDraftChange,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !state.sending,
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ),
-            placeholder = {
-                Text(
-                    text = when {
-                        !isLoggedIn -> "登录后回复"
-                        target != null -> "回复 @${target.author.name}"
-                        else -> "回复 @${state.root.author.name}"
-                    },
-                )
+            placeholder = when {
+                !isLoggedIn -> "登录后回复"
+                target != null -> "回复 @${target.author.name}"
+                else -> "回复 @${state.root.author.name}"
             },
-            maxLines = 4,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(
-                onSend = {
-                    if (state.draft.isNotBlank() && !state.sending) {
-                        if (isLoggedIn) onSend() else onLogin()
-                    }
-                },
-            ),
+            enabled = !state.sending,
+            sending = state.sending,
+            isLoggedIn = isLoggedIn,
+            canSend = state.draft.isNotBlank() && !state.sending,
+            onSend = onSend,
+            onLogin = onLogin,
+            loginLabel = "登录后回复",
         )
         val error = state.sendError
         if (error != null) {
@@ -827,27 +893,6 @@ private fun ReplyComposer(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
             )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End,
-        ) {
-            if (!isLoggedIn) {
-                BilumeButton(
-                    text = "登录后回复",
-                    onClick = onLogin,
-                    style = BilumeButtonStyle.Primary,
-                    icon = BilumeIcons.AccountCircle,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                )
-            } else {
-                CommentSendButton(
-                    sending = state.sending,
-                    enabled = state.draft.isNotBlank() && !state.sending,
-                    onClick = onSend,
-                )
-            }
         }
     }
 }

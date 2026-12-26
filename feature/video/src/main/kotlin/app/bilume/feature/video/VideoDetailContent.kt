@@ -2,11 +2,15 @@ package app.bilume.feature.video
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,40 +22,47 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.bilume.core.common.formatCount
 import app.bilume.core.common.formatDate
 import app.bilume.core.designsystem.BilumeButton
 import app.bilume.core.designsystem.BilumeButtonStyle
-import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.rememberBilumeWidthClass
+import app.bilume.core.designsystem.rememberReduceMotion
+import kotlinx.coroutines.delay
 import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoPage
@@ -96,8 +107,6 @@ fun VideoInfoSection(
                 text = detail.title,
                 style = MaterialTheme.typography.headlineSmallEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             VideoStatsRow(detail = detail)
             val meta = listOfNotNull(
@@ -284,103 +293,142 @@ private fun VideoActionBar(
     onDownload: () -> Unit,
 ) {
     val action = uiState.actionState
-    BilumeCard(
+    val itemCount = 6
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.largeIncreased,
-        contentPadding = PaddingValues(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            VideoActionItem(
-                icon = BilumeIcons.ThumbUp,
-                label = "点赞",
-                count = action.likeCount.toLong(),
-                toggleValue = action.liked,
-                stateLabel = if (action.liked) "已点赞" else "未点赞",
-                onClick = onToggleLike,
-                modifier = Modifier.weight(1f),
-            )
-            VideoActionItem(
-                icon = BilumeIcons.Star,
-                label = "投币",
-                count = action.coinCount.toLong(),
-                onClick = onAddCoin,
-                modifier = Modifier.weight(1f),
-            )
-            VideoActionItem(
-                icon = BilumeIcons.Bookmark,
-                label = "收藏",
-                count = action.favoriteCount.toLong(),
-                toggleValue = action.favorited,
-                stateLabel = if (action.favorited) "已收藏" else "未收藏",
-                onClick = onToggleFavorite,
-                modifier = Modifier.weight(1f),
-            )
-            VideoActionItem(
-                icon = BilumeIcons.History,
-                label = "稍后再看",
-                count = null,
-                active = uiState.watchLaterAdded,
-                stateLabel = if (uiState.watchLaterAdded) "已加入稍后再看" else "稍后再看",
-                onClick = onForward,
-                modifier = Modifier.weight(1f),
-            )
-            VideoActionItem(
-                icon = BilumeIcons.Share,
-                label = "分享",
-                count = null,
-                onClick = onShare,
-                modifier = Modifier.weight(1f),
-            )
-            VideoActionItem(
-                icon = BilumeIcons.Download,
-                label = "下载",
-                count = null,
-                onClick = onDownload,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        VideoActionItem(
+            icon = BilumeIcons.ThumbUp,
+            text = formatCount(action.likeCount.toLong()),
+            description = "点赞",
+            shape = actionSegmentShape(index = 0, count = itemCount),
+            toggleValue = action.liked,
+            stateLabel = if (action.liked) "已点赞" else "未点赞",
+            onClick = onToggleLike,
+            modifier = Modifier.weight(1f),
+        )
+        VideoActionItem(
+            text = formatCount(action.coinCount.toLong()),
+            description = "投币",
+            shape = actionSegmentShape(index = 1, count = itemCount),
+            active = action.coinCount > 0,
+            stateLabel = if (action.coinCount > 0) "已投币" else "未投币",
+            glyph = { tint, _ -> CoinGlyph(tint = tint) },
+            onClick = onAddCoin,
+            modifier = Modifier.weight(1f),
+        )
+        VideoActionItem(
+            icon = BilumeIcons.Star,
+            text = formatCount(action.favoriteCount.toLong()),
+            description = "收藏",
+            shape = actionSegmentShape(index = 2, count = itemCount),
+            toggleValue = action.favorited,
+            stateLabel = if (action.favorited) "已收藏" else "未收藏",
+            iconSize = 24.dp,
+            onClick = onToggleFavorite,
+            modifier = Modifier.weight(1f),
+        )
+        VideoActionItem(
+            icon = BilumeIcons.History,
+            text = if (uiState.watchLaterAdded) "已加入" else "稍后再看",
+            description = "稍后再看",
+            shape = actionSegmentShape(index = 3, count = itemCount),
+            active = uiState.watchLaterAdded,
+            stateLabel = if (uiState.watchLaterAdded) "已加入稍后再看" else "未加入稍后再看",
+            onClick = onForward,
+            modifier = Modifier.weight(1f),
+        )
+        VideoActionItem(
+            icon = BilumeIcons.Share,
+            text = "分享",
+            description = "分享",
+            shape = actionSegmentShape(index = 4, count = itemCount),
+            onClick = onShare,
+            modifier = Modifier.weight(1f),
+        )
+        VideoActionItem(
+            icon = BilumeIcons.Download,
+            text = "下载",
+            description = "下载",
+            shape = actionSegmentShape(index = 5, count = itemCount),
+            onClick = onDownload,
+            modifier = Modifier.weight(1f),
+        )
     }
+}
+
+private fun actionSegmentShape(index: Int, count: Int): Shape {
+    val outer = 16.dp
+    val inner = 4.dp
+    val start = if (index == 0) outer else inner
+    val end = if (index == count - 1) outer else inner
+    return RoundedCornerShape(
+        topStart = start,
+        bottomStart = start,
+        topEnd = end,
+        bottomEnd = end,
+    )
 }
 
 @Composable
 private fun VideoActionItem(
-    icon: ImageVector,
-    label: String,
-    count: Long?,
+    text: String,
+    description: String,
+    shape: Shape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    iconSize: Dp = 20.dp,
     toggleValue: Boolean? = null,
     active: Boolean = false,
     stateLabel: String? = null,
+    glyph: (@Composable (tint: Color, container: Color) -> Unit)? = null,
 ) {
-    val shape = MaterialTheme.shapes.large
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScale = BilumeMotion.pressScaleLayer(
-        interactionSource = interactionSource,
-        pressedScale = 0.96f,
-    )
+    val pressed by interactionSource.collectIsPressedAsState()
+    val reducedMotion = rememberReduceMotion()
     val emphasized = active || toggleValue == true
-    val containerColor = if (emphasized) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        Color.Transparent
-    }
+    val container by animateColorAsState(
+        targetValue = if (emphasized) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        animationSpec = BilumeMotion.effectsFast(),
+        label = "videoActionContainer",
+    )
     val contentColor = if (emphasized) {
         MaterialTheme.colorScheme.onSecondaryContainer
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val labelColor = if (emphasized) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
+    var popActive by remember { mutableStateOf(false) }
+    var previousEmphasized by remember { mutableStateOf(emphasized) }
+    LaunchedEffect(emphasized) {
+        val shouldPop = emphasized && !previousEmphasized && !reducedMotion
+        previousEmphasized = emphasized
+        popActive = false
+        if (shouldPop) {
+            popActive = true
+            try {
+                delay(ActionPopMillis)
+            } finally {
+                popActive = false
+            }
+        }
     }
-    val countLabel = count?.let { formatCount(it) }
+    val scale by animateFloatAsState(
+        targetValue = when {
+            reducedMotion -> 1f
+            popActive -> ActionPopScale
+            pressed -> ActionPressScale
+            else -> 1f
+        },
+        animationSpec = BilumeMotion.spatialFast(),
+        label = "videoActionScale",
+    )
     val interactionModifier = if (toggleValue != null) {
         Modifier.toggleable(
             value = toggleValue,
@@ -399,50 +447,75 @@ private fun VideoActionItem(
     }
     Column(
         modifier = modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 64.dp)
-            .then(pressScale)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 56.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
-            .background(containerColor)
+            .background(container)
             .bilumeFocusBorder(shape)
             .then(interactionModifier)
             .semantics(mergeDescendants = true) {
-                contentDescription = if (countLabel != null) "$label $countLabel" else label
+                contentDescription = if (description == text) description else "$description $text"
                 if (stateLabel != null) {
                     stateDescription = stateLabel
                 }
             }
-            .padding(horizontal = 2.dp, vertical = 8.dp),
+            .padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        BilumeIcon(
-            icon = icon,
-            contentDescription = null,
-            size = 24.dp,
-            tint = contentColor,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMediumEmphasized,
-            color = labelColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
         Box(
-            modifier = Modifier.heightIn(min = 16.dp),
+            modifier = Modifier.size(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (countLabel != null) {
-                Text(
-                    text = countLabel,
-                    style = MaterialTheme.typography.labelSmallEmphasized.copy(fontFeatureSettings = "tnum"),
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            when {
+                glyph != null -> glyph(contentColor, container)
+                icon != null -> BilumeIcon(
+                    icon = icon,
+                    contentDescription = null,
+                    size = iconSize,
+                    tint = contentColor,
                 )
             }
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = text,
+            style = if (emphasized) {
+                MaterialTheme.typography.labelSmallEmphasized
+            } else {
+                MaterialTheme.typography.labelSmall
+            },
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private const val ActionPressScale = 0.95f
+private const val ActionPopScale = 1.06f
+private const val ActionPopMillis = 140L
+
+@Composable
+private fun CoinGlyph(tint: Color) {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .border(1.5.dp, tint, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "币",
+            style = MaterialTheme.typography.labelSmallEmphasized.copy(
+                fontSize = 10.sp,
+                lineHeight = 10.sp,
+            ),
+            color = tint,
+            maxLines = 1,
+        )
     }
 }
 
@@ -456,28 +529,11 @@ private fun VideoDescriptionSection(description: String) {
         )
         return
     }
-    var expanded by rememberSaveable(description) { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        RichText(
-            text = description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = if (expanded) Int.MAX_VALUE else 3,
-            overflow = TextOverflow.Ellipsis,
-        )
-        TextButton(
-            onClick = { expanded = !expanded },
-            modifier = Modifier
-                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                .semantics { contentDescription = if (expanded) "收起简介" else "展开简介" },
-        ) {
-            Text(
-                text = if (expanded) "收起简介" else "展开简介",
-                style = MaterialTheme.typography.labelLargeEmphasized,
-            )
-        }
-    }
+    RichText(
+        text = description,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
 }
 
 /** 相关推荐卡片，复用 core:ui 的列表卡片。 */

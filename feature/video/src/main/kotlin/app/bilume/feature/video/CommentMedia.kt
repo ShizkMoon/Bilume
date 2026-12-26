@@ -1,5 +1,6 @@
 package app.bilume.feature.video
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -38,6 +40,7 @@ internal fun CommentBody(
     overflow: TextOverflow,
     modifier: Modifier = Modifier,
     onTextLayout: (TextLayoutResult) -> Unit = {},
+    onImageClick: (Int) -> Unit = {},
 ) {
     val displayText = remember(content, emotes) {
         emotes.keys.fold(content) { acc, token -> acc.replace(token, "") }.trim()
@@ -81,10 +84,14 @@ internal fun CommentBody(
                 images.forEachIndexed { index, url ->
                     AsyncImage(
                         model = url,
-                        contentDescription = "评论图片 ${index + 1}",
+                        contentDescription = null,
                         modifier = Modifier
                             .size(96.dp)
                             .clip(MaterialTheme.shapes.small)
+                            .clickable(
+                                onClickLabel = "查看大图",
+                                role = Role.Button,
+                            ) { onImageClick(index) }
                             .semantics { contentDescription = "评论图片 ${index + 1}" },
                         contentScale = ContentScale.Crop,
                     )

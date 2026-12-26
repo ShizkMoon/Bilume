@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -64,6 +65,7 @@ fun VideoCommentRow(
     val nowSec = remember { System.currentTimeMillis() / 1000L }
     var expanded by rememberSaveable(comment.rpid) { mutableStateOf(false) }
     var canExpand by remember(comment.rpid) { mutableStateOf(false) }
+    var viewerIndex by remember(comment.rpid) { mutableStateOf<Int?>(null) }
     val collapsedLines = maxContentLines.coerceAtLeast(1)
     Row(
         modifier = modifier
@@ -130,7 +132,17 @@ fun VideoCommentRow(
                         canExpand = true
                     }
                 },
+                onImageClick = { index -> viewerIndex = index },
             )
+            viewerIndex?.let { index ->
+                if (comment.images.isNotEmpty()) {
+                    CommentImageViewer(
+                        images = comment.images,
+                        initialIndex = index,
+                        onDismiss = { viewerIndex = null },
+                    )
+                }
+            }
             if (canExpand || expanded) {
                 TextButton(
                     onClick = { expanded = !expanded },
@@ -152,47 +164,84 @@ fun VideoCommentRow(
             if (showReplies && (comment.replies.isNotEmpty() || comment.replyCount > 0)) {
                 val total = maxOf(comment.replyCount, comment.replies.size)
                 val preview = comment.replies.take(REPLY_PREVIEW_LIMIT)
-                if (preview.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        preview.forEach { reply ->
-                            ReplyRow(
-                                reply = reply,
-                                nowSec = nowSec,
-                                isUpAuthor = upAuthorMid != null && reply.author.mid == upAuthorMid,
-                            )
-                        }
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                var repliesExpanded by rememberSaveable(comment.rpid) { mutableStateOf(true) }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
-                    Text(
-                        text = "共 ${formatCount(total.toLong())} 条回复",
-                        style = MaterialTheme.typography.labelMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (onOpenReplies != null) {
-                        val allShown = total <= preview.size
-                        TextButton(
-                            onClick = { onOpenReplies(comment) },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                                .semantics {
-                                    contentDescription = if (allShown) {
-                                        "查看 ${total} 条回复"
-                                    } else {
-                                        "查看全部 ${total} 条回复"
-                                    }
-                                },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = if (allShown) "查看回复" else "查看全部",
-                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                text = "共 ${formatCount(total.toLong())} 条回复",
+                                style = MaterialTheme.typography.labelMediumEmphasized,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
                             )
+                            if (preview.size > 1) {
+                                TextButton(
+                                    onClick = { repliesExpanded = !repliesExpanded },
+                                    shapes = ButtonDefaults.shapes(),
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                                        .semantics {
+                                            contentDescription = if (repliesExpanded) "收起回复" else "展开回复"
+                                        },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = if (repliesExpanded) "收起" else "展开",
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
+                                    )
+                                }
+                            }
+                        }
+                        if (repliesExpanded && preview.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                preview.forEach { reply ->
+                                    ReplyRow(
+                                        reply = reply,
+                                        nowSec = nowSec,
+                                        isUpAuthor = upAuthorMid != null && reply.author.mid == upAuthorMid,
+                                        rootAuthorName = comment.author.name,
+                                        isThreadAuthor = comment.author.mid != 0L &&
+                                            reply.author.mid == comment.author.mid,
+                                    )
+                                }
+                            }
+                        }
+                        if (onOpenReplies != null) {
+                            val allShown = total <= preview.size
+                            TextButton(
+                                onClick = { onOpenReplies(comment) },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                                    .semantics {
+                                        contentDescription = if (allShown) {
+                                            "查看 $total 条回复"
+                                        } else {
+                                            "查看全部 $total 条回复"
+                                        }
+                                    },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = if (allShown) "查看回复" else "查看全部",
+                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                )
+                            }
                         }
                     }
                 }
@@ -323,105 +372,150 @@ internal fun ReplyRow(
     onReply: ((Reply) -> Unit)? = null,
     maxLines: Int = 3,
     isUpAuthor: Boolean = false,
+    rootAuthorName: String? = null,
+    isThreadAuthor: Boolean = false,
+    tonalContainer: Boolean = false,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    var viewerIndex by remember(reply.rpid) { mutableStateOf<Int?>(null) }
+    val containerColor = if (tonalContainer) {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    } else {
+        Color.Transparent
+    }
+    val shape = if (tonalContainer) MaterialTheme.shapes.large else RectangleShape
+    val contentPadding = if (tonalContainer) {
+        PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+    } else {
+        PaddingValues(vertical = 2.dp)
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = containerColor,
     ) {
-        UserAvatar(
-            url = reply.author.avatarUrl,
-            name = reply.author.name,
-            size = 24.dp,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val target = reply.replyToName?.takeIf { it.isNotBlank() }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = buildString {
-                        append(reply.author.name.ifBlank { "我" })
-                        if (target != null) append(" 回复 $target")
-                    },
-                    style = MaterialTheme.typography.labelMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (isUpAuthor) {
-                    Spacer(Modifier.width(8.dp))
-                    CommentTonalLabel(
-                        text = "UP",
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            UserAvatar(
+                url = reply.author.avatarUrl,
+                name = reply.author.name,
+                size = 24.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = reply.author.name.ifBlank { "我" },
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isUpAuthor) {
+                        Spacer(Modifier.width(8.dp))
+                        CommentTonalLabel(
+                            text = "UP",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    } else if (isThreadAuthor) {
+                        Spacer(Modifier.width(8.dp))
+                        CommentTonalLabel(
+                            text = "楼主",
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+                }
+                val target = reply.replyToName?.takeIf { it.isNotBlank() }
+                    ?: rootAuthorName?.takeIf { it.isNotBlank() }
+                if (target != null) {
+                    Text(
+                        text = "回复 @$target",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            CommentBody(
-                content = reply.content,
-                images = reply.images,
-                emotes = reply.emotes,
-                textStyle = MaterialTheme.typography.bodySmall,
-                textColor = MaterialTheme.colorScheme.onSurface,
-                maxLines = maxLines,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = if (reply.rpid < 0L) "发送中…" else formatRelativeTime(reply.createdAtSec, nowSec),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (onLike != null || onDislike != null || onReply != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (onLike != null) {
-                        ReactionToggleButton(
-                            active = reply.liked,
-                            icon = BilumeIcons.ThumbUp,
-                            count = reply.likeCount,
-                            activeDescription = "取消回复点赞，当前 ${reply.likeCount} 赞",
-                            inactiveDescription = "点赞回复，当前 ${reply.likeCount} 赞",
-                            nextActive = !reply.liked,
-                            onClick = { onLike(reply) },
-                        )
-                    }
-                    if (onDislike != null) {
-                        ReactionToggleButton(
-                            active = reply.disliked,
-                            icon = BilumeIcons.ThumbDown,
-                            count = 0,
-                            activeDescription = "取消回复点踩",
-                            inactiveDescription = "点踩回复",
-                            nextActive = !reply.disliked,
-                            onClick = { onDislike(reply) },
-                            showCount = false,
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (onReply != null) {
-                        TextButton(
-                            onClick = { onReply(reply) },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .bilumeFocusBorder(MaterialTheme.shapes.medium)
-                                .semantics { contentDescription = "回复 ${reply.author.name}" },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = "回复",
-                                style = MaterialTheme.typography.labelLargeEmphasized,
+                CommentBody(
+                    content = reply.content,
+                    images = reply.images,
+                    emotes = reply.emotes,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    maxLines = maxLines,
+                    overflow = TextOverflow.Ellipsis,
+                    onImageClick = { index -> viewerIndex = index },
+                )
+                Text(
+                    text = if (reply.rpid < 0L) "发送中…" else formatRelativeTime(reply.createdAtSec, nowSec),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onLike != null || onDislike != null || onReply != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (onLike != null) {
+                            ReactionToggleButton(
+                                active = reply.liked,
+                                icon = BilumeIcons.ThumbUp,
+                                count = reply.likeCount,
+                                activeDescription = "取消回复点赞，当前 ${reply.likeCount} 赞",
+                                inactiveDescription = "点赞回复，当前 ${reply.likeCount} 赞",
+                                nextActive = !reply.liked,
+                                onClick = { onLike(reply) },
                             )
+                        }
+                        if (onDislike != null) {
+                            ReactionToggleButton(
+                                active = reply.disliked,
+                                icon = BilumeIcons.ThumbDown,
+                                count = 0,
+                                activeDescription = "取消回复点踩",
+                                inactiveDescription = "点踩回复",
+                                nextActive = !reply.disliked,
+                                onClick = { onDislike(reply) },
+                                showCount = false,
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (onReply != null) {
+                            TextButton(
+                                onClick = { onReply(reply) },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                                    .semantics { contentDescription = "回复 ${reply.author.name}" },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = "回复",
+                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+    viewerIndex?.let { index ->
+        if (reply.images.isNotEmpty()) {
+            CommentImageViewer(
+                images = reply.images,
+                initialIndex = index,
+                onDismiss = { viewerIndex = null },
+            )
         }
     }
 }
