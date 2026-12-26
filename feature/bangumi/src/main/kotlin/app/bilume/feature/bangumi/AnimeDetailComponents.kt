@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.AnimeSubject
 
 /** 番剧详情页统一二级顶栏：原生 M3 LargeTopAppBar，随内容滚动折叠。 */
@@ -229,6 +230,7 @@ internal fun AnimeDetailEpisodeRow(
             .fillMaxWidth()
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.medium)
+            .bilumeFocusBorder(MaterialTheme.shapes.medium)
             .clickable(
                 enabled = enabled,
                 role = Role.Button,

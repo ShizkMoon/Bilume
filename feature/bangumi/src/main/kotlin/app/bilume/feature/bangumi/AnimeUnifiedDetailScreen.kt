@@ -59,6 +59,7 @@ import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.model.AnimeEpisode
 import app.bilume.core.model.AnimePlaySource
@@ -592,6 +593,7 @@ private fun UnifiedEpisodeRow(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clip(MaterialTheme.shapes.medium)
+            .bilumeFocusBorder(MaterialTheme.shapes.medium)
             .then(
                 if (enabled) {
                     Modifier.clickable(role = Role.Button, onClick = onClick)

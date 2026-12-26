@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -66,6 +67,7 @@ import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.model.AnimeEpisode
 import app.bilume.core.model.AnimeSubject
@@ -506,6 +508,8 @@ private fun EpisodeRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .bilumeFocusBorder(MaterialTheme.shapes.medium)
             .clickable(role = Role.Button, onClick = onClick),
     )
 }
@@ -836,6 +840,8 @@ private fun RuleRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .bilumeFocusBorder(MaterialTheme.shapes.medium)
             .clickable(role = Role.Button, onClick = onClick),
     )
 }
@@ -900,6 +906,8 @@ private fun OptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .bilumeFocusBorder(MaterialTheme.shapes.medium)
             .clickable(role = Role.RadioButton, onClick = onClick),
     )
 }

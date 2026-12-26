@@ -68,6 +68,7 @@ import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.model.AnimeSubject
@@ -596,7 +597,9 @@ private fun AnimeGridCard(
     val subject = card.subject
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .bilumeFocusBorder(MaterialTheme.shapes.medium),
         shape = MaterialTheme.shapes.medium,
         color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -755,7 +758,9 @@ private fun FollowGridItem(
     val subject = followed.subject
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .bilumeFocusBorder(MaterialTheme.shapes.medium),
         shape = MaterialTheme.shapes.medium,
         color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -903,7 +908,9 @@ private fun AnimeSubjectRow(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .bilumeFocusBorder(MaterialTheme.shapes.medium),
         shape = MaterialTheme.shapes.medium,
         color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
