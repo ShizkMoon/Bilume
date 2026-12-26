@@ -847,14 +847,7 @@ class DefaultAuthRepository(
     }
 
     private suspend fun openLoginAttemptLocked(): LoginAttempt {
-        val snapshot = loginBaseline ?: withContext(ioDispatcher) { cookieStore.readAll() }
-        val epoch = synchronized(authLock) {
-            val openedEpoch = cookieGuard.advance()
-            loginBaseline = snapshot
-            loginBaselineOwnerEpoch = openedEpoch
-            activeQrAttempt = null
-            openedEpoch
-        }
+        val (epoch, snapshot) = openLoginBaselineAndAdvance()
         try {
             withContext(ioDispatcher) { cookieStore.writeAll(emptyList()) }
         } catch (throwable: Throwable) {
@@ -866,6 +859,41 @@ class DefaultAuthRepository(
             throw throwable
         }
         return LoginAttempt(epoch = epoch, cookieSnapshot = snapshot)
+    }
+
+    /**
+     * 在 authLock 内原子建立事务基线并推进 epoch。
+     *
+     * 已有共享基线时直接复用；需要读盘时在锁外读取，再按读取前捕获的 epoch 复核。
+     * 读盘期间若有提交/登出推进 epoch，视为并发状态变化，丢弃旧快照后重试，
+     * 保证新事务不会用过期基线覆盖刚提交的 Cookie 与会话。
+     */
+    private suspend fun openLoginBaselineAndAdvance(): Pair<Long, List<StoredCookie>> {
+        while (true) {
+            val existing = synchronized(authLock) {
+                loginBaseline?.let { baseline -> return@synchronized openAttemptLocked(baseline) }
+                null
+            }
+            if (existing != null) return existing
+            val observedEpoch = synchronized(authLock) { cookieGuard.currentEpoch() }
+            val snapshot = withContext(ioDispatcher) { cookieStore.readAll() }
+            val opened = synchronized(authLock) {
+                if (loginBaseline != null || cookieGuard.currentEpoch() != observedEpoch) {
+                    null
+                } else {
+                    openAttemptLocked(snapshot)
+                }
+            }
+            if (opened != null) return opened
+        }
+    }
+
+    private fun openAttemptLocked(snapshot: List<StoredCookie>): Pair<Long, List<StoredCookie>> {
+        val openedEpoch = cookieGuard.advance()
+        loginBaseline = snapshot
+        loginBaselineOwnerEpoch = openedEpoch
+        activeQrAttempt = null
+        return openedEpoch to snapshot
     }
 
     /**

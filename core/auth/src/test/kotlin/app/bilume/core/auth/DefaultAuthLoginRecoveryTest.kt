@@ -4,6 +4,8 @@ import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.datastore.SessionData
+import app.bilume.core.network.CookieRefreshInfo
+import app.bilume.core.network.CookieRefreshResult
 import app.bilume.core.network.LoginResult
 import app.bilume.core.network.ProtocolConfig
 import app.bilume.core.network.QrGenerate
@@ -13,6 +15,7 @@ import app.bilume.core.network.StoredCookie
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -352,6 +355,89 @@ class DefaultAuthLoginRecoveryTest {
         } finally {
             delegate.close()
         }
+    }
+
+    @Test
+    fun `login baseline read retries after concurrent refresh commit`() = runBlocking {
+        val store = FakeCookieStore(oldCookies)
+        val harness = AuthHarness(session = oldSession, cookies = oldCookies, cookieStore = store)
+        harness.restoreB()
+        val beforeEpoch = harness.repository.currentAuthEpoch()
+
+        val newCookies = listOf(
+            cookie("SESSDATA", "sess-refreshed"),
+            cookie("DedeUserID", "2002"),
+            cookie("bili_jct", "csrf-refreshed"),
+        )
+        val readEntered = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val oneShot = AtomicBoolean(true)
+        store.readHook = { snapshot ->
+            if (snapshot == oldCookies && oneShot.compareAndSet(true, false)) {
+                readEntered.countDown()
+                if (!releaseRead.await(5, TimeUnit.SECONDS)) {
+                    throw IllegalStateException("baseline read latch timed out")
+                }
+            }
+        }
+
+        harness.api.cookieRefreshHandler = {
+            harness.cookieStore.writeAll(newCookies)
+            AppResult.Success(
+                CookieRefreshResult(
+                    refreshed = true,
+                    info = CookieRefreshInfo(refresh = true, refreshToken = "b-refresh-new"),
+                ),
+            )
+        }
+        val navB = sampleNav.copy(
+            mid = 2002L,
+            uname = "B",
+            face = "https://i0.hdslb.com/2002.png",
+        )
+        harness.api.navHandler = { AppResult.Success(navB) }
+
+        val login = async(Dispatchers.Default) {
+            harness.repository.loginBySms(
+                cid = "86",
+                tel = "13800000000",
+                code = "123456",
+                captchaKey = "captcha-key",
+            )
+        }
+        try {
+            assertTrue(readEntered.await(5, TimeUnit.SECONDS), "登录事务应停在基线读取")
+            val refresh = async(Dispatchers.Default) { harness.repository.refreshCookieIfNeeded() }
+            assertIs<AppResult.Success<Unit>>(refresh.await())
+            val committed = assertIs<SessionData>(harness.sessionStore.stored)
+            assertEquals(newCookies, committed.cookies)
+            assertEquals("b-refresh-new", committed.refreshToken)
+
+            harness.api.smsLoginHandler = {
+                harness.cookieStore.writeAll(
+                    listOf(
+                        cookie("SESSDATA", "sess-stale"),
+                        cookie("bili_jct", "csrf-stale"),
+                    ),
+                )
+                AppResult.Failure(AppError.Api(-105, "验证码错误", ApiErrorKind.Unknown))
+            }
+        } finally {
+            releaseRead.countDown()
+        }
+
+        val result = login.await()
+        assertIs<AuthResult.Failure>(result)
+        assertEquals(
+            newCookies,
+            store.cookies,
+            "失败恢复应回到并发提交后的 Cookie，而不是读取窗口里的旧快照",
+        )
+        assertEquals("sess-refreshed", harness.cookieJar.cookieValue("SESSDATA"))
+        val stored = assertIs<SessionData>(harness.sessionStore.stored)
+        assertEquals(2002L, stored.mid)
+        assertEquals(newCookies, stored.cookies)
+        assertTrue(harness.repository.currentAuthEpoch() != beforeEpoch)
     }
 
     @Test
