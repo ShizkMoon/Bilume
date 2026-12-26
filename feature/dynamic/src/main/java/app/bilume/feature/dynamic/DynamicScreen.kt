@@ -126,10 +126,17 @@ internal fun dynamicItemTypeKey(item: DynamicItem): String = when (item) {
  * Lazy-list key for a dynamic item: type, server id and list index.
  *
  * The type separates items that share an id across kinds, and the index keeps duplicate rows
- * from colliding when a page repeats the same id or has no id at all.
+ * from colliding when a page repeats the same id or has no id at all. Blank ids use a separate
+ * namespace so a server id literally equal to [BLANK_ID_NAMESPACE] cannot collide with them.
  */
 internal fun dynamicItemKey(index: Int, item: DynamicItem): String =
-    "${dynamicItemTypeKey(item)}:${item.id.ifBlank { "none" }}:$index"
+    if (item.id.isBlank()) {
+        "$BLANK_ID_NAMESPACE:${dynamicItemTypeKey(item)}:$index"
+    } else {
+        "${dynamicItemTypeKey(item)}:${item.id}:$index"
+    }
+
+private const val BLANK_ID_NAMESPACE = "blank"
 
 /**
  * Lazy-list keys for a whole page: non-blank ids use their occurrence ordinal within the same

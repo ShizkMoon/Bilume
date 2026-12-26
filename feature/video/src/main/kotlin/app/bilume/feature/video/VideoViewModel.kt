@@ -1605,10 +1605,32 @@ class VideoViewModel(
                 likeCount = (before.likeCount + if (liked) 1 else -1).coerceAtLeast(0),
             )
             _uiState.update { it.copy(actionState = optimistic) }
-            when (val result = deps.actions.toggleLike(detail.bvid, detail.aid, before.liked, before.likeCount)) {
-                is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }
+            when (
+                val result = deps.actions.toggleLike(
+                    detail.bvid,
+                    detail.aid,
+                    before.liked,
+                    before.likeCount,
+                    currentState = before,
+                )
+            ) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(
+                        actionState = it.actionState.copy(
+                            liked = result.value.liked,
+                            likeCount = result.value.likeCount,
+                        ),
+                    )
+                }
                 is AppResult.Failure -> {
-                    _uiState.update { it.copy(actionState = before) }
+                    _uiState.update {
+                        it.copy(
+                            actionState = it.actionState.copy(
+                                liked = before.liked,
+                                likeCount = before.likeCount,
+                            ),
+                        )
+                    }
                     emitMessage("操作失败，请稍后重试")
                 }
             }
@@ -1628,10 +1650,32 @@ class VideoViewModel(
             _uiState.update {
                 it.copy(actionState = before.copy(coinCount = before.coinCount + 1, coined = true))
             }
-            when (val result = deps.actions.addCoin(detail.bvid, detail.aid, 1, before.coinCount)) {
-                is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }
+            when (
+                val result = deps.actions.addCoin(
+                    detail.bvid,
+                    detail.aid,
+                    1,
+                    before.coinCount,
+                    currentState = before,
+                )
+            ) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(
+                        actionState = it.actionState.copy(
+                            coinCount = result.value.coinCount,
+                            coined = result.value.coined,
+                        ),
+                    )
+                }
                 is AppResult.Failure -> {
-                    _uiState.update { it.copy(actionState = before) }
+                    _uiState.update {
+                        it.copy(
+                            actionState = it.actionState.copy(
+                                coinCount = before.coinCount,
+                                coined = before.coined,
+                            ),
+                        )
+                    }
                     emitMessage("操作失败，请稍后重试")
                 }
             }
@@ -1663,11 +1707,26 @@ class VideoViewModel(
                     detail.aid,
                     before.favorited,
                     before.favoriteCount,
+                    currentState = before,
                 )
             ) {
-                is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }
+                is AppResult.Success -> _uiState.update {
+                    it.copy(
+                        actionState = it.actionState.copy(
+                            favorited = result.value.favorited,
+                            favoriteCount = result.value.favoriteCount,
+                        ),
+                    )
+                }
                 is AppResult.Failure -> {
-                    _uiState.update { it.copy(actionState = before) }
+                    _uiState.update {
+                        it.copy(
+                            actionState = it.actionState.copy(
+                                favorited = before.favorited,
+                                favoriteCount = before.favoriteCount,
+                            ),
+                        )
+                    }
                     emitMessage("操作失败，请稍后重试")
                 }
             }
@@ -1693,10 +1752,31 @@ class VideoViewModel(
                     ),
                 )
             }
-            when (val result = deps.actions.toggleFollow(detail.up.mid, before.followed, before.followerCount)) {
-                is AppResult.Success -> _uiState.update { it.copy(upActionState = result.value) }
+            when (
+                val result = deps.actions.toggleFollow(
+                    detail.up.mid,
+                    before.followed,
+                    before.followerCount,
+                    currentState = before,
+                )
+            ) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(
+                        upActionState = it.upActionState.copy(
+                            followed = result.value.followed,
+                            followerCount = result.value.followerCount,
+                        ),
+                    )
+                }
                 is AppResult.Failure -> {
-                    _uiState.update { it.copy(upActionState = before) }
+                    _uiState.update {
+                        it.copy(
+                            upActionState = it.upActionState.copy(
+                                followed = before.followed,
+                                followerCount = before.followerCount,
+                            ),
+                        )
+                    }
                     emitMessage("操作失败，请稍后重试")
                 }
             }

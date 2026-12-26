@@ -245,10 +245,15 @@ class FakeProfileOfflineRepository(
 
     override val loading: Flow<Boolean> = loadingFlow
 
+    /** Simulates download-state usage updates, including unfinished temporary files. */
+    val usedBytesFlow = MutableStateFlow(0L)
+
+    override val usedBytes: Flow<Long>
+        get() = usedBytesError?.let { error -> flow { throw error } } ?: usedBytesFlow
+
+    /** Simulated disk total observed by the next [refresh]. */
     var usedBytesValue: Long = 0L
     var usedBytesError: Throwable? = null
-    var usedBytesCalls: Int = 0
-        private set
 
     var refreshCalls: Int = 0
         private set
@@ -260,11 +265,6 @@ class FakeProfileOfflineRepository(
         refreshCalls += 1
         refreshError?.let { throw it }
         refreshItems?.let { itemsFlow.value = it }
-    }
-
-    override suspend fun usedBytes(): Long {
-        usedBytesCalls += 1
-        usedBytesError?.let { throw it }
-        return usedBytesValue
+        if (usedBytesError == null) usedBytesFlow.value = usedBytesValue
     }
 }

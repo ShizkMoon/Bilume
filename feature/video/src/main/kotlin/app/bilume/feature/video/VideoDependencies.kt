@@ -302,18 +302,45 @@ interface VideoActionPort {
     fun videoState(bvid: String, defaults: ActionState): ActionState
     fun userState(mid: Long, defaults: ActionState): ActionState
 
-    suspend fun toggleLike(bvid: String, aid: Long, currentLiked: Boolean, currentLikeCount: Int): AppResult<ActionState>
-    suspend fun addCoin(bvid: String, aid: Long, count: Int = 1, currentCoinCount: Int = 0): AppResult<ActionState>
+    suspend fun toggleLike(
+        bvid: String,
+        aid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentState: ActionState? = null,
+    ): AppResult<ActionState>
+
+    suspend fun addCoin(
+        bvid: String,
+        aid: Long,
+        count: Int = 1,
+        currentCoinCount: Int = 0,
+        currentState: ActionState? = null,
+    ): AppResult<ActionState>
+
     suspend fun toggleFavorite(
         bvid: String,
         aid: Long,
         currentFavorited: Boolean,
         currentFavoriteCount: Int = 0,
         folderId: Long? = null,
+        currentState: ActionState? = null,
     ): AppResult<ActionState>
 
-    suspend fun toggleFollow(mid: Long, currentFollowing: Boolean, currentFollowerCount: Int = 0): AppResult<ActionState>
-    suspend fun forward(bvid: String, aid: Long, content: String? = null, currentForwardCount: Int = 0): AppResult<ActionState>
+    suspend fun toggleFollow(
+        mid: Long,
+        currentFollowing: Boolean,
+        currentFollowerCount: Int = 0,
+        currentState: ActionState? = null,
+    ): AppResult<ActionState>
+
+    suspend fun forward(
+        bvid: String,
+        aid: Long,
+        content: String? = null,
+        currentForwardCount: Int = 0,
+        currentState: ActionState? = null,
+    ): AppResult<ActionState>
 }
 
 class RepositoryVideoActionPort(private val repo: ActionRepository) : VideoActionPort {
@@ -323,11 +350,21 @@ class RepositoryVideoActionPort(private val repo: ActionRepository) : VideoActio
     override fun videoState(bvid: String, defaults: ActionState): ActionState = repo.videoState(bvid, defaults)
     override fun userState(mid: Long, defaults: ActionState): ActionState = repo.userState(mid, defaults)
 
-    override suspend fun toggleLike(bvid: String, aid: Long, currentLiked: Boolean, currentLikeCount: Int): AppResult<ActionState> =
-        repo.toggleLike(bvid, aid, currentLiked, currentLikeCount)
+    override suspend fun toggleLike(
+        bvid: String,
+        aid: Long,
+        currentLiked: Boolean,
+        currentLikeCount: Int,
+        currentState: ActionState?,
+    ): AppResult<ActionState> = repo.toggleLike(bvid, aid, currentLiked, currentLikeCount, currentState)
 
-    override suspend fun addCoin(bvid: String, aid: Long, count: Int, currentCoinCount: Int): AppResult<ActionState> =
-        repo.addCoin(bvid, aid, count, currentCoinCount)
+    override suspend fun addCoin(
+        bvid: String,
+        aid: Long,
+        count: Int,
+        currentCoinCount: Int,
+        currentState: ActionState?,
+    ): AppResult<ActionState> = repo.addCoin(bvid, aid, count, currentCoinCount, currentState)
 
     override suspend fun toggleFavorite(
         bvid: String,
@@ -335,13 +372,30 @@ class RepositoryVideoActionPort(private val repo: ActionRepository) : VideoActio
         currentFavorited: Boolean,
         currentFavoriteCount: Int,
         folderId: Long?,
-    ): AppResult<ActionState> = repo.toggleFavorite(bvid, aid, currentFavorited, currentFavoriteCount, folderId)
+        currentState: ActionState?,
+    ): AppResult<ActionState> = repo.toggleFavorite(
+        bvid,
+        aid,
+        currentFavorited,
+        currentFavoriteCount,
+        folderId,
+        currentState,
+    )
 
-    override suspend fun toggleFollow(mid: Long, currentFollowing: Boolean, currentFollowerCount: Int): AppResult<ActionState> =
-        repo.toggleFollow(mid, currentFollowing, currentFollowerCount)
+    override suspend fun toggleFollow(
+        mid: Long,
+        currentFollowing: Boolean,
+        currentFollowerCount: Int,
+        currentState: ActionState?,
+    ): AppResult<ActionState> = repo.toggleFollow(mid, currentFollowing, currentFollowerCount, currentState)
 
-    override suspend fun forward(bvid: String, aid: Long, content: String?, currentForwardCount: Int): AppResult<ActionState> =
-        repo.forward(bvid, aid, content, currentForwardCount)
+    override suspend fun forward(
+        bvid: String,
+        aid: Long,
+        content: String?,
+        currentForwardCount: Int,
+        currentState: ActionState?,
+    ): AppResult<ActionState> = repo.forward(bvid, aid, content, currentForwardCount, currentState)
 }
 
 /** 时间轴标记端口（由 `TimelineMarkRepository` 适配）。 */

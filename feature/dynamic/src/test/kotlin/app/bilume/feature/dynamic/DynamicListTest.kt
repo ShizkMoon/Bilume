@@ -53,7 +53,7 @@ class DynamicListTest {
         val second = DynamicItem.Text(id = "", content = "同一条内容")
 
         assertNotEquals(dynamicItemKey(0, first), dynamicItemKey(1, second))
-        assertEquals("text:none:0", dynamicItemKey(0, first))
+        assertEquals("blank:text:0", dynamicItemKey(0, first))
     }
 
     @Test
@@ -90,9 +90,19 @@ class DynamicListTest {
         val blank = DynamicItem.Text(id = "", content = "b")
 
         assertEquals(
-            listOf("text:dup:0", "text:dup:1", "text:none:2"),
+            listOf("text:dup:0", "text:dup:1", "blank:text:2"),
             dynamicItemKeys(listOf(duplicate, duplicate.copy(), blank)),
         )
+    }
+
+    @Test
+    fun `blank ids do not collide with the literal none id`() {
+        val blank = DynamicItem.Text(id = "", content = "blank")
+        val none = DynamicItem.Text(id = "none", content = "none")
+        val keys = dynamicItemKeys(listOf(blank, none, blank.copy()))
+
+        assertEquals(listOf("blank:text:0", "text:none:0", "blank:text:2"), keys)
+        assertEquals(keys.size, keys.toSet().size)
     }
 
     @Test

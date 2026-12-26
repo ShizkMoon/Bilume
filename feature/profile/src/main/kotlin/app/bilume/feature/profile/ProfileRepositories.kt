@@ -38,9 +38,10 @@ internal interface ProfileOfflineRepository {
 
     val loading: Flow<Boolean>
 
-    suspend fun refresh()
+    /** 当前离线占用字节数（含未完成临时文件），随下载状态变化发布。 */
+    val usedBytes: Flow<Long>
 
-    suspend fun usedBytes(): Long
+    suspend fun refresh()
 }
 
 internal class CoreProfileUserRepository(
@@ -110,7 +111,9 @@ internal class CoreProfileOfflineRepository(
             }
     }
 
-    override suspend fun usedBytes(): Long = downloads.usageBytes()
+    override val usedBytes: Flow<Long> = downloads.state
+        .map { state -> state.records.sumOf { it.downloadedBytes.coerceAtLeast(0L) } }
+        .distinctUntilChanged()
 
     override val loading: Flow<Boolean> = downloads.state.map { it.loading }.distinctUntilChanged()
 

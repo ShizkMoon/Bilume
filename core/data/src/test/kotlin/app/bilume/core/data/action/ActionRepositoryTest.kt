@@ -130,4 +130,103 @@ class ActionRepositoryTest {
         assertFalse(repository.userState(42L, ActionState(followed = false)).followed)
         assertFalse(repository.videoState("BV1", ActionState(forwarded = false)).forwarded)
     }
+
+    @Test
+    fun videoActionSequencePreservesFullStateAndCountBaselines() = runTest {
+        val repository = ActionRepository(RecordingActionApi())
+        val initial = ActionState(
+            liked = false,
+            likeCount = 10,
+            coinCount = 100,
+            favorited = false,
+            favoriteCount = 3,
+            forwarded = false,
+            forwardCount = 4,
+        )
+
+        val liked = (repository.toggleLike(
+            "BV1",
+            1L,
+            currentLiked = false,
+            currentLikeCount = 10,
+            currentState = initial,
+        ) as AppResult.Success).value
+        assertTrue(liked.liked)
+        assertEquals(11, liked.likeCount)
+        assertEquals(100, liked.coinCount)
+        assertEquals(3, liked.favoriteCount)
+        assertEquals(4, liked.forwardCount)
+
+        val coined = (repository.addCoin(
+            "BV1",
+            1L,
+            count = 1,
+            currentCoinCount = liked.coinCount,
+            currentState = liked,
+        ) as AppResult.Success).value
+        assertTrue(coined.coined)
+        assertEquals(101, coined.coinCount)
+        assertEquals(11, coined.likeCount)
+        assertEquals(3, coined.favoriteCount)
+        assertEquals(4, coined.forwardCount)
+
+        val favorited = (repository.toggleFavorite(
+            "BV1",
+            1L,
+            currentFavorited = false,
+            currentFavoriteCount = 3,
+            currentState = coined,
+        ) as AppResult.Success).value
+        assertTrue(favorited.favorited)
+        assertEquals(4, favorited.favoriteCount)
+        assertEquals(11, favorited.likeCount)
+        assertEquals(101, favorited.coinCount)
+        assertEquals(4, favorited.forwardCount)
+
+        val forwarded = (repository.forward(
+            "BV1",
+            1L,
+            currentForwardCount = 4,
+            currentState = favorited,
+        ) as AppResult.Success).value
+        assertTrue(forwarded.forwarded)
+        assertEquals(5, forwarded.forwardCount)
+        assertEquals(11, forwarded.likeCount)
+        assertEquals(101, forwarded.coinCount)
+        assertEquals(4, forwarded.favoriteCount)
+
+        val merged = repository.videoState("BV1", initial)
+        assertEquals(forwarded, merged)
+    }
+
+    @Test
+    fun failedCoinRollbackKeepsEarlierLikeOverride() = runTest {
+        val api = RecordingActionApi()
+        val repository = ActionRepository(api)
+        val initial = ActionState(likeCount = 10, coinCount = 100, favoriteCount = 3)
+
+        val liked = (repository.toggleLike(
+            "BV1",
+            1L,
+            currentLiked = false,
+            currentLikeCount = 10,
+            currentState = initial,
+        ) as AppResult.Success).value
+        api.fail = true
+        val failed = repository.addCoin(
+            "BV1",
+            1L,
+            count = 1,
+            currentCoinCount = liked.coinCount,
+            currentState = liked,
+        )
+
+        assertTrue(failed is AppResult.Failure)
+        val state = repository.videoState("BV1", initial)
+        assertTrue(state.liked)
+        assertEquals(11, state.likeCount)
+        assertEquals(100, state.coinCount)
+        assertFalse(state.coined)
+        assertEquals(3, state.favoriteCount)
+    }
 }

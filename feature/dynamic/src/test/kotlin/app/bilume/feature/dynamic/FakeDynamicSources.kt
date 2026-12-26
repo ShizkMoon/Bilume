@@ -85,6 +85,7 @@ internal class FakeDynamicActionSource : DynamicActionSource {
         aid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentState: ActionState?,
     ): AppResult<ActionState> {
         likeCalls += 1
         val previous = mutableVideoStates.value[bvid]
@@ -105,6 +106,7 @@ internal class FakeDynamicActionSource : DynamicActionSource {
         dynamicId: String,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentState: ActionState?,
     ): AppResult<ActionState> {
         dynamicLikeCalls += 1
         val previous = mutableDynamicStates.value[dynamicId]
@@ -125,6 +127,7 @@ internal class FakeDynamicActionSource : DynamicActionSource {
         mid: Long,
         currentFollowing: Boolean,
         currentFollowerCount: Int,
+        currentState: ActionState?,
     ): AppResult<ActionState> {
         followCalls += 1
         val previous = mutableUserStates.value[mid]
@@ -148,6 +151,7 @@ internal class FakeDynamicActionSource : DynamicActionSource {
         aid: Long,
         content: String?,
         currentForwardCount: Int,
+        currentState: ActionState?,
     ): AppResult<ActionState> {
         forwardCalls += 1
         val previous = mutableVideoStates.value[bvid]

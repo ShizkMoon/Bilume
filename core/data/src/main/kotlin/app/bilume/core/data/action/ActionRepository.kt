@@ -122,16 +122,24 @@ class ActionRepository(
         aid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentState: ActionState? = null,
     ): AppResult<ActionState> {
+        val defaults = (currentState ?: ActionState()).copy(
+            liked = currentLiked,
+            likeCount = currentLikeCount,
+        )
         val key = "like:$bvid"
         val previous: ActionState?
         val target: ActionState
         synchronized(lock) {
             if (!inFlight.add(key)) {
-                return AppResult.Success(videoState(bvid, ActionState(liked = currentLiked, likeCount = currentLikeCount)))
+                return AppResult.Success(videoState(bvid, defaults))
             }
             previous = _videoStates.value[bvid]
-            val base = previous ?: ActionState(liked = currentLiked, likeCount = currentLikeCount)
+            val base = (previous?.let { mergeVideo(defaults, it) } ?: defaults).copy(
+                liked = currentLiked,
+                likeCount = currentLikeCount,
+            )
             val liked = !base.liked
             target = base.copy(
                 liked = liked,
@@ -154,19 +162,23 @@ class ActionRepository(
         aid: Long,
         count: Int = 1,
         currentCoinCount: Int = 0,
+        currentState: ActionState? = null,
     ): AppResult<ActionState> {
         if (count <= 0) {
             return AppResult.Failure(AppError.Unknown(IllegalArgumentException("投币数量必须大于 0")))
         }
+        val defaults = (currentState ?: ActionState()).copy(coinCount = currentCoinCount)
         val key = "coin:$bvid"
         val previous: ActionState?
         val target: ActionState
         synchronized(lock) {
             if (!inFlight.add(key)) {
-                return AppResult.Success(videoState(bvid, ActionState(coinCount = currentCoinCount)))
+                return AppResult.Success(videoState(bvid, defaults))
             }
             previous = _videoStates.value[bvid]
-            val base = previous ?: ActionState(coinCount = currentCoinCount)
+            val base = (previous?.let { mergeVideo(defaults, it) } ?: defaults).copy(
+                coinCount = currentCoinCount,
+            )
             target = base.copy(coinCount = base.coinCount + count, coined = true)
             _videoStates.value = _videoStates.value + (bvid to target)
         }
@@ -186,21 +198,21 @@ class ActionRepository(
         currentFavorited: Boolean,
         currentFavoriteCount: Int = 0,
         folderId: Long? = null,
+        currentState: ActionState? = null,
     ): AppResult<ActionState> {
+        val defaults = (currentState ?: ActionState()).copy(
+            favorited = currentFavorited,
+            favoriteCount = currentFavoriteCount,
+        )
         val key = "favorite:$bvid"
         val previous: ActionState?
         val target: ActionState
         synchronized(lock) {
             if (!inFlight.add(key)) {
-                return AppResult.Success(
-                    videoState(
-                        bvid,
-                        ActionState(favorited = currentFavorited, favoriteCount = currentFavoriteCount),
-                    ),
-                )
+                return AppResult.Success(videoState(bvid, defaults))
             }
             previous = _videoStates.value[bvid]
-            val base = previous ?: ActionState(
+            val base = (previous?.let { mergeVideo(defaults, it) } ?: defaults).copy(
                 favorited = currentFavorited,
                 favoriteCount = currentFavoriteCount,
             )
@@ -225,21 +237,21 @@ class ActionRepository(
         mid: Long,
         currentFollowing: Boolean,
         currentFollowerCount: Int = 0,
+        currentState: ActionState? = null,
     ): AppResult<ActionState> {
+        val defaults = (currentState ?: ActionState()).copy(
+            followed = currentFollowing,
+            followerCount = currentFollowerCount,
+        )
         val key = "follow:$mid"
         val previous: ActionState?
         val target: ActionState
         synchronized(lock) {
             if (!inFlight.add(key)) {
-                return AppResult.Success(
-                    userState(
-                        mid,
-                        ActionState(followed = currentFollowing, followerCount = currentFollowerCount),
-                    ),
-                )
+                return AppResult.Success(userState(mid, defaults))
             }
             previous = _userStates.value[mid]
-            val base = previous ?: ActionState(
+            val base = (previous?.let { mergeUser(defaults, it) } ?: defaults).copy(
                 followed = currentFollowing,
                 followerCount = currentFollowerCount,
             )
@@ -277,16 +289,20 @@ class ActionRepository(
         aid: Long,
         content: String? = null,
         currentForwardCount: Int = 0,
+        currentState: ActionState? = null,
     ): AppResult<ActionState> {
+        val defaults = (currentState ?: ActionState()).copy(forwardCount = currentForwardCount)
         val key = "forward:$bvid"
         val previous: ActionState?
         val target: ActionState
         synchronized(lock) {
             if (!inFlight.add(key)) {
-                return AppResult.Success(videoState(bvid, ActionState(forwardCount = currentForwardCount)))
+                return AppResult.Success(videoState(bvid, defaults))
             }
             previous = _videoStates.value[bvid]
-            val base = previous ?: ActionState(forwardCount = currentForwardCount)
+            val base = (previous?.let { mergeVideo(defaults, it) } ?: defaults).copy(
+                forwardCount = currentForwardCount,
+            )
             target = base.copy(
                 forwarded = true,
                 forwardCount = base.forwardCount + 1,
@@ -310,22 +326,29 @@ class ActionRepository(
         dynamicId: String,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentState: ActionState? = null,
     ): AppResult<ActionState> {
         if (dynamicId.isBlank()) {
             return AppResult.Failure(AppError.Unknown(IllegalArgumentException("动态 ID 不能为空")))
         }
+        val defaults = (currentState ?: ActionState()).copy(
+            liked = currentLiked,
+            likeCount = currentLikeCount,
+        )
         val key = "dyn-like:$dynamicId"
         val previous: ActionState?
         val target: ActionState
         synchronized(lock) {
             if (!inFlight.add(key)) {
                 return AppResult.Success(
-                    _dynamicStates.value[dynamicId]
-                        ?: ActionState(liked = currentLiked, likeCount = currentLikeCount),
+                    _dynamicStates.value[dynamicId]?.let { mergeVideo(defaults, it) } ?: defaults,
                 )
             }
             previous = _dynamicStates.value[dynamicId]
-            val base = previous ?: ActionState(liked = currentLiked, likeCount = currentLikeCount)
+            val base = (previous?.let { mergeVideo(defaults, it) } ?: defaults).copy(
+                liked = currentLiked,
+                likeCount = currentLikeCount,
+            )
             val liked = !base.liked
             target = base.copy(
                 liked = liked,

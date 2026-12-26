@@ -34,6 +34,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -275,6 +277,58 @@ class VideoCommentDetailUiTest {
             assertEquals(2, loginClicks)
             assertEquals(0, draftChanges)
         }
+    }
+
+    @Test
+    fun `comment viewer filters invalid urls and pages through valid images`() {
+        val images = listOf(
+            "https://example.com/one.jpg",
+            "file:///tmp/invalid.jpg",
+            "https://example.com/two.jpg",
+        )
+        composeRule.setContent {
+            BilumeTheme(dynamicColor = false) {
+                var visible by remember { mutableStateOf(true) }
+                if (visible) {
+                    CommentImageViewer(
+                        images = images,
+                        initialIndex = 0,
+                        onDismiss = { visible = false },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("第 1 张，共 2 张").assertExists()
+        composeRule.onNodeWithContentDescription("图片查看器").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("第 2 张，共 2 张").assertExists()
+
+        composeRule.onNodeWithContentDescription("关闭图片").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithContentDescription("关闭图片").assertCountEquals(0)
+    }
+
+    @Test
+    fun `comment viewer maps initial index after invalid urls are filtered`() {
+        val images = listOf(
+            "file:///tmp/invalid.jpg",
+            "https://example.com/one.jpg",
+            "https://example.com/two.jpg",
+        )
+        composeRule.setContent {
+            BilumeTheme(dynamicColor = false) {
+                CommentImageViewer(
+                    images = images,
+                    initialIndex = 1,
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("第 1 张，共 2 张").assertExists()
     }
 
     @Test

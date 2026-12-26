@@ -46,6 +46,7 @@ interface DynamicActionSource {
         dynamicId: String,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentState: ActionState? = null,
     ): AppResult<ActionState> = AppResult.Failure(
         AppError.Api(-1, "动态点赞端点未启用", ApiErrorKind.Unknown),
     )
@@ -55,12 +56,14 @@ interface DynamicActionSource {
         aid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentState: ActionState? = null,
     ): AppResult<ActionState>
 
     suspend fun toggleFollow(
         mid: Long,
         currentFollowing: Boolean,
         currentFollowerCount: Int = 0,
+        currentState: ActionState? = null,
     ): AppResult<ActionState>
 
     suspend fun forward(
@@ -68,6 +71,7 @@ interface DynamicActionSource {
         aid: Long,
         content: String? = null,
         currentForwardCount: Int = 0,
+        currentState: ActionState? = null,
     ): AppResult<ActionState>
 
     fun clearLocalState()
@@ -85,30 +89,34 @@ class RepositoryDynamicActionSource(
         dynamicId: String,
         currentLiked: Boolean,
         currentLikeCount: Int,
-    ): AppResult<ActionState> = repository.toggleDynamicLike(dynamicId, currentLiked, currentLikeCount)
+        currentState: ActionState?,
+    ): AppResult<ActionState> = repository.toggleDynamicLike(dynamicId, currentLiked, currentLikeCount, currentState)
 
     override suspend fun toggleLike(
         bvid: String,
         aid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentState: ActionState?,
     ): AppResult<ActionState> =
-        repository.toggleLike(bvid, aid, currentLiked, currentLikeCount)
+        repository.toggleLike(bvid, aid, currentLiked, currentLikeCount, currentState)
 
     override suspend fun toggleFollow(
         mid: Long,
         currentFollowing: Boolean,
         currentFollowerCount: Int,
+        currentState: ActionState?,
     ): AppResult<ActionState> =
-        repository.toggleFollow(mid, currentFollowing, currentFollowerCount)
+        repository.toggleFollow(mid, currentFollowing, currentFollowerCount, currentState)
 
     override suspend fun forward(
         bvid: String,
         aid: Long,
         content: String?,
         currentForwardCount: Int,
+        currentState: ActionState?,
     ): AppResult<ActionState> =
-        repository.forward(bvid, aid, content, currentForwardCount)
+        repository.forward(bvid, aid, content, currentForwardCount, currentState)
 
     override fun clearLocalState() {
         repository.clearLocalState()

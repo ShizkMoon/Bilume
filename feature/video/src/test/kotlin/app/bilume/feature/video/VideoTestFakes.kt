@@ -632,6 +632,7 @@ class FakeActionPort : VideoActionPort {
         aid: Long,
         currentLiked: Boolean,
         currentLikeCount: Int,
+        currentState: app.bilume.core.data.action.ActionState?,
     ): AppResult<app.bilume.core.data.action.ActionState> {
         calls += "like:$bvid:$aid"
         return toggleLikeHandler(bvid, aid, currentLiked, currentLikeCount)
@@ -642,6 +643,7 @@ class FakeActionPort : VideoActionPort {
         aid: Long,
         count: Int,
         currentCoinCount: Int,
+        currentState: app.bilume.core.data.action.ActionState?,
     ): AppResult<app.bilume.core.data.action.ActionState> {
         calls += "coin:$bvid:$aid"
         return addCoinHandler(bvid, aid, count, currentCoinCount)
@@ -653,6 +655,7 @@ class FakeActionPort : VideoActionPort {
         currentFavorited: Boolean,
         currentFavoriteCount: Int,
         folderId: Long?,
+        currentState: app.bilume.core.data.action.ActionState?,
     ): AppResult<app.bilume.core.data.action.ActionState> {
         calls += "favorite:$bvid:$aid"
         return toggleFavoriteHandler(bvid, aid, currentFavorited, currentFavoriteCount)
@@ -662,6 +665,7 @@ class FakeActionPort : VideoActionPort {
         mid: Long,
         currentFollowing: Boolean,
         currentFollowerCount: Int,
+        currentState: app.bilume.core.data.action.ActionState?,
     ): AppResult<app.bilume.core.data.action.ActionState> {
         calls += "follow:$mid"
         return toggleFollowHandler(mid, currentFollowing, currentFollowerCount)
@@ -672,6 +676,7 @@ class FakeActionPort : VideoActionPort {
         aid: Long,
         content: String?,
         currentForwardCount: Int,
+        currentState: app.bilume.core.data.action.ActionState?,
     ): AppResult<app.bilume.core.data.action.ActionState> {
         calls += "forward:$bvid:$aid"
         return forwardHandler(bvid, aid, content, currentForwardCount)

@@ -1205,6 +1205,107 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `coin success keeps like and favorite counts`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        assertEquals(10, vm.uiState.value.actionState.likeCount)
+        assertEquals(3, vm.uiState.value.actionState.favoriteCount)
+        h.actions.addCoinHandler = { _, _, _, count ->
+            AppResult.Success(ActionState(coinCount = count + 1, coined = true))
+        }
+
+        vm.addCoin()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value.actionState
+        assertEquals(3, state.coinCount)
+        assertTrue(state.coined)
+        assertEquals(10, state.likeCount)
+        assertEquals(3, state.favoriteCount)
+    }
+
+    @Test
+    fun `like then coin uses updated coin baseline and keeps like count`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        var coinBaseline = -1
+        h.actions.addCoinHandler = { _, _, _, count ->
+            coinBaseline = count
+            AppResult.Success(ActionState(coinCount = count + 1, coined = true))
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        vm.toggleLike()
+        advanceUntilIdle()
+        assertEquals(11, vm.uiState.value.actionState.likeCount)
+        assertEquals(2, vm.uiState.value.actionState.coinCount)
+
+        vm.addCoin()
+        advanceUntilIdle()
+
+        assertEquals(2, coinBaseline)
+        val state = vm.uiState.value.actionState
+        assertTrue(state.liked)
+        assertEquals(11, state.likeCount)
+        assertEquals(3, state.coinCount)
+        assertTrue(state.coined)
+        assertEquals(3, state.favoriteCount)
+    }
+
+    @Test
+    fun `successful video actions do not clobber each other`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        h.actions.toggleLikeHandler = { _, _, liked, count ->
+            AppResult.Success(
+                ActionState(
+                    liked = !liked,
+                    likeCount = (count + if (liked) -1 else 1).coerceAtLeast(0),
+                ),
+            )
+        }
+        h.actions.toggleFavoriteHandler = { _, _, favorited, count ->
+            AppResult.Success(
+                ActionState(
+                    favorited = !favorited,
+                    favoriteCount = (count + if (favorited) -1 else 1).coerceAtLeast(0),
+                ),
+            )
+        }
+        h.actions.addCoinHandler = { _, _, _, count ->
+            AppResult.Success(ActionState(coinCount = count + 1, coined = true))
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        vm.toggleLike()
+        advanceUntilIdle()
+        vm.addCoin()
+        advanceUntilIdle()
+        vm.toggleFavorite()
+        advanceUntilIdle()
+
+        val afterAll = vm.uiState.value.actionState
+        assertTrue(afterAll.liked)
+        assertEquals(11, afterAll.likeCount)
+        assertTrue(afterAll.coined)
+        assertEquals(3, afterAll.coinCount)
+        assertTrue(afterAll.favorited)
+        assertEquals(4, afterAll.favoriteCount)
+
+        vm.toggleLike()
+        advanceUntilIdle()
+
+        val unliked = vm.uiState.value.actionState
+        assertFalse(unliked.liked)
+        assertEquals(10, unliked.likeCount)
+        assertTrue(unliked.coined)
+        assertEquals(3, unliked.coinCount)
+        assertTrue(unliked.favorited)
+        assertEquals(4, unliked.favoriteCount)
+    }
+
+    @Test
     fun `comment like is optimistic and rolls back on failure`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
         val vm = createViewModel(h)

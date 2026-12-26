@@ -228,12 +228,19 @@ class DynamicViewModel(
             val override = actionSource.videoStates.value[bvid]
             val currentLiked = override?.liked ?: item.stats.liked
             val currentLikeCount = override?.likeCount ?: item.stats.likeCount
+            val currentState = (override ?: ActionState(
+                liked = item.stats.liked,
+                likeCount = item.stats.likeCount,
+                forwarded = item.stats.forwarded,
+                forwardCount = item.stats.forwardCount,
+            )).copy(liked = currentLiked, likeCount = currentLikeCount)
             launchAction(key) {
                 actionSource.toggleLike(
                     bvid = bvid,
                     aid = video.video.aid,
                     currentLiked = currentLiked,
                     currentLikeCount = currentLikeCount,
+                    currentState = currentState,
                 )
             }
             return
@@ -244,11 +251,16 @@ class DynamicViewModel(
         val override = actionSource.dynamicStates.value[dynamicId]
         val currentLiked = override?.liked ?: item.stats.liked
         val currentLikeCount = override?.likeCount ?: item.stats.likeCount
+        val currentState = (override ?: ActionState(
+            liked = currentLiked,
+            likeCount = currentLikeCount,
+        )).copy(liked = currentLiked, likeCount = currentLikeCount)
         launchAction(key) {
             actionSource.toggleDynamicLike(
                 dynamicId = dynamicId,
                 currentLiked = currentLiked,
                 currentLikeCount = currentLikeCount,
+                currentState = currentState,
             )
         }
     }
@@ -261,12 +273,19 @@ class DynamicViewModel(
         if (key in pendingActions.value) return
         val override = actionSource.videoStates.value[bvid]
         val currentForwardCount = override?.forwardCount ?: item.stats.forwardCount
+        val currentState = (override ?: ActionState(
+            liked = item.stats.liked,
+            likeCount = item.stats.likeCount,
+            forwarded = item.stats.forwarded,
+            forwardCount = item.stats.forwardCount,
+        )).copy(forwardCount = currentForwardCount)
         launchAction(key) {
             actionSource.forward(
                 bvid = bvid,
                 aid = video.video.aid,
                 content = null,
                 currentForwardCount = currentForwardCount,
+                currentState = currentState,
             )
         }
     }
@@ -278,11 +297,18 @@ class DynamicViewModel(
         val key = followActionKey(mid)
         if (key in pendingActions.value) return
         val override = actionSource.userStates.value[mid]
+        val currentFollowing = override?.followed ?: false
+        val currentFollowerCount = override?.followerCount ?: 0
+        val currentState = (override ?: ActionState()).copy(
+            followed = currentFollowing,
+            followerCount = currentFollowerCount,
+        )
         launchAction(key) {
             actionSource.toggleFollow(
                 mid = mid,
-                currentFollowing = override?.followed ?: false,
-                currentFollowerCount = override?.followerCount ?: 0,
+                currentFollowing = currentFollowing,
+                currentFollowerCount = currentFollowerCount,
+                currentState = currentState,
             )
         }
     }

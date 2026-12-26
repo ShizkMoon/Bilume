@@ -482,7 +482,6 @@ class ProfileViewModelTest {
         assertEquals(listOf("off-1", "off-2"), state.offline.map { it.id })
         assertEquals(12L * 1024L * 1024L + 512L * 1024L, state.offlineUsedBytes)
         assertFalse(state.offlineLoading)
-        assertEquals(1, offline.usedBytesCalls)
 
         offline.usedBytesValue = 25L * 1024L * 1024L
         offline.refreshItems = listOf(sampleOffline("off-3", "BV3"))
@@ -493,7 +492,6 @@ class ProfileViewModelTest {
         val updated = viewModel.uiState.value
         assertEquals(listOf("off-3"), updated.offline.map { it.id })
         assertEquals(25L * 1024L * 1024L, updated.offlineUsedBytes)
-        assertEquals(2, offline.usedBytesCalls)
     }
 
     @Test
@@ -539,28 +537,43 @@ class ProfileViewModelTest {
     }
 
     @Test
-    fun offlineDuplicateListEmissionsDoNotRescanUsedBytes() = runTest(dispatcher) {
-        val shared = MutableSharedFlow<List<ProfileOfflineItem>>(replay = 1)
+    fun offlineUsageUpdatesWhenUnfinishedDownloadSizeChanges() = runTest(dispatcher) {
+        val completed = sampleOffline("off-1", "BV1")
         val offline = FakeProfileOfflineRepository().apply {
-            itemsOverride = shared
             usedBytesValue = 4096L
+            refreshItems = listOf(completed)
         }
-        val item = sampleOffline("off-1", "BV1")
         val viewModel = createLoggedIn(offline = offline)
         advanceUntilIdle()
+        assertEquals(4096L, viewModel.uiState.value.offlineUsedBytes)
 
-        shared.emit(listOf(item))
+        offline.usedBytesFlow.value = 8192L
         advanceUntilIdle()
-        assertEquals(1, offline.usedBytesCalls)
 
-        shared.emit(listOf(item))
-        advanceUntilIdle()
-        assertEquals(1, offline.usedBytesCalls)
+        val state = viewModel.uiState.value
+        assertEquals(8192L, state.offlineUsedBytes)
+        assertEquals(listOf("off-1"), state.offline.map { it.id })
+    }
 
-        shared.emit(listOf(sampleOffline("off-2", "BV2")))
+    @Test
+    fun onRefreshRefreshesUsageEvenWhenCompletedListIsUnchanged() = runTest(dispatcher) {
+        val item = sampleOffline("off-1", "BV1")
+        val offline = FakeProfileOfflineRepository().apply {
+            usedBytesValue = 4096L
+            refreshItems = listOf(item)
+        }
+        val viewModel = createLoggedIn(offline = offline)
         advanceUntilIdle()
-        assertEquals(2, offline.usedBytesCalls)
-        assertEquals(listOf("off-2"), viewModel.uiState.value.offline.map { it.id })
+        assertEquals(4096L, viewModel.uiState.value.offlineUsedBytes)
+
+        offline.usedBytesValue = 8192L
+        viewModel.onRefresh()
+        advanceUntilIdle()
+
+        assertEquals(2, offline.refreshCalls)
+        val state = viewModel.uiState.value
+        assertEquals(8192L, state.offlineUsedBytes)
+        assertEquals(listOf("off-1"), state.offline.map { it.id })
     }
 
     @Test
