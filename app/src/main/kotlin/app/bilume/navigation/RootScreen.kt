@@ -36,6 +36,7 @@ fun RootScreen(
     onOpenRoute: (BilumeRoute) -> Unit,
     onOpenLogin: () -> Unit,
     onShowMessage: (String) -> Unit,
+    unreadMessages: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val openVideo: (String) -> Unit = { bvid ->
@@ -58,7 +59,8 @@ fun RootScreen(
                 onVideoClick = openVideo,
                 onContinueWatchingClick = openVideoAt,
                 onSearch = { onOpenRoute(SearchRoute) },
-                onProfile = { onSelectDestination(NavigationDestination.PROFILE) },
+                onMessages = { onSelectDestination(NavigationDestination.MESSAGES) },
+                unreadMessages = unreadMessages,
                 modifier = modifier,
                 settingsRepository = container.settingsRepository,
                 libraryRepository = container.repositories.library,

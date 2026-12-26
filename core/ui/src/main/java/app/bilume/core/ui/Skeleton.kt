@@ -56,7 +56,7 @@ fun VideoCardSkeleton(
             )
             Column(modifier = Modifier.padding(top = BilumeSpacing.CompactGap)) {
                 SkeletonTitleLines(
-                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     secondLineWidth = 0.7f,
                 )
                 Spacer(Modifier.height(BilumeSpacing.FineGap))
@@ -117,10 +117,10 @@ private fun SkeletonTitleLines(style: TextStyle, secondLineWidth: Float) {
     }
 }
 
-/** UP 名与播放量占位，行高与 labelMedium 对齐。 */
+/** UP 名与播放量占位，行高与 labelSmall 对齐。 */
 @Composable
 private fun SkeletonMetaRow() {
-    val lineHeight = rememberLineHeight(MaterialTheme.typography.labelMedium)
+    val lineHeight = rememberLineHeight(MaterialTheme.typography.labelSmall)
     val barHeight = lineHeight * 0.75f
     Row(
         modifier = Modifier

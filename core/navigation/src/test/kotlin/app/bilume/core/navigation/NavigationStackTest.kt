@@ -43,6 +43,21 @@ class NavigationStackTest {
             listOf(HomeRoute, BangumiRoute, DynamicRoute, MessagesRoute, ProfileRoute),
             NavigationDestination.entries.map { it.route },
         )
+        assertTrue(NavigationDestination.MESSAGES in NavigationDestination.entries)
+        assertEquals(
+            listOf(
+                NavigationDestination.HOME,
+                NavigationDestination.BANGUMI,
+                NavigationDestination.DYNAMIC,
+                NavigationDestination.PROFILE,
+            ),
+            NavigationDestination.navigationEntries,
+        )
+        assertEquals(
+            listOf("nav_home", "nav_bangumi", "nav_dynamic", "nav_profile"),
+            NavigationDestination.navigationEntries.map { it.labelKey },
+        )
+        assertFalse(NavigationDestination.MESSAGES in NavigationDestination.navigationEntries)
         NavigationDestination.entries.forEach { destination ->
             assertEquals(destination, NavigationDestination.fromRoute(destination.route))
             assertEquals(destination, NavigationDestination.fromRouteKey(destination.routeKey))

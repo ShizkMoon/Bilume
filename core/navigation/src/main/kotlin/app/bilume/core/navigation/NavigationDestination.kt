@@ -47,6 +47,12 @@ enum class NavigationDestination(
     companion object {
         val DEFAULT: NavigationDestination = HOME
 
+        /**
+         * Destinations rendered in the bottom bar and rails. [MESSAGES] remains a valid root
+         * route and keeps its [fromRoute] mapping; home exposes its entry point in the top bar.
+         */
+        val navigationEntries: List<NavigationDestination> = listOf(HOME, BANGUMI, DYNAMIC, PROFILE)
+
         fun fromRoute(route: BilumeRoute?): NavigationDestination? = when (route) {
             HomeRoute -> HOME
             BangumiRoute -> BANGUMI

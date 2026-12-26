@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,18 +32,18 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
 import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLinearProgressIndicator
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -77,6 +76,7 @@ import app.bilume.core.data.library.LibraryRepository
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
+import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLinearProgressIndicator
@@ -115,7 +115,20 @@ private val ContinueWatchingBadgeInset: Dp = 6.dp
 private const val ContinueWatchingCoverAspectRatio: Float = 16f / 10f
 private val HomeSearchPillHeight: Dp = 56.dp
 private const val SearchPillLabel: String = "搜索视频、UP 主"
-private const val ProfileEntryLabel: String = "我的"
+private const val MessagesNoUnreadLabel: String = "消息，无未读消息"
+private const val MessagesUnreadOverflowLabel: String = "消息，99+ 条未读"
+
+internal fun unreadBadgeText(unreadMessages: Int): String? = when {
+    unreadMessages <= 0 -> null
+    unreadMessages > 99 -> "99+"
+    else -> unreadMessages.toString()
+}
+
+internal fun messageEntryContentDescription(unreadMessages: Int): String = when {
+    unreadMessages <= 0 -> MessagesNoUnreadLabel
+    unreadMessages > 99 -> MessagesUnreadOverflowLabel
+    else -> "消息，$unreadMessages 条未读"
+}
 
 private const val KeyContinueWatching = "home:continue-watching"
 private const val KeyRefreshError = "home:refresh-error"
@@ -205,15 +218,17 @@ internal fun FeedTab.label(): String = when (this) {
  *
  * @param onVideoClick 点击视频卡片，参数为 bvid。
  * @param onSearch 点击顶部搜索入口。
- * @param onProfile 点击顶部头像入口。
+ * @param onMessages 点击顶部消息入口。
+ * @param unreadMessages 消息未读数，用于顶栏入口的角标与无障碍描述。
  */
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     onVideoClick: (String) -> Unit,
     onSearch: () -> Unit,
-    onProfile: () -> Unit,
+    onMessages: () -> Unit,
     modifier: Modifier = Modifier,
+    unreadMessages: Int = 0,
     onContinueWatchingClick: (String, Long?, Int) -> Unit = { bvid, _, _ -> onVideoClick(bvid) },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -227,13 +242,14 @@ fun HomeScreen(
         onVideoClick = onVideoClick,
         onContinueWatchingClick = onContinueWatchingClick,
         onSearch = onSearch,
-        onProfile = onProfile,
+        onMessages = onMessages,
         onTabSelected = onTabSelected,
         onRefresh = onRefresh,
         onRetryRefresh = onRetryRefresh,
         onRetryLoadMore = onRetryLoadMore,
         onVisibleItemChanged = onVisibleItemChanged,
         modifier = modifier,
+        unreadMessages = unreadMessages,
     )
 }
 
@@ -247,8 +263,9 @@ fun HomeScreen(
     feedRepository: FeedRepository,
     onVideoClick: (String) -> Unit,
     onSearch: () -> Unit,
-    onProfile: () -> Unit,
+    onMessages: () -> Unit,
     modifier: Modifier = Modifier,
+    unreadMessages: Int = 0,
     settingsRepository: SettingsRepository? = null,
     libraryRepository: LibraryRepository? = null,
     onContinueWatchingClick: (String, Long?, Int) -> Unit = { bvid, _, _ -> onVideoClick(bvid) },
@@ -264,8 +281,9 @@ fun HomeScreen(
         viewModel = viewModel,
         onVideoClick = onVideoClick,
         onSearch = onSearch,
-        onProfile = onProfile,
+        onMessages = onMessages,
         modifier = modifier,
+        unreadMessages = unreadMessages,
         onContinueWatchingClick = onContinueWatchingClick,
     )
 }
@@ -276,13 +294,14 @@ internal fun HomeScreenContent(
     state: HomeUiState,
     onVideoClick: (String) -> Unit,
     onSearch: () -> Unit,
-    onProfile: () -> Unit,
+    onMessages: () -> Unit,
     onTabSelected: (FeedTab) -> Unit,
     onRefresh: (FeedTab) -> Unit,
     onRetryRefresh: (FeedTab) -> Unit,
     onRetryLoadMore: (FeedTab) -> Unit,
     onVisibleItemChanged: (FeedTab, Int) -> Unit,
     modifier: Modifier = Modifier,
+    unreadMessages: Int = 0,
     onContinueWatchingClick: (String, Long?, Int) -> Unit = { bvid, _, _ -> onVideoClick(bvid) },
 ) {
     val selectedTab = state.selectedTab
@@ -297,7 +316,8 @@ internal fun HomeScreenContent(
         topBar = {
             HomeTopBar(
                 onSearch = onSearch,
-                onProfile = onProfile,
+                onMessages = onMessages,
+                unreadMessages = unreadMessages,
             )
         },
     ) { innerPadding ->
@@ -357,23 +377,20 @@ internal fun HomeScreenContent(
 }
 
 /**
- * 根页面紧凑顶栏：Material 3 [CenterAlignedTopAppBar]，左侧“我的”头像入口，中间为搜索胶囊。
+ * 根页面紧凑顶栏：Material 3 小型 [TopAppBar]，左侧搜索胶囊、右侧消息入口。
  *
- * 状态栏与横向刘海 insets 由顶栏默认 windowInsets 处理；颜色全部取自 MaterialTheme.colorScheme。
+ * 搜索胶囊从标题槽起始端铺开，宽度不足 [BilumeWidthTokens.SearchFieldMax] 时占满可用空间；
+ * 状态栏与横向刘海 insets 由顶栏默认 windowInsets 处理，颜色全部取自 MaterialTheme.colorScheme。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeTopBar(
     onSearch: () -> Unit,
-    onProfile: () -> Unit,
+    onMessages: () -> Unit,
+    unreadMessages: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    val contentWidth = currentBilumeContentWidth
-    val searchPillMaxWidth = minOf(
-        BilumeWidthTokens.SearchFieldMax,
-        contentWidth * BilumeWidthTokens.SearchPillWidthFraction,
-    )
-    CenterAlignedTopAppBar(
+    TopAppBar(
         modifier = modifier.fillMaxWidth(),
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface,
@@ -382,31 +399,49 @@ internal fun HomeTopBar(
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             actionIconContentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        navigationIcon = {
-            FilledTonalIconButton(onClick = onProfile) {
-                Icon(
-                    imageVector = BilumeIcons.AccountCircle,
-                    contentDescription = ProfileEntryLabel,
-                )
-            }
-        },
         title = {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                HomeSearchPill(
-                    onClick = onSearch,
-                    modifier = Modifier
-                        .widthIn(max = searchPillMaxWidth)
-                        .fillMaxWidth(),
-                )
-            }
+            HomeSearchPill(
+                onClick = onSearch,
+                modifier = Modifier
+                    .widthIn(max = BilumeWidthTokens.SearchFieldMax)
+                    .fillMaxWidth(),
+            )
         },
         actions = {
-            Spacer(Modifier.width(BilumeSpacing.ListItemGap))
+            HomeMessageAction(
+                unreadMessages = unreadMessages,
+                onMessages = onMessages,
+            )
         },
     )
+}
+
+@Composable
+private fun HomeMessageAction(
+    unreadMessages: Int,
+    onMessages: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val badgeText = unreadBadgeText(unreadMessages)
+    BadgedBox(
+        modifier = modifier,
+        badge = {
+            if (badgeText != null) {
+                Badge {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        },
+    ) {
+        BilumeIconButton(
+            icon = BilumeIcons.Chat,
+            contentDescription = messageEntryContentDescription(unreadMessages),
+            onClick = onMessages,
+        )
+    }
 }
 
 @Composable

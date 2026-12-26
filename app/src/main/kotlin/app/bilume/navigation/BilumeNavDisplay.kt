@@ -1,5 +1,6 @@
 package app.bilume.navigation
 
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
@@ -72,6 +73,7 @@ fun BilumeNavDisplay(
     container: AppContainer,
     authState: AuthState,
     onShowMessage: (String) -> Unit,
+    unreadMessages: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val onBack: () -> Unit = remember(backStack) { { backStack.popOrStay() } }
@@ -115,6 +117,7 @@ fun BilumeNavDisplay(
     }
     val currentAuthState by rememberUpdatedState(authState)
     val currentOnShowMessage by rememberUpdatedState(onShowMessage)
+    val currentUnreadMessages by rememberUpdatedState(unreadMessages)
     val entryDecorators = listOf<NavEntryDecorator<NavKey>>(
         rememberSaveableStateHolderNavEntryDecorator(),
         rememberViewModelStoreNavEntryDecorator(),
@@ -130,6 +133,7 @@ fun BilumeNavDisplay(
                     onOpenRoute = onOpenRoute,
                     onOpenLogin = onOpenLogin,
                     onShowMessage = currentOnShowMessage,
+                    unreadMessages = currentUnreadMessages,
                 )
             }
             entry<BangumiRoute> {
@@ -403,6 +407,16 @@ fun BilumeNavDisplay(
                     onShowMessage = currentOnShowMessage,
                 )
             }
+        }
+    }
+    // Messages has no navigation-chrome entry, so hardware/predictive back on its root returns
+    // to home instead of leaving the app. NavDisplay only handles back when the stack has a
+    // previous entry, so this root-level handler covers both guests and signed-in users.
+    val messagesRootActive = backStack.size == 1 && backStack.firstOrNull() is MessagesRoute
+    PredictiveBackHandler(enabled = messagesRootActive) { progress ->
+        progress.collect { }
+        if (backStack.size == 1 && backStack.firstOrNull() is MessagesRoute) {
+            backStack.switchRoot(NavigationDestination.HOME)
         }
     }
     // Platform-level scene transitions use the standard motion scheme, not the expressive theme

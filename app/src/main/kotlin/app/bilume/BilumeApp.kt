@@ -256,6 +256,7 @@ private fun BilumeReadyApp(
                         container = container,
                         authState = authState,
                         onShowMessage = showMessage,
+                        unreadMessages = unreadMessages,
                     )
                 }
             }

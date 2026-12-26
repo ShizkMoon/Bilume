@@ -158,7 +158,7 @@ private fun VideoCardGrid(
         Column(modifier = Modifier.padding(top = BilumeSpacing.CompactGap)) {
             Text(
                 text = data.title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
                 minLines = 2,
                 maxLines = 2,
@@ -231,22 +231,25 @@ private fun VideoCardList(
 
 @Composable
 private fun VideoCardMeta(data: VideoCardData, modifier: Modifier = Modifier) {
+    val upName = data.upName.trim()
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.CompactGap),
     ) {
-        Text(
-            text = data.upName,
-            modifier = Modifier.weight(1f, fill = false),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (upName.isNotEmpty()) {
+            Text(
+                text = upName,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Text(
             text = "${formatCount(data.playCount)}播放",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )

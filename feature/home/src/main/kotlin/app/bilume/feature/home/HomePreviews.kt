@@ -102,7 +102,8 @@ private fun PreviewFrame(
                 state = state,
                 onVideoClick = {},
                 onSearch = {},
-                onProfile = {},
+                onMessages = {},
+                unreadMessages = 3,
                 onTabSelected = {},
                 onRefresh = {},
                 onRetryRefresh = {},
@@ -230,7 +231,7 @@ private fun HomeXlPreview() {
 @Composable
 private fun HomeTopBarCompactPreview() {
     BilumeTheme(dynamicColor = false) {
-        HomeTopBar(onSearch = {}, onProfile = {})
+        HomeTopBar(onSearch = {}, onMessages = {}, unreadMessages = 3)
     }
 }
 
@@ -238,6 +239,6 @@ private fun HomeTopBarCompactPreview() {
 @Composable
 private fun HomeTopBarWidePreview() {
     BilumeTheme(dynamicColor = false) {
-        HomeTopBar(onSearch = {}, onProfile = {})
+        HomeTopBar(onSearch = {}, onMessages = {}, unreadMessages = 120)
     }
 }

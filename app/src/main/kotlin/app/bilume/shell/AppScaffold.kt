@@ -373,11 +373,11 @@ private fun ShortBar(
     unreadMessages: Int,
     modifier: Modifier = Modifier,
 ) {
-    // ShortNavigationBar 的 EqualWeightContentMeasurePolicy 只按直接子项等分；5 个 item 需经
-    // 一个 Row 包裹并各占 weight(1f)，直接发射 5 个子项在真机上只量出第一项（laneV 回归复测）。
+    // ShortNavigationBar 的 EqualWeightContentMeasurePolicy 只按直接子项等分；多个 item 需经
+    // 一个 Row 包裹并各占 weight(1f)，直接发射多个子项在真机上只量出第一项（laneV 回归复测）。
     ShortNavigationBar(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            NavigationDestination.entries.forEach { destination ->
+            NavigationDestination.navigationEntries.forEach { destination ->
                 val selected = destination == selectedDestination
                 val label = stringResource(destination.labelRes())
                 ShortNavigationBarItem(
@@ -400,7 +400,7 @@ private fun CollapsedRail(
     modifier: Modifier = Modifier,
 ) {
     NavigationRail(modifier = modifier.fillMaxHeight()) {
-        NavigationDestination.entries.forEach { destination ->
+        NavigationDestination.navigationEntries.forEach { destination ->
             val selected = destination == selectedDestination
             val label = stringResource(destination.labelRes())
             NavigationRailItem(
@@ -425,7 +425,7 @@ private fun ExpandedRail(
         state = rememberWideNavigationRailState(initialValue = WideNavigationRailValue.Expanded),
         modifier = modifier.fillMaxHeight(),
     ) {
-        NavigationDestination.entries.forEach { destination ->
+        NavigationDestination.navigationEntries.forEach { destination ->
             val selected = destination == selectedDestination
             val label = stringResource(destination.labelRes())
             WideNavigationRailItem(
