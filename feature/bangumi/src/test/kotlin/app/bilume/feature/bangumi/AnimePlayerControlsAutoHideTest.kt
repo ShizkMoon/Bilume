@@ -64,4 +64,56 @@ class AnimePlayerControlsAutoHideTest {
             ),
         )
     }
+
+    @Test
+    fun `focused controls prevent auto hide`() {
+        assertFalse(
+            shouldAutoHideAnimePlayerControls(
+                controlsVisible = true,
+                isPlaying = true,
+                isBuffering = false,
+                isHolding = false,
+                controlsFocusActive = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `touch exploration prevents auto hide`() {
+        assertFalse(
+            shouldAutoHideAnimePlayerControls(
+                controlsVisible = true,
+                isPlaying = true,
+                isBuffering = false,
+                isHolding = false,
+                touchExplorationActive = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `hovering controls prevent auto hide`() {
+        assertFalse(
+            shouldAutoHideAnimePlayerControls(
+                controlsVisible = true,
+                isPlaying = true,
+                isBuffering = false,
+                isHolding = false,
+                hoveringControls = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `open menu prevents auto hide`() {
+        assertFalse(
+            shouldAutoHideAnimePlayerControls(
+                controlsVisible = true,
+                isPlaying = true,
+                isBuffering = false,
+                isHolding = false,
+                menuOpen = true,
+            ),
+        )
+    }
 }

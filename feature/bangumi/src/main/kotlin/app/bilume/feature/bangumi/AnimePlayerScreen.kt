@@ -3,13 +3,16 @@ package app.bilume.feature.bangumi
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -183,6 +186,22 @@ fun AnimePlayerScreen(
     var speed by remember { mutableFloatStateOf(1f) }
     var controlsVisible by remember { mutableStateOf(true) }
     var controlsFocusActive by remember { mutableStateOf(false) }
+    val accessibilityManager = remember(context) {
+        context.getSystemService(AccessibilityManager::class.java)
+    }
+    var touchExplorationActive by remember {
+        mutableStateOf(accessibilityManager?.isTouchExplorationEnabled == true)
+    }
+    DisposableEffect(accessibilityManager) {
+        val manager = accessibilityManager ?: return@DisposableEffect onDispose {}
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { enabled ->
+            touchExplorationActive = enabled
+        }
+        manager.addTouchExplorationStateChangeListener(listener)
+        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
+    }
+    val controlsHover = remember { MutableInteractionSource() }
+    val hoveringControls by controlsHover.collectIsHoveredAsState()
     val focusRequester = remember { FocusRequester() }
     var interactionTick by remember { mutableIntStateOf(0) }
     var isDragging by remember { mutableStateOf(false) }
@@ -474,16 +493,6 @@ fun AnimePlayerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, controlsFocusActive) {
-        if (!controlsVisible && controlsFocusActive) {
-            try {
-                focusRequester.requestFocus()
-            } catch (_: IllegalStateException) {
-                // The player root may be unavailable while the route is leaving.
-            }
-        }
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -532,7 +541,16 @@ fun AnimePlayerScreen(
                 else -> engine.durationMs
             }.coerceAtLeast(0L)
 
-            LaunchedEffect(controlsVisible, isActivelyPlaying, isBuffering, interactionTick, isDragging) {
+            LaunchedEffect(
+                controlsVisible,
+                isActivelyPlaying,
+                isBuffering,
+                interactionTick,
+                isDragging,
+                controlsFocusActive,
+                touchExplorationActive,
+                hoveringControls,
+            ) {
                 if (!isActivelyPlaying || isBuffering) {
                     if (!controlsVisible) controlsVisible = true
                     return@LaunchedEffect
@@ -542,6 +560,9 @@ fun AnimePlayerScreen(
                     isPlaying = isActivelyPlaying,
                     isBuffering = isBuffering,
                     isHolding = isDragging,
+                    controlsFocusActive = controlsFocusActive,
+                    touchExplorationActive = touchExplorationActive,
+                    hoveringControls = hoveringControls,
                 )
                 if (!shouldAutoHide) return@LaunchedEffect
                 delay(CONTROLS_AUTO_HIDE_MS)
@@ -665,7 +686,9 @@ fun AnimePlayerScreen(
                             title = displayTitle,
                             ruleName = ruleName,
                             onBack = stopPlaybackAndBack,
-                            modifier = Modifier.align(Alignment.TopCenter),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .hoverable(controlsHover),
                         )
                         AnimePlayerControls(
                             positionMsFlow = engine.positionMs,
@@ -692,7 +715,9 @@ fun AnimePlayerScreen(
                             onToggleDanmaku = toggleDanmaku,
                             onReparse = retryParse,
                             reparseContentDescription = if (isDirect) "重新加载" else "重新解析",
-                            modifier = Modifier.align(Alignment.BottomCenter),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .hoverable(controlsHover),
                         )
                     }
                 }

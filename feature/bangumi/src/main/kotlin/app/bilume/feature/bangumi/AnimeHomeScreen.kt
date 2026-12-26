@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,6 +69,7 @@ import app.bilume.core.designsystem.BilumeState
 import app.bilume.core.designsystem.BilumeStateMessage
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeContentWidthClass
+import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.model.AnimeSubject
 import app.bilume.core.model.UnifiedAnimeCard
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -77,7 +80,18 @@ internal const val AnimeGridCoverAspectRatio = 16f / 10f
 
 internal fun distinctUnifiedCardsByKey(cards: List<UnifiedAnimeCard>): List<UnifiedAnimeCard> =
     cards.distinctBy { it.key }
-private val AnimeGridMinSize = 140.dp
+
+/** 按内容宽度档返回番剧网格的固定列数：Compact 1、Medium 2、Expanded 及以上 3。 */
+internal fun animeGridColumns(widthClass: BilumeWidthClass): Int = when (widthClass) {
+    BilumeWidthClass.Compact -> 1
+    BilumeWidthClass.Medium -> 2
+    BilumeWidthClass.Expanded, BilumeWidthClass.Large, BilumeWidthClass.XL -> 3
+}
+
+/** 按内容宽度（dp）返回番剧网格的固定列数。 */
+internal fun animeGridColumnsForWidth(contentWidthDp: Int): Int =
+    animeGridColumns(BilumeWidthClass.fromWidthDp(contentWidthDp))
+
 private val AnimeListCoverWidth = 56.dp
 private val AnimeListCoverHeight = 78.dp
 
@@ -141,6 +155,7 @@ internal fun AnimeHomeContent(
 ) {
     val widthClass = currentBilumeContentWidthClass
     val horizontalPadding = widthClass.horizontalPadding
+    val gridColumns = animeGridColumns(widthClass)
     val searching = state.query.isNotBlank() && state.searchPhase != AnimeSearchPhase.Idle
     Scaffold(
         modifier = modifier,
@@ -191,6 +206,7 @@ internal fun AnimeHomeContent(
                         SearchContent(
                             phase = state.searchPhase,
                             horizontalPadding = horizontalPadding,
+                            columns = gridColumns,
                             onOpenDetail = onOpenDetail,
                             onRetrySearch = onRetrySearch,
                             onClearQuery = onClearQuery,
@@ -213,6 +229,7 @@ internal fun AnimeHomeContent(
                             AnimeHomeTab.DISCOVER -> DiscoverTab(
                                 phase = state.catalogPhase,
                                 horizontalPadding = horizontalPadding,
+                                columns = gridColumns,
                                 onOpenDetail = onOpenDetail,
                                 onRetryCatalog = onRetryCatalog,
                                 onLoadMoreCatalog = onLoadMoreCatalog,
@@ -221,6 +238,7 @@ internal fun AnimeHomeContent(
                             AnimeHomeTab.FOLLOW -> FollowTab(
                                 followed = state.followed,
                                 horizontalPadding = horizontalPadding,
+                                columns = gridColumns,
                                 onOpenDetail = onOpenDetail,
                                 onDiscover = { onSelectTab(AnimeHomeTab.DISCOVER) },
                             )
@@ -327,12 +345,16 @@ private fun AnimeHomeTabRow(
 private fun DiscoverTab(
     phase: AnimeCatalogPhase,
     horizontalPadding: Dp,
+    columns: Int,
     onOpenDetail: (UnifiedAnimeCard) -> Unit,
     onRetryCatalog: () -> Unit,
     onLoadMoreCatalog: () -> Unit,
 ) {
     when (phase) {
-        AnimeCatalogPhase.Loading -> CatalogSkeletonGrid(horizontalPadding = horizontalPadding)
+        AnimeCatalogPhase.Loading -> CatalogSkeletonGrid(
+            horizontalPadding = horizontalPadding,
+            columns = columns,
+        )
 
         is AnimeCatalogPhase.Error -> Box(
             modifier = Modifier
@@ -376,6 +398,7 @@ private fun DiscoverTab(
         is AnimeCatalogPhase.Success -> UnifiedCatalogGrid(
             items = phase.items,
             horizontalPadding = horizontalPadding,
+            columns = columns,
             partialError = phase.partialError,
             hasMore = phase.hasMore,
             loadingMore = phase.loadingMore,
@@ -391,12 +414,16 @@ private fun DiscoverTab(
 private fun SearchContent(
     phase: AnimeSearchPhase,
     horizontalPadding: Dp,
+    columns: Int,
     onOpenDetail: (UnifiedAnimeCard) -> Unit,
     onRetrySearch: () -> Unit,
     onClearQuery: () -> Unit,
 ) {
     when (phase) {
-        AnimeSearchPhase.Idle, AnimeSearchPhase.Loading -> CatalogSkeletonGrid(horizontalPadding = horizontalPadding)
+        AnimeSearchPhase.Idle, AnimeSearchPhase.Loading -> CatalogSkeletonGrid(
+            horizontalPadding = horizontalPadding,
+            columns = columns,
+        )
 
         is AnimeSearchPhase.Error -> Box(
             modifier = Modifier
@@ -440,6 +467,7 @@ private fun SearchContent(
         is AnimeSearchPhase.Results -> UnifiedCatalogGrid(
             items = phase.items,
             horizontalPadding = horizontalPadding,
+            columns = columns,
             partialError = phase.partialError,
             hasMore = false,
             loadingMore = false,
@@ -455,6 +483,7 @@ private fun SearchContent(
 private fun UnifiedCatalogGrid(
     items: List<UnifiedAnimeCard>,
     horizontalPadding: Dp,
+    columns: Int,
     partialError: String?,
     hasMore: Boolean,
     loadingMore: Boolean,
@@ -478,7 +507,7 @@ private fun UnifiedCatalogGrid(
         }
     }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = AnimeGridMinSize),
+        columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
         state = gridState,
         contentPadding = PaddingValues(
@@ -513,7 +542,7 @@ private fun UnifiedCatalogGrid(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (loadingMore) {
-                        BilumeLoading()
+                        BilumeLoading(contentDescription = "正在加载更多番剧")
                     } else {
                         BilumeInlineStateMessage(
                             state = BilumeState.Error(
@@ -613,43 +642,51 @@ private fun AnimeGridCard(
 @Composable
 private fun CatalogSkeletonGrid(
     horizontalPadding: Dp,
+    columns: Int,
     modifier: Modifier = Modifier,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = AnimeGridMinSize),
-        modifier = modifier.fillMaxSize(),
-        userScrollEnabled = false,
-        contentPadding = PaddingValues(
-            start = horizontalPadding,
-            end = horizontalPadding,
-            top = 8.dp,
-            bottom = 32.dp,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        items(count = 12) { index ->
-            Column {
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(AnimeGridCoverAspectRatio),
-                    shape = MaterialTheme.shapes.extraLarge,
-                )
-                Spacer(Modifier.height(8.dp))
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .fillMaxWidth(if (index % 2 == 0) 0.9f else 0.72f)
-                        .height(16.dp),
-                    shape = MaterialTheme.shapes.extraSmall,
-                )
-                Spacer(Modifier.height(6.dp))
-                BilumeSkeleton(
-                    modifier = Modifier
-                        .fillMaxWidth(0.55f)
-                        .height(12.dp),
-                    shape = MaterialTheme.shapes.extraSmall,
-                )
+    val skeletonVisible = rememberSkeletonVisible(loading = true)
+    Box(modifier = modifier.fillMaxSize()) {
+        if (skeletonVisible) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clearAndSetSemantics { contentDescription = "正在加载番剧" },
+                userScrollEnabled = false,
+                contentPadding = PaddingValues(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = 8.dp,
+                    bottom = 32.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(count = 12) { index ->
+                    Column {
+                        BilumeSkeleton(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(AnimeGridCoverAspectRatio),
+                            shape = MaterialTheme.shapes.extraLarge,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        BilumeSkeleton(
+                            modifier = Modifier
+                                .fillMaxWidth(if (index % 2 == 0) 0.9f else 0.72f)
+                                .height(16.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        BilumeSkeleton(
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(12.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
+                        )
+                    }
+                }
             }
         }
     }
@@ -659,6 +696,7 @@ private fun CatalogSkeletonGrid(
 private fun FollowTab(
     followed: List<FollowedAnime>,
     horizontalPadding: Dp,
+    columns: Int,
     onOpenDetail: (UnifiedAnimeCard) -> Unit,
     onDiscover: () -> Unit,
 ) {
@@ -683,7 +721,7 @@ private fun FollowTab(
         return
     }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = AnimeGridMinSize),
+        columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = horizontalPadding,
@@ -769,7 +807,7 @@ private fun ScheduleTab(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
-            BilumeLoading()
+            BilumeLoading(contentDescription = "正在加载放送日历")
         }
 
         is AnimeCalendarPhase.Error -> Box(

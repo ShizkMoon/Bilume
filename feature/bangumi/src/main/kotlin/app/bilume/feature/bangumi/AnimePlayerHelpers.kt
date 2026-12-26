@@ -42,14 +42,26 @@ internal fun nextSpeed(current: Float): Float {
 /**
  * 番剧播放器控制条是否应启动自动隐藏计时。
  *
- * 仅在真正播放且未缓冲、未拖动进度时隐藏；暂停、缓冲和拖动期间控制条保持常驻。
+ * 仅在真正播放且未缓冲、未拖动进度、焦点不在控件内、TalkBack 触摸探索关闭且没有悬停或菜单打开时隐藏；
+ * 暂停、缓冲、拖动、键盘焦点和辅助功能操作期间控制条保持常驻。
  */
 internal fun shouldAutoHideAnimePlayerControls(
     controlsVisible: Boolean,
     isPlaying: Boolean,
     isBuffering: Boolean,
     isHolding: Boolean,
-): Boolean = controlsVisible && isPlaying && !isBuffering && !isHolding
+    controlsFocusActive: Boolean = false,
+    touchExplorationActive: Boolean = false,
+    hoveringControls: Boolean = false,
+    menuOpen: Boolean = false,
+): Boolean = controlsVisible &&
+    isPlaying &&
+    !isBuffering &&
+    !isHolding &&
+    !controlsFocusActive &&
+    !touchExplorationActive &&
+    !hoveringControls &&
+    !menuOpen
 
 /**
  * 番剧播放页的弹幕分段窗口。

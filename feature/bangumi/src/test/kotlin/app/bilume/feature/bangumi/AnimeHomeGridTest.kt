@@ -30,4 +30,12 @@ class AnimeHomeGridTest {
     fun `grid cover uses 16 to 10 ratio`() {
         assertEquals(16f / 10f, AnimeGridCoverAspectRatio)
     }
+
+    @Test
+    fun `grid columns use fixed counts per width class`() {
+        assertEquals(1, animeGridColumnsForWidth(390))
+        assertEquals(2, animeGridColumnsForWidth(700))
+        assertEquals(3, animeGridColumnsForWidth(840))
+        assertEquals(3, animeGridColumnsForWidth(1600))
+    }
 }

@@ -156,7 +156,7 @@ fun AnimeUnifiedDetailScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    BilumeLoading()
+                    BilumeLoading(contentDescription = "正在加载番剧详情")
                 }
 
                 is UnifiedAnimeDetailPhase.Error -> BilumeStateMessage(
