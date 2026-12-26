@@ -62,6 +62,13 @@ interface AuthRepository {
     /** 申请二维码；[mode] 默认网页协议，TV 模式走 App 签名接口。 */
     suspend fun requestQrLogin(mode: QrLoginMode = QrLoginMode.Web): AppResult<QrLoginTicket>
 
+    /**
+     * 放弃尚未进入轮询的扫码事务并恢复登录前 Cookie。
+     *
+     * 仅当活动事务的 key、mode 与当前 epoch 匹配时生效；已提交、已恢复或重复调用不产生效果。
+     */
+    suspend fun abortQrLogin(key: String, mode: QrLoginMode = QrLoginMode.Web) {}
+
     /** 轮询一次扫码状态；code 0 且 Cookie/nav 校验成功时返回 [QrLoginState.Confirmed] 并落盘会话。 */
     suspend fun pollQrLogin(key: String, mode: QrLoginMode = QrLoginMode.Web): QrLoginState
 

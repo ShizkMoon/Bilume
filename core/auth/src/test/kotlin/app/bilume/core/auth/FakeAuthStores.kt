@@ -42,6 +42,9 @@ internal class FakeCookieStore(
         private set
     val readThreads: MutableList<String> = mutableListOf()
     val writeThreads: MutableList<String> = mutableListOf()
+    val attemptedWrites: MutableList<List<StoredCookie>> = mutableListOf()
+    val writtenSnapshots: MutableList<List<StoredCookie>> = mutableListOf()
+    var writeHook: ((List<StoredCookie>) -> Unit)? = null
 
     override fun readAll(): List<StoredCookie> {
         synchronized(readThreads) { readThreads += Thread.currentThread().name }
@@ -51,6 +54,9 @@ internal class FakeCookieStore(
     override fun writeAll(cookies: List<StoredCookie>) {
         writeCount++
         synchronized(writeThreads) { writeThreads += Thread.currentThread().name }
+        synchronized(attemptedWrites) { attemptedWrites += cookies.toList() }
+        writeHook?.invoke(cookies)
+        synchronized(writtenSnapshots) { writtenSnapshots += cookies.toList() }
         this.cookies = cookies.toList()
     }
 }

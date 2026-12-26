@@ -212,6 +212,78 @@ class LoginViewModelTest {
     }
 
     @Test
+    fun `qr encoder failure aborts qr transaction and retry succeeds`() = runTest(dispatcher) {
+        var failEncoding = true
+        viewModel = LoginViewModel(
+            authRepository = repository,
+            qrEncoder = { url ->
+                if (failEncoding) throw IllegalStateException("boom")
+                QrEncoder.encode(url)
+            },
+            encoderDispatcher = dispatcher,
+            clock = { nowMs },
+        )
+        viewModel.onScreenStarted()
+        runCurrent()
+
+        assertIs<QrCodeState.Error>(viewModel.uiState.value.qr)
+        assertEquals(listOf("key-1" to QrLoginMode.Tv), repository.abortQrCalls)
+        assertTrue(repository.awaitCalls.isEmpty())
+
+        failEncoding = false
+        viewModel.onQrRefresh()
+        runCurrent()
+
+        val qr = assertIs<QrCodeState.QrReady>(viewModel.uiState.value.qr)
+        assertEquals(repository.qrTicketFor(2).qrUrl, qr.url)
+        assertEquals(2, repository.qrRequestCount)
+        assertEquals(1, repository.awaitCalls.size)
+        assertEquals(listOf("key-1" to QrLoginMode.Tv), repository.abortQrCalls)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `screen stop right after qr request aborts transaction and restart succeeds`() = runTest(dispatcher) {
+        repository.onQrRequested = { viewModel.onScreenStopped() }
+        viewModel.onScreenStarted()
+        runCurrent()
+
+        assertEquals(listOf("key-1" to QrLoginMode.Tv), repository.abortQrCalls)
+        assertTrue(repository.awaitCalls.isEmpty())
+        assertEquals(1, repository.qrRequestCount)
+
+        repository.onQrRequested = null
+        viewModel.onScreenStarted()
+        runCurrent()
+
+        val qr = assertIs<QrCodeState.QrReady>(viewModel.uiState.value.qr)
+        assertEquals(repository.qrTicketFor(2).qrUrl, qr.url)
+        assertEquals(2, repository.qrRequestCount)
+        assertEquals(1, repository.awaitCalls.size)
+        assertEquals(listOf("key-1" to QrLoginMode.Tv), repository.abortQrCalls)
+        viewModel.onScreenStopped()
+    }
+
+    @Test
+    fun `screen stop during qr encoding aborts transaction before polling`() = runTest(dispatcher) {
+        viewModel = LoginViewModel(
+            authRepository = repository,
+            qrEncoder = { url ->
+                viewModel.onScreenStopped()
+                QrEncoder.encode(url)
+            },
+            encoderDispatcher = dispatcher,
+            clock = { nowMs },
+        )
+        viewModel.onScreenStarted()
+        runCurrent()
+
+        assertEquals(listOf("key-1" to QrLoginMode.Tv), repository.abortQrCalls)
+        assertTrue(repository.awaitCalls.isEmpty())
+        assertEquals(QrCodeState.LoadingQr, viewModel.uiState.value.qr)
+    }
+
+    @Test
     fun `leaving screen cancels polling and resume reuses ticket with remaining timeout`() = runTest(dispatcher) {
         viewModel.onScreenStarted()
         runCurrent()

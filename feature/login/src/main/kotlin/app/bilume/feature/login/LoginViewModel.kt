@@ -29,6 +29,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -264,43 +265,60 @@ class LoginViewModel(
         qrTicket = null
         _uiState.update { it.copy(qr = QrCodeState.LoadingQr) }
         qrJob = viewModelScope.launch {
-            val request = requestWithTimeout(
-                onTimeout = { AppResult.Failure(AppError.Timeout) },
-                onFailure = { AppResult.Failure(AppError.Unknown(null)) },
-            ) { authRepository.requestQrLogin(_uiState.value.qrMode) }
-            currentCoroutineContext().ensureActive()
-            when (request) {
-                is AppResult.Failure -> _uiState.update {
-                    it.copy(qr = QrCodeState.Error(request.error.toUiMessage()))
+            var pendingTicket: QrLoginTicket? = null
+            var pollingStarted = false
+            try {
+                val request = requestWithTimeout(
+                    onTimeout = { AppResult.Failure(AppError.Timeout) },
+                    onFailure = { AppResult.Failure(AppError.Unknown(null)) },
+                ) {
+                    val result = authRepository.requestQrLogin(_uiState.value.qrMode)
+                    if (result is AppResult.Success) pendingTicket = result.value
+                    result
                 }
+                currentCoroutineContext().ensureActive()
+                when (request) {
+                    is AppResult.Failure -> _uiState.update {
+                        it.copy(qr = QrCodeState.Error(request.error.toUiMessage()))
+                    }
 
-                is AppResult.Success -> {
-                    val ticket = request.value
-                    qrTicket = ticket
-                    qrTicketIssuedAtMs = clock()
-                    val image = try {
-                        withContext(encoderDispatcher) { qrEncoder(ticket.qrUrl) }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Throwable) {
-                        qrTicket = null
-                        _uiState.update {
-                            it.copy(
-                                qr = QrCodeState.Error(
-                                    UiMessage(
-                                        title = "无法生成二维码",
-                                        description = "点击重试，或改用密码登录",
-                                        canRetry = true,
+                    is AppResult.Success -> {
+                        val ticket = request.value
+                        qrTicket = ticket
+                        qrTicketIssuedAtMs = clock()
+                        val image = try {
+                            withContext(encoderDispatcher) { qrEncoder(ticket.qrUrl) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Throwable) {
+                            qrTicket = null
+                            _uiState.update {
+                                it.copy(
+                                    qr = QrCodeState.Error(
+                                        UiMessage(
+                                            title = "无法生成二维码",
+                                            description = "点击重试，或改用密码登录",
+                                            canRetry = true,
+                                        ),
                                     ),
-                                ),
-                            )
+                                )
+                            }
+                            return@launch
                         }
-                        return@launch
+                        currentCoroutineContext().ensureActive()
+                        _uiState.update {
+                            it.copy(qr = QrCodeState.QrReady(ticket.qrUrl, image, QrScanStatus.Waiting))
+                        }
+                        pollingStarted = true
+                        runQrPoll(ticket, qrTimeoutMs)
                     }
-                    _uiState.update {
-                        it.copy(qr = QrCodeState.QrReady(ticket.qrUrl, image, QrScanStatus.Waiting))
+                }
+            } finally {
+                val pending = pendingTicket
+                if (pending != null && !pollingStarted) {
+                    withContext(NonCancellable) {
+                        authRepository.abortQrLogin(pending.key, pending.mode)
                     }
-                    runQrPoll(ticket, qrTimeoutMs)
                 }
             }
         }

@@ -199,6 +199,56 @@ class DefaultAuthRepositoryRefreshFlightTest {
         )
     }
 
+    @Test
+    fun `waiter taking over refresh after login commit does not touch new session`() = runTest {
+        val harness = AuthHarness(session = storedSession(uname = "A用户"), cookies = listOf(sessionCookie(value = "sess-a")))
+        harness.restoreLoggedIn()
+        val gate = CompletableDeferred<Unit>()
+        harness.api.cookieRefreshHandler = {
+            gate.await()
+            refreshSuccess("a-refresh")
+        }
+
+        val leader = async { harness.repository.refreshCookieIfNeeded() }
+        val waiter = async { harness.repository.refreshCookieIfNeeded() }
+        advanceUntilIdle()
+        assertEquals(1, harness.api.cookieRefreshCalls)
+        assertEquals(AuthState.Refreshing, harness.repository.authState.value)
+
+        harness.api.passwordKeyResult = AppResult.Success(PasswordKey("h", "k"))
+        harness.api.appPasswordLoginHandler = {
+            val requestEpoch = harness.cookieJar.authGuard.capture()
+            assertTrue(harness.cookieJar.putCookies(listOf(sessionCookie(value = "sess-b")), requestEpoch))
+            AppResult.Success(LoginResult(status = 0, refreshToken = "b-refresh", accessToken = "b-access"))
+        }
+        harness.api.navHandler = {
+            AppResult.Success(sampleNav.copy(mid = 2002L, uname = "B用户", face = "https://i0.hdslb.com/b.png"))
+        }
+        val login = harness.repository.loginByPassword("13800000000", "pw-b")
+        assertIs<AuthResult.Success<AuthSession>>(login)
+        val loginEpoch = harness.repository.currentAuthEpoch()
+        val navCallsAfterLogin = harness.api.navCalls
+        assertEquals(AuthState.LoggedIn(2002L, "B用户", "https://i0.hdslb.com/b.png"), harness.repository.authState.value)
+        assertEquals("b-refresh", harness.sessionStore.stored?.refreshToken)
+        assertEquals("sess-b", harness.cookieStore.cookies.singleOrNull()?.value)
+
+        harness.api.cookieRefreshHandler = { refreshSuccess("unexpected-b-refresh") }
+        leader.cancel()
+        advanceUntilIdle()
+
+        assertTrue(leader.isCancelled)
+        val waiterOutcome = waiter.await()
+        assertIs<AppResult.Failure>(waiterOutcome)
+        assertEquals(AppError.LoginRequired, waiterOutcome.error)
+        assertEquals(1, harness.api.cookieRefreshCalls, "旧 epoch 等待者不得对已提交的新会话发起刷新")
+        assertEquals(navCallsAfterLogin, harness.api.navCalls)
+        assertEquals(loginEpoch, harness.repository.currentAuthEpoch())
+        assertEquals(AuthState.LoggedIn(2002L, "B用户", "https://i0.hdslb.com/b.png"), harness.repository.authState.value)
+        assertEquals("b-refresh", harness.sessionStore.stored?.refreshToken)
+        assertEquals("b-access", harness.sessionStore.stored?.accessKey)
+        assertEquals("sess-b", harness.cookieStore.cookies.singleOrNull()?.value)
+    }
+
     private fun AuthHarness.setupRefreshRacingLoginB(
         refreshResult: AppResult<CookieRefreshResult>,
     ): Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>> {

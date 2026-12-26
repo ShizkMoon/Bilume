@@ -169,7 +169,17 @@ class DefaultAuthRepository(
     }
 
     override suspend fun logout() {
-        clearSession()
+        attemptMutex.withLock {
+            synchronized(authLock) {
+                cookieGuard.advance()
+                loginBaseline = null
+                activeQrAttempt = null
+                _authState.value = AuthState.Guest
+            }
+            withContext(NonCancellable + ioDispatcher) {
+                synchronized(authLock) { sessionManager.logout() }
+            }
+        }
     }
 
     override suspend fun handleAuthError(error: AppError, expectedEpoch: Long): Boolean {
@@ -232,6 +242,15 @@ class DefaultAuthRepository(
                 withContext(NonCancellable) { abortLoginAttempt(attempt) }
             }
         }
+    }
+
+    override suspend fun abortQrLogin(key: String, mode: QrLoginMode) {
+        val active = synchronized(authLock) {
+            activeQrAttempt?.takeIf {
+                it.key == key && it.mode == mode && cookieGuard.currentEpoch() == it.attempt.epoch
+            }
+        } ?: return
+        abortLoginAttempt(active.attempt)
     }
 
     override suspend fun pollQrLogin(key: String, mode: QrLoginMode): QrLoginState {
@@ -500,11 +519,15 @@ class DefaultAuthRepository(
 
     // ---- 会话刷新 ----
 
-    override suspend fun refreshCookieIfNeeded(): AppResult<Unit> =
-        refreshFlight.run(cookieGuard.currentEpoch()) { performCookieRefresh() }
-
-    private suspend fun performCookieRefresh(): AppResult<Unit> {
+    override suspend fun refreshCookieIfNeeded(): AppResult<Unit> {
         val epoch = cookieGuard.currentEpoch()
+        return refreshFlight.run(epoch) { performCookieRefresh(epoch) }
+    }
+
+    private suspend fun performCookieRefresh(epoch: Long): AppResult<Unit> {
+        if (cookieGuard.currentEpoch() != epoch) {
+            return AppResult.Failure(AppError.LoginRequired)
+        }
         val previous = _authState.value
         if (previous !is AuthState.LoggedIn) {
             return AppResult.Failure(AppError.LoginRequired)
@@ -824,15 +847,47 @@ class DefaultAuthRepository(
         try {
             withContext(ioDispatcher) { cookieStore.writeAll(emptyList()) }
         } catch (throwable: Throwable) {
-            synchronized(authLock) {
-                if (cookieGuard.currentEpoch() == epoch) {
-                    cookieGuard.advance()
-                }
-                if (loginBaseline === snapshot) loginBaseline = null
+            try {
+                restoreFailedOpen(epoch, snapshot)
+            } catch (restoreFailure: Throwable) {
+                throwable.addSuppressed(restoreFailure)
             }
             throw throwable
         }
         return LoginAttempt(epoch = epoch, cookieSnapshot = snapshot)
+    }
+
+    /**
+     * 清 Cookie 阶段失败或取消后恢复事务前快照：先推进 epoch 拒绝本次事务的旧写入，
+     * 再在 NonCancellable + IO 下原样写回，loginBaseline 保留到写回完成，阻止并发登出清掉既有会话。
+     */
+    private suspend fun restoreFailedOpen(epoch: Long, snapshot: List<StoredCookie>) {
+        val restoreEpoch = synchronized(authLock) {
+            if (cookieGuard.currentEpoch() == epoch) {
+                cookieGuard.advance()
+            } else {
+                null
+            }
+        }
+        if (restoreEpoch == null) {
+            synchronized(authLock) {
+                if (loginBaseline === snapshot) loginBaseline = null
+            }
+            return
+        }
+        withContext(NonCancellable + ioDispatcher) {
+            try {
+                synchronized(authLock) {
+                    if (cookieGuard.currentEpoch() == restoreEpoch) {
+                        cookieStore.writeAll(snapshot)
+                    }
+                }
+            } finally {
+                synchronized(authLock) {
+                    if (loginBaseline === snapshot) loginBaseline = null
+                }
+            }
+        }
     }
 
     private suspend fun acquireQrAttempt(key: String, mode: QrLoginMode): LoginAttempt =
@@ -864,17 +919,26 @@ class DefaultAuthRepository(
     }
 
     private suspend fun abortLoginAttempt(attempt: LoginAttempt) {
-        var restore: List<StoredCookie>? = null
-        synchronized(authLock) {
+        val restore = synchronized(authLock) {
             if (cookieGuard.currentEpoch() != attempt.epoch) return
-            cookieGuard.advance()
-            restore = loginBaseline ?: attempt.cookieSnapshot
-            loginBaseline = null
+            val restoreEpoch = cookieGuard.advance()
+            val snapshot = loginBaseline ?: attempt.cookieSnapshot
             if (activeQrAttempt?.attempt?.epoch == attempt.epoch) activeQrAttempt = null
+            restoreEpoch to snapshot
         }
-        val snapshot = restore ?: return
+        val (restoreEpoch, snapshot) = restore
         withContext(NonCancellable + ioDispatcher) {
-            cookieStore.writeAll(snapshot)
+            try {
+                synchronized(authLock) {
+                    if (cookieGuard.currentEpoch() == restoreEpoch) {
+                        cookieStore.writeAll(snapshot)
+                    }
+                }
+            } finally {
+                synchronized(authLock) {
+                    if (loginBaseline === snapshot) loginBaseline = null
+                }
+            }
         }
     }
 

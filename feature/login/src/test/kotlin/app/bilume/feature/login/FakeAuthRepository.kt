@@ -56,8 +56,10 @@ class FakeAuthRepository : AuthRepository {
         private set
     val qrRequestResults = ArrayDeque<AppResult<QrLoginTicket>>()
     var qrRequestGate: CompletableDeferred<Unit>? = null
+    var onQrRequested: (() -> Unit)? = null
     val qrRequestModes = mutableListOf<QrLoginMode>()
     val qrPollModes = mutableListOf<QrLoginMode>()
+    val abortQrCalls = mutableListOf<Pair<String, QrLoginMode>>()
 
     var qrPollCount: Int = 0
         private set
@@ -148,7 +150,13 @@ class FakeAuthRepository : AuthRepository {
         qrRequestCount += 1
         qrRequestModes += mode
         qrRequestGate?.await()
-        return qrRequestResults.removeFirstOrNull() ?: AppResult.Success(qrTicketFor(qrRequestCount, mode))
+        val result = qrRequestResults.removeFirstOrNull() ?: AppResult.Success(qrTicketFor(qrRequestCount, mode))
+        onQrRequested?.invoke()
+        return result
+    }
+
+    override suspend fun abortQrLogin(key: String, mode: QrLoginMode) {
+        abortQrCalls += key to mode
     }
 
     override suspend fun pollQrLogin(key: String, mode: QrLoginMode): QrLoginState {
