@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -43,28 +44,37 @@ internal fun ExpandableRichText(
     collapsedMaxLines: Int = 6,
     style: TextStyle = MaterialTheme.typography.bodyLarge,
     color: Color = MaterialTheme.colorScheme.onSurface,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     if (text.isBlank()) return
     var expanded by rememberSaveable(text) { mutableStateOf(false) }
     val linkColor = MaterialTheme.colorScheme.primary
     val segments = remember(text) { parseRichText(text) }
-    val annotated = remember(segments, linkColor) {
+    val annotated = remember(segments, linkColor, onLinkClick) {
         buildAnnotatedString {
             segments.forEach { segment ->
                 when (segment) {
                     is RichTextSegment.Plain -> append(segment.text)
                     is RichTextSegment.Link -> {
-                        withLink(
+                        val linkStyle = TextLinkStyles(
+                            style = SpanStyle(
+                                color = linkColor,
+                                textDecoration = TextDecoration.Underline,
+                            ),
+                        )
+                        val link = if (onLinkClick != null) {
+                            LinkAnnotation.Clickable(
+                                tag = segment.url,
+                                styles = linkStyle,
+                                linkInteractionListener = { onLinkClick(segment.url) },
+                            )
+                        } else {
                             LinkAnnotation.Url(
                                 url = segment.url,
-                                styles = TextLinkStyles(
-                                    style = SpanStyle(
-                                        color = linkColor,
-                                        textDecoration = TextDecoration.Underline,
-                                    ),
-                                ),
-                            ),
-                        ) {
+                                styles = linkStyle,
+                            )
+                        }
+                        withLink(link) {
                             append(segment.text)
                         }
                     }
@@ -86,7 +96,9 @@ internal fun ExpandableRichText(
             )
             TextButton(
                 onClick = { expanded = !expanded },
-                modifier = Modifier.heightIn(min = BilumeSpacing.TouchTarget),
+                modifier = Modifier
+                    .heightIn(min = BilumeSpacing.TouchTarget)
+                    .testTag("dynamic-expand"),
                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
             ) {
                 Text(

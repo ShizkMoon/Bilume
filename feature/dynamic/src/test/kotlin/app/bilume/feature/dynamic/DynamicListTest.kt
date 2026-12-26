@@ -53,7 +53,20 @@ class DynamicListTest {
         val second = DynamicItem.Text(id = "", content = "同一条内容")
 
         assertNotEquals(dynamicItemKey(0, first), dynamicItemKey(1, second))
-        assertEquals("d1", dynamicItemKey(0, DynamicItem.Text(id = "d1")))
+        assertEquals("text:none:0", dynamicItemKey(0, first))
+    }
+
+    @Test
+    fun `duplicate ids stay unique across types and repeated rows`() {
+        val text = DynamicItem.Text(id = "dup", content = "a")
+        val image = DynamicItem.ImageText(id = "dup", content = "b")
+        val duplicateText = DynamicItem.Text(id = "dup", content = "a")
+
+        assertEquals("text:dup:0", dynamicItemKey(0, text))
+        assertEquals("image:dup:0", dynamicItemKey(0, image))
+        assertEquals("text:dup:1", dynamicItemKey(1, duplicateText))
+        assertNotEquals(dynamicItemKey(0, text), dynamicItemKey(1, duplicateText))
+        assertNotEquals(dynamicItemKey(0, text), dynamicItemKey(0, image))
     }
 
     @Test

@@ -558,6 +558,29 @@ class DynamicViewModelTest {
         assertEquals(2, refreshed.stats.forwardCount)
     }
 
+    @Test
+    fun `negative visible index and blank click targets are ignored without crashing`() = runTest(dispatcher) {
+        feedSource.enqueuePage(
+            items = listOf(videoItem("v1"), textItem("t1")),
+            end = true,
+        )
+        val viewModel = DynamicViewModel(feedSource, actionSource)
+        observeUiState(viewModel)
+        advanceUntilIdle()
+
+        viewModel.onVisibleIndexChanged(-1)
+        viewModel.onLikeClick(DynamicItem.Text(id = "", content = "无 id"))
+        viewModel.onForwardClick(DynamicItem.Video(id = "", video = VideoSummary(bvid = "  ")))
+        viewModel.onFollowClick(DynamicItem.Text(id = "x", author = user(mid = 0L)))
+        advanceUntilIdle()
+
+        assertEquals(listOf<String?>(null), feedSource.requestedKeys)
+        assertEquals(0, actionSource.likeCalls)
+        assertEquals(0, actionSource.forwardCalls)
+        assertEquals(0, actionSource.followCalls)
+        assertEquals(listOf("v1", "t1"), viewModel.uiState.value.items.map { it.item.id })
+    }
+
     private fun user(mid: Long = 1L, name: String = "测试 UP"): UserSummary = UserSummary(
         mid = mid,
         name = name,

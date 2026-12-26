@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -88,11 +89,13 @@ import app.bilume.core.designsystem.rememberReduceMotion
 import app.bilume.core.designsystem.rememberSkeletonVisible
 import app.bilume.core.model.CommentTarget
 import app.bilume.core.model.DynamicItem
+import app.bilume.core.ui.BiliImageUrl
 import app.bilume.core.ui.CoverPrefetchEntry
 import app.bilume.core.ui.UiNextAction
 import app.bilume.core.ui.coverPrefetchEntry
 import app.bilume.core.ui.enqueueCoverPrefetch
 import app.bilume.core.ui.planCoverPrefetch
+import app.bilume.core.ui.sanitizeLinkUrl
 import app.bilume.core.ui.toBilumeState
 import app.bilume.core.ui.toUiMessage
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -109,12 +112,53 @@ internal fun dynamicItemIndexForVisiblePosition(
     return (visibleIndex - headerCount).coerceAtMost(itemCount - 1)
 }
 
+/** Stable type discriminator used in lazy-list keys and test tags. */
+internal fun dynamicItemTypeKey(item: DynamicItem): String = when (item) {
+    is DynamicItem.Video -> "video"
+    is DynamicItem.ImageText -> "image"
+    is DynamicItem.Text -> "text"
+    is DynamicItem.Forward -> "forward"
+    is DynamicItem.Article -> "article"
+    is DynamicItem.Unknown -> "unknown"
+}
+
 /**
- * Lazy-list key for a dynamic item. Items without a server id fall back to the list index so
- * duplicate content cannot collide on the same hashCode key.
+ * Lazy-list key for a dynamic item: type, server id and list index.
+ *
+ * The type separates items that share an id across kinds, and the index keeps duplicate rows
+ * from colliding when a page repeats the same id or has no id at all.
  */
 internal fun dynamicItemKey(index: Int, item: DynamicItem): String =
-    item.id.ifBlank { "dynamic-$index-${item.hashCode()}" }
+    "${dynamicItemTypeKey(item)}:${item.id.ifBlank { "none" }}:$index"
+
+/**
+ * Creates a click handler for external http/https URLs that never throws into the UI.
+ *
+ * Invalid schemes are rejected before opening; `UriHandler.openUri` failures surface
+ * [failureMessage] through [snackbarHostState]. Non-suspending open failures are caught, while
+ * coroutine cancellation is never intercepted.
+ */
+@Composable
+internal fun rememberExternalLinkOpener(
+    snackbarHostState: SnackbarHostState,
+    failureMessage: String,
+): (String) -> Unit {
+    val uriHandler = LocalUriHandler.current
+    val coroutineScope = rememberCoroutineScope()
+    return remember(uriHandler, coroutineScope, snackbarHostState, failureMessage) {
+        { raw ->
+            val url = sanitizeLinkUrl(raw)
+            if (url == null) {
+                coroutineScope.launch { snackbarHostState.showSnackbar(failureMessage) }
+            } else {
+                val opened = runCatching { uriHandler.openUri(url) }
+                if (opened.isFailure) {
+                    coroutineScope.launch { snackbarHostState.showSnackbar(failureMessage) }
+                }
+            }
+        }
+    }
+}
 
 /** 动态预取输入：最后可见项、列表项数量与当前封面条目。 */
 private data class DynamicPrefetchInput(
@@ -147,15 +191,6 @@ fun DynamicScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val currentOnLoginClick by rememberUpdatedState(onLoginClick)
-    val uriHandler = LocalUriHandler.current
-    val coroutineScope = rememberCoroutineScope()
-    val openArticle: (String) -> Unit = remember(uriHandler, coroutineScope, snackbarHostState) {
-        { url ->
-            runCatching { uriHandler.openUri(url) }.onFailure {
-                coroutineScope.launch { snackbarHostState.showSnackbar("无法打开文章链接") }
-            }
-        }
-    }
     val onRefresh = remember(viewModel) { viewModel::refresh }
     val onRetry = remember(viewModel) { viewModel::retry }
     val onRetryLoadMore = remember(viewModel) { viewModel::retryLoadMore }
@@ -187,7 +222,6 @@ fun DynamicScreen(
         onLoginClick = onLoginClick,
         modifier = modifier,
         onSearchClick = onSearchClick,
-        onArticleClick = openArticle,
     )
 }
 
@@ -209,15 +243,31 @@ internal fun DynamicScreenContent(
     onLoginClick: () -> Unit,
     modifier: Modifier = Modifier,
     onSearchClick: (() -> Unit)? = null,
-    onArticleClick: (String) -> Unit = {},
+    onArticleClick: ((String) -> Unit)? = null,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     val widthClass = bilumeContentWidthClass(currentBilumeContentWidth)
     val horizontalPadding = widthClass.horizontalPadding
     val nowSec = remember { System.currentTimeMillis() / 1000L }
+    val defaultArticleOpener = rememberExternalLinkOpener(
+        snackbarHostState = snackbarHostState,
+        failureMessage = "无法打开文章链接",
+    )
+    val defaultLinkOpener = rememberExternalLinkOpener(
+        snackbarHostState = snackbarHostState,
+        failureMessage = "无法打开链接",
+    )
+    val articleClick = onArticleClick ?: defaultArticleOpener
+    val linkClick = onLinkClick ?: defaultLinkOpener
     val viewerImageState = rememberSaveable { mutableStateOf<String?>(null) }
     val viewerImage = viewerImageState.value
     val handleImageClick: (String) -> Unit = remember(viewerImageState) {
-        { url -> viewerImageState.value = url }
+        { raw ->
+            val url = raw.trim()
+            if (url.isNotEmpty() && BiliImageUrl.normalize(url) != null) {
+                viewerImageState.value = url
+            }
+        }
     }
     val dismissViewer: () -> Unit = remember(viewerImageState) {
         { viewerImageState.value = null }
@@ -302,7 +352,8 @@ internal fun DynamicScreenContent(
                                 onForwardClick = onForwardClick,
                                 onFollowClick = onFollowClick,
                                 onImageClick = handleImageClick,
-                                onArticleClick = onArticleClick,
+                                onArticleClick = articleClick,
+                                onLinkClick = linkClick,
                                 initialFocusRequester = initialFocusRequester,
                             )
                         }
@@ -343,6 +394,7 @@ private fun DynamicFeedList(
     onImageClick: (String) -> Unit,
     initialFocusRequester: FocusRequester,
     onArticleClick: (String) -> Unit = {},
+    onLinkClick: (String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val refreshError = state.refreshError
@@ -422,7 +474,9 @@ private fun DynamicFeedList(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("dynamic-feed"),
             contentPadding = PaddingValues(
                 top = BilumeSpacing.CompactGap,
                 bottom = BilumeSpacing.SectionGap,
@@ -453,7 +507,8 @@ private fun DynamicFeedList(
                     onFollowClick = onFollowClick,
                     onImageClick = onImageClick,
                     onArticleClick = onArticleClick,
-                    modifier = bilumeAnimateItem(),
+                    onLinkClick = onLinkClick,
+                    modifier = bilumeAnimateItem().testTag("dynamic-card-${dynamicItemKey(index, card.item)}"),
                     initialFocusRequester = initialFocusRequester.takeIf { index == 0 },
                 )
             }
@@ -597,9 +652,15 @@ private fun DynamicImageViewer(
     onDismiss: () -> Unit,
 ) {
     val reduceMotion = rememberReduceMotion()
-    val visibleState = remember { MutableTransitionState(false) }
-    visibleState.targetState = true
-    val dismiss = { visibleState.targetState = false }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    // Re-key the transition on url so a new image always starts from its own enter animation.
+    val visibleState = remember(url) { MutableTransitionState(false) }
+    LaunchedEffect(visibleState) {
+        visibleState.targetState = true
+    }
+    val dismiss: () -> Unit = remember(visibleState) {
+        { visibleState.targetState = false }
+    }
     Dialog(
         onDismissRequest = dismiss,
         properties = DialogProperties(
@@ -608,7 +669,7 @@ private fun DynamicImageViewer(
         ),
     ) {
         LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
-            if (visibleState.isIdle && !visibleState.currentState) onDismiss()
+            if (visibleState.isIdle && !visibleState.currentState) currentOnDismiss()
         }
         AnimatedVisibility(
             visibleState = visibleState,
@@ -635,6 +696,7 @@ private fun DynamicImageViewer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("dynamic-image-viewer")
                     .background(MaterialTheme.colorScheme.scrim)
                     .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {

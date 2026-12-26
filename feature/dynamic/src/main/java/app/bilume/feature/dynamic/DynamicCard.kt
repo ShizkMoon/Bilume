@@ -2,7 +2,6 @@ package app.bilume.feature.dynamic
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -35,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -85,6 +85,7 @@ internal fun DynamicCard(
     modifier: Modifier = Modifier,
     initialFocusRequester: FocusRequester? = null,
     onArticleClick: (String) -> Unit = {},
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     val item = card.item
     BilumeCard(
@@ -111,8 +112,9 @@ internal fun DynamicCard(
             onVideoClick = onVideoClick,
             onImageClick = onImageClick,
             onArticleClick = onArticleClick,
+            onLinkClick = onLinkClick,
         )
-        val target = item.commentTarget
+        val target = item.commentTarget?.takeIf { it.validCommentTarget() }
         val hasForward = (item as? DynamicItem.Video)?.video?.bvid?.isNotBlank() == true
         if (target != null || hasForward) {
             Spacer(Modifier.height(BilumeSpacing.CompactGap))
@@ -125,6 +127,9 @@ internal fun DynamicCard(
         }
     }
 }
+
+/** Comment routes require a positive oid and type; invalid targets are not clickable. */
+internal fun CommentTarget.validCommentTarget(): Boolean = oid > 0L && type > 0
 
 @Composable
 private fun DynamicAuthorHeader(
@@ -156,9 +161,10 @@ private fun DynamicAuthorHeader(
                     enabled = author.mid > 0L,
                     onClickLabel = "查看用户主页",
                     role = Role.Button,
-                    onClick = onUserClick,
+                    onClick = { if (author.mid > 0L) onUserClick() },
                 )
-                .semantics(mergeDescendants = true) {},
+                .semantics(mergeDescendants = true) {}
+                .testTag("dynamic-author"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             UserAvatar(
@@ -211,6 +217,7 @@ private fun FollowButton(
     val modifier = Modifier
         .heightIn(min = BilumeSpacing.TouchTarget)
         .bilumeFocusBorder(ButtonDefaults.shape)
+        .testTag("dynamic-follow")
         .semantics { stateDescription = if (followed) "已关注" else "未关注" }
     val contentPadding = PaddingValues(horizontal = BilumeSpacing.ListItemGap)
     if (followed) {
@@ -244,11 +251,16 @@ private fun DynamicItemBody(
     onVideoClick: (String) -> Unit,
     onImageClick: (String) -> Unit,
     onArticleClick: (String) -> Unit,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     when (item) {
         is DynamicItem.Video -> Column {
             if (item.content.isNotBlank()) {
-                ExpandableRichText(text = item.content, collapsedMaxLines = DynamicCollapsedMaxLines)
+                ExpandableRichText(
+                    text = item.content,
+                    collapsedMaxLines = DynamicCollapsedMaxLines,
+                    onLinkClick = onLinkClick,
+                )
                 Spacer(Modifier.height(BilumeSpacing.CompactGap))
             }
             DynamicVideoBlock(video = item.video, depth = depth, onVideoClick = onVideoClick)
@@ -266,7 +278,11 @@ private fun DynamicItemBody(
                 Spacer(Modifier.height(BilumeSpacing.FineGap))
             }
             if (item.content.isNotBlank()) {
-                ExpandableRichText(text = item.content, collapsedMaxLines = DynamicCollapsedMaxLines)
+                ExpandableRichText(
+                    text = item.content,
+                    collapsedMaxLines = DynamicCollapsedMaxLines,
+                    onLinkClick = onLinkClick,
+                )
             }
             if (item.images.isNotEmpty()) {
                 if (item.content.isNotBlank()) Spacer(Modifier.height(BilumeSpacing.CompactGap))
@@ -282,11 +298,16 @@ private fun DynamicItemBody(
         is DynamicItem.Text -> ExpandableRichText(
             text = item.content,
             collapsedMaxLines = DynamicCollapsedMaxLines,
+            onLinkClick = onLinkClick,
         )
 
         is DynamicItem.Forward -> Column {
             if (item.content.isNotBlank()) {
-                ExpandableRichText(text = item.content, collapsedMaxLines = DynamicCollapsedMaxLines)
+                ExpandableRichText(
+                    text = item.content,
+                    collapsedMaxLines = DynamicCollapsedMaxLines,
+                    onLinkClick = onLinkClick,
+                )
                 Spacer(Modifier.height(BilumeSpacing.CompactGap))
             }
             ForwardQuote(
@@ -297,6 +318,7 @@ private fun DynamicItemBody(
                 onVideoClick = onVideoClick,
                 onImageClick = onImageClick,
                 onArticleClick = onArticleClick,
+                onLinkClick = onLinkClick,
             )
         }
 
@@ -317,7 +339,8 @@ private fun DynamicVideoBlock(
     onVideoClick: (String) -> Unit,
 ) {
     val targetInset = if (depth > 0) DynamicContentNestedInset else 0.dp
-    val enabled = video.bvid.isNotBlank()
+    val bvid = video.bvid.trim()
+    val enabled = bvid.isNotEmpty()
     val blockShape = MaterialTheme.shapes.large
     Column(
         modifier = Modifier
@@ -328,9 +351,10 @@ private fun DynamicVideoBlock(
                 enabled = enabled,
                 onClickLabel = "打开视频",
                 role = Role.Button,
-                onClick = { onVideoClick(video.bvid) },
+                onClick = { if (bvid.isNotEmpty()) onVideoClick(bvid) },
             )
-            .semantics(mergeDescendants = true) {},
+            .semantics(mergeDescendants = true) {}
+            .testTag("dynamic-video"),
     ) {
         Box(
             modifier = Modifier
@@ -418,6 +442,7 @@ private fun ForwardQuote(
     onVideoClick: (String) -> Unit,
     onImageClick: (String) -> Unit,
     onArticleClick: (String) -> Unit,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -468,6 +493,7 @@ private fun ForwardQuote(
                     onVideoClick = onVideoClick,
                     onImageClick = onImageClick,
                     onArticleClick = onArticleClick,
+                    onLinkClick = onLinkClick,
                 )
             }
         }
@@ -481,7 +507,7 @@ private fun ArticleBlock(
     onArticleClick: (String) -> Unit,
 ) {
     val targetInset = if (depth > 0) DynamicContentNestedInset else 0.dp
-    val articleUrl = item.url?.takeIf { it.isNotBlank() }
+    val articleUrl = item.url?.trim()?.takeIf { it.isNotEmpty() }
     val blockShape = MaterialTheme.shapes.large
     val interactionSource = remember { MutableInteractionSource() }
     Box(
@@ -490,10 +516,12 @@ private fun ArticleBlock(
             .then(
                 if (articleUrl != null) {
                     Modifier
+                        .testTag("dynamic-article")
                         .bilumeFocusBorder(blockShape)
+                        .clip(blockShape)
                         .clickable(
                             interactionSource = interactionSource,
-                            indication = null,
+                            indication = LocalIndication.current,
                             role = Role.Button,
                         ) { onArticleClick(articleUrl) }
                 } else {
@@ -536,17 +564,6 @@ private fun ArticleBlock(
                 )
             }
         }
-        if (articleUrl != null) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(blockShape)
-                    .indication(
-                        interactionSource = interactionSource,
-                        indication = LocalIndication.current,
-                    ),
-            )
-        }
     }
 }
 
@@ -578,7 +595,7 @@ private fun DynamicActionBar(
     onForwardClick: () -> Unit,
 ) {
     val item = card.item
-    val target = item.commentTarget
+    val target = item.commentTarget?.takeIf { it.validCommentTarget() }
     val hasForward = (item as? DynamicItem.Video)?.video?.bvid?.isNotBlank() == true
     if (target == null && !hasForward) return
     val stats = card.stats
@@ -589,7 +606,7 @@ private fun DynamicActionBar(
                 count = stats.commentCount,
                 label = "评论",
                 onClick = { onCommentClick(target) },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("dynamic-comment"),
             )
         }
         ActionToggleButton(
@@ -600,7 +617,7 @@ private fun DynamicActionBar(
             enabled = !card.likePending,
             stateDescription = if (stats.liked) "已点赞" else "未点赞",
             onClick = onLikeClick,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).testTag("dynamic-like"),
         )
         if (hasForward) {
             ActionToggleButton(
@@ -611,7 +628,7 @@ private fun DynamicActionBar(
                 enabled = !card.forwardPending,
                 stateDescription = if (stats.forwarded) "已转发" else "未转发",
                 onClick = onForwardClick,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("dynamic-forward"),
             )
         }
     }

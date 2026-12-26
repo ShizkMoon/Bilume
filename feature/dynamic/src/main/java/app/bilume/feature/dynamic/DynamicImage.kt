@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -103,11 +104,13 @@ internal fun DynamicRemoteImage(
         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .then(
             if (onClick != null) {
-                Modifier.clickable(
-                    onClickLabel = onClickLabel,
-                    role = Role.Button,
-                    onClick = onClick,
-                )
+                Modifier
+                    .testTag("dynamic-image")
+                    .clickable(
+                        onClickLabel = onClickLabel,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
             } else {
                 Modifier
             },

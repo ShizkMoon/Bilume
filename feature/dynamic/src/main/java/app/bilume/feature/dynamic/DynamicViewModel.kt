@@ -186,7 +186,7 @@ class DynamicViewModel(
 
     /** Called by the list when its last visible index changes. */
     fun onVisibleIndexChanged(lastVisibleIndex: Int) {
-        if (loginRequired.value) return
+        if (lastVisibleIndex < 0 || loginRequired.value) return
         pager?.onVisibleIndexChanged(lastVisibleIndex)
     }
 
