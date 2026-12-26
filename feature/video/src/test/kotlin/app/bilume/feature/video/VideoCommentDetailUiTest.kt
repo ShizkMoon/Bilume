@@ -311,7 +311,7 @@ class VideoCommentDetailUiTest {
     }
 
     @Test
-    fun `clicking third raw comment image opens matching viewer page after invalid url filtering`() {
+    fun `clicking first valid comment image opens viewer page one after invalid url filtering`() {
         val comment = testComment(rpid = 700L, content = "带图评论")
             .copy(
                 images = listOf(
@@ -328,11 +328,11 @@ class VideoCommentDetailUiTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("评论图片 2")
+        composeRule.onNodeWithContentDescription("评论图片 1")
             .assertExists()
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 2 张，共 2 张").assertExists()
+        composeRule.onNodeWithContentDescription("第 1 张，共 2 张").assertExists()
         composeRule.onNodeWithContentDescription("关闭图片")
             .assertExists()
             .performClick()
@@ -341,7 +341,7 @@ class VideoCommentDetailUiTest {
     }
 
     @Test
-    fun `clicking third raw reply image opens matching viewer page after invalid url filtering`() {
+    fun `clicking first valid reply image opens viewer page one after invalid url filtering`() {
         val reply = testReply(802L, "回复带图", replyToName = "测试UP")
             .copy(
                 images = listOf(
@@ -362,11 +362,11 @@ class VideoCommentDetailUiTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("评论图片 2")
+        composeRule.onNodeWithContentDescription("评论图片 1")
             .assertExists()
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 2 张，共 2 张").assertExists()
+        composeRule.onNodeWithContentDescription("第 1 张，共 2 张").assertExists()
     }
 
     @Test
