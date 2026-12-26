@@ -89,6 +89,7 @@ data class ProfileUiState(
     val favFolders: ProfilePreviewState<ProfileFavoriteFolder> = ProfilePreviewState(),
     val offline: List<ProfileOfflineItem> = emptyList(),
     val offlineUsedBytes: Long = 0L,
+    val offlineLoading: Boolean = false,
 )
 
 /** 列表条目打开视频页所需的目标信息。 */

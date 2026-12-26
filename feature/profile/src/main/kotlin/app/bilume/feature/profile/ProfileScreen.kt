@@ -446,6 +446,7 @@ private fun LoggedInContent(
         OfflineSection(
             items = state.offline,
             usedBytes = state.offlineUsedBytes,
+            loading = state.offlineLoading,
             wide = wide,
             onVideoClick = { target -> actions.onVideoClick(target.bvid, target.cid, target.page) },
             onOpen = actions.onOpenOffline,

@@ -98,6 +98,23 @@ class ActionRepositoryTest {
     }
 
     @Test
+    fun addCoin_marksCoinedAndKeepsItWhenMergingDefaults() = runTest {
+        val repository = ActionRepository(RecordingActionApi())
+
+        val result = repository.addCoin("BV1", 1L, count = 2, currentCoinCount = 5)
+
+        val state = (result as AppResult.Success).value
+        assertTrue(state.coined)
+        assertEquals(7, state.coinCount)
+        val merged = repository.videoState("BV1", ActionState(coinCount = 5))
+        assertEquals(7, merged.coinCount)
+        assertTrue(merged.coined)
+        val untouched = repository.videoState("BV2", ActionState(coinCount = 5))
+        assertEquals(5, untouched.coinCount)
+        assertFalse(untouched.coined)
+    }
+
+    @Test
     fun coinAndFavoriteFailureRollBack() = runTest {
         val api = RecordingActionApi(fail = true)
         val repository = ActionRepository(api)
@@ -108,6 +125,7 @@ class ActionRepositoryTest {
         assertTrue(repository.forward("BV1", 1L, "转发", currentForwardCount = 1) is AppResult.Failure)
 
         assertEquals(5, repository.videoState("BV1", ActionState(coinCount = 5)).coinCount)
+        assertFalse(repository.videoState("BV1", ActionState(coinCount = 5)).coined)
         assertFalse(repository.videoState("BV1", ActionState(favorited = false)).favorited)
         assertFalse(repository.userState(42L, ActionState(followed = false)).followed)
         assertFalse(repository.videoState("BV1", ActionState(forwarded = false)).forwarded)

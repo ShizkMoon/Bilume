@@ -71,6 +71,15 @@ import app.bilume.core.model.WatchLaterItem
 import app.bilume.core.ui.BiliImageUrl
 import coil3.compose.AsyncImage
 
+private const val FavoriteMediaIdMaxLength = 128
+
+/** 与 FavoritesRoute 的 mediaId 校验保持一致：非空、已裁剪、无空白/控制字符且不超长。 */
+internal fun isValidFavoriteFolderMediaId(mediaId: String): Boolean =
+    mediaId.isNotEmpty() &&
+        mediaId.length <= FavoriteMediaIdMaxLength &&
+        mediaId == mediaId.trim() &&
+        mediaId.none { it.isISOControl() || it.isWhitespace() }
+
 /**
  * 历史记录货架：最近 [SHELF_MAX_COUNT] 条，点视频卡打开对应分集。
  */
@@ -137,6 +146,7 @@ internal fun OfflineSection(
     onVideoClick: (ProfileVideoTarget) -> Unit,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
 ) {
     val recent = remember(items) {
         items.sortedByDescending { it.createdAtMs }.take(SHELF_MAX_COUNT)
@@ -149,7 +159,11 @@ internal fun OfflineSection(
             onSeeAll = onOpen.takeIf { items.isNotEmpty() },
         )
         if (recent.isEmpty()) {
-            InlineSectionMessage(ProfileShelfKind.Offline.emptyText)
+            if (loading) {
+                CarouselSkeleton(wide = wide)
+            } else {
+                InlineSectionMessage(ProfileShelfKind.Offline.emptyText)
+            }
         } else {
             ProfileCarousel(items = recent, wide = wide) { item ->
                 CarouselVideoCard(
@@ -211,6 +225,7 @@ internal fun FavoriteFoldersSection(
                     folder = folder,
                     onClick = { onOpenFolder(folder.mediaId) },
                     onCopyTitle = onCopyTitle,
+                    clickableEnabled = isValidFavoriteFolderMediaId(folder.mediaId),
                 )
             }
         }
@@ -464,6 +479,7 @@ private fun CarouselItemScope.CarouselFavFolderCard(
     onClick: () -> Unit,
     onCopyTitle: (String) -> Unit,
     modifier: Modifier = Modifier,
+    clickableEnabled: Boolean = true,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val cardShape = MaterialTheme.shapes.extraLarge
@@ -474,6 +490,7 @@ private fun CarouselItemScope.CarouselFavFolderCard(
                 .fillMaxSize()
                 .background(colorScheme.surfaceContainerHigh)
                 .combinedClickable(
+                    enabled = clickableEnabled,
                     role = Role.Button,
                     onClick = onClick,
                     onLongClick = { menuExpanded = true },

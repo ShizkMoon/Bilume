@@ -70,6 +70,32 @@ class DynamicListTest {
     }
 
     @Test
+    fun `keys stay stable for existing items when a row is inserted before them`() {
+        val first = DynamicItem.Text(id = "a", content = "a")
+        val second = DynamicItem.Video(id = "b", content = "b")
+        val inserted = DynamicItem.Text(id = "z", content = "z")
+
+        val before = dynamicItemKeys(listOf(first, second))
+        val after = dynamicItemKeys(listOf(inserted, first, second))
+
+        assertEquals(listOf("text:a:0", "video:b:0"), before)
+        assertEquals(listOf("text:z:0", "text:a:0", "video:b:0"), after)
+        assertEquals(before[0], after[1])
+        assertEquals(before[1], after[2])
+    }
+
+    @Test
+    fun `repeated non-blank ids use occurrence ordinals while blank ids fall back to index`() {
+        val duplicate = DynamicItem.Text(id = "dup", content = "a")
+        val blank = DynamicItem.Text(id = "", content = "b")
+
+        assertEquals(
+            listOf("text:dup:0", "text:dup:1", "text:none:2"),
+            dynamicItemKeys(listOf(duplicate, duplicate.copy(), blank)),
+        )
+    }
+
+    @Test
     fun `footer positions clamp to the last dynamic item`() {
         assertEquals(
             4,

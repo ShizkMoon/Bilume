@@ -132,6 +132,25 @@ internal fun dynamicItemKey(index: Int, item: DynamicItem): String =
     "${dynamicItemTypeKey(item)}:${item.id.ifBlank { "none" }}:$index"
 
 /**
+ * Lazy-list keys for a whole page: non-blank ids use their occurrence ordinal within the same
+ * type and id, so inserting a row before them keeps their keys stable. Blank ids fall back to the
+ * list index.
+ */
+internal fun dynamicItemKeys(items: List<DynamicItem>): List<String> {
+    val occurrences = HashMap<String, Int>()
+    return items.mapIndexed { index, item ->
+        if (item.id.isBlank()) {
+            dynamicItemKey(index, item)
+        } else {
+            val bucket = "${dynamicItemTypeKey(item)}:${item.id}"
+            val ordinal = occurrences.getOrDefault(bucket, 0)
+            occurrences[bucket] = ordinal + 1
+            dynamicItemKey(ordinal, item)
+        }
+    }
+}
+
+/**
  * Creates a click handler for external http/https URLs that never throws into the UI.
  *
  * Invalid schemes are rejected before opening; `UriHandler.openUri` failures surface
@@ -397,6 +416,7 @@ private fun DynamicFeedList(
     onLinkClick: (String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
+    val itemKeys = remember(state.items) { dynamicItemKeys(state.items.map { it.item }) }
     val refreshError = state.refreshError
     val headerCount = if (refreshError != null && state.items.isNotEmpty()) 1 else 0
     val latestHeaderCount by rememberUpdatedState(headerCount)
@@ -493,9 +513,10 @@ private fun DynamicFeedList(
             }
             itemsIndexed(
                 items = state.items,
-                key = { index, card -> dynamicItemKey(index, card.item) },
+                key = { index, card -> itemKeys.getOrElse(index) { dynamicItemKey(index, card.item) } },
                 contentType = { _, card -> card.item::class.simpleName ?: "dynamic" },
             ) { index, card ->
+                val itemKey = itemKeys.getOrElse(index) { dynamicItemKey(index, card.item) }
                 DynamicCard(
                     card = card,
                     nowSec = nowSec,
@@ -508,7 +529,7 @@ private fun DynamicFeedList(
                     onImageClick = onImageClick,
                     onArticleClick = onArticleClick,
                     onLinkClick = onLinkClick,
-                    modifier = bilumeAnimateItem().testTag("dynamic-card-${dynamicItemKey(index, card.item)}"),
+                    modifier = bilumeAnimateItem().testTag("dynamic-card-$itemKey"),
                     initialFocusRequester = initialFocusRequester.takeIf { index == 0 },
                 )
             }

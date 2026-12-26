@@ -48,6 +48,7 @@ import androidx.core.view.WindowInsetsCompat
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 
 /**
  * 评论图片的全屏查看器。
@@ -61,9 +62,10 @@ internal fun CommentImageViewer(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (images.isEmpty()) return
-    val startIndex = initialIndex.coerceIn(0, images.lastIndex)
-    val pagerState = rememberPagerState(initialPage = startIndex) { images.size }
+    val validImages = remember(images) { validCommentImageUrls(images) }
+    if (validImages.isEmpty()) return
+    val startIndex = initialIndex.coerceIn(0, validImages.lastIndex)
+    val pagerState = rememberPagerState(initialPage = startIndex) { validImages.size }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -83,9 +85,13 @@ internal fun CommentImageViewer(
             val controller = dialogWindow?.let {
                 WindowCompat.getInsetsController(it, it.decorView)
             }
-            controller?.hide(WindowInsetsCompat.Type.statusBars())
+            var wasHidden = false
+            if (controller != null) {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+                wasHidden = true
+            }
             onDispose {
-                controller?.show(WindowInsetsCompat.Type.statusBars())
+                if (wasHidden) controller?.show(WindowInsetsCompat.Type.statusBars())
             }
         }
 
@@ -100,20 +106,20 @@ internal fun CommentImageViewer(
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 ZoomableCommentImage(
-                    url = images[page],
+                    url = validImages[page],
                     contentDescription = "评论图片 ${page + 1}",
                 )
             }
-            if (images.size > 1) {
+            if (validImages.size > 1) {
                 Text(
-                    text = "${pagerState.currentPage + 1} / ${images.size}",
+                    text = "${pagerState.currentPage + 1} / ${validImages.size}",
                     style = MaterialTheme.typography.labelMediumEmphasized,
                     color = Color.White,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(bottom = 24.dp)
-                        .semantics { contentDescription = "第 ${pagerState.currentPage + 1} 张，共 ${images.size} 张" },
+                        .semantics { contentDescription = "第 ${pagerState.currentPage + 1} 张，共 ${validImages.size} 张" },
                 )
             }
             CompositionLocalProvider(LocalContentColor provides Color.White) {
@@ -146,6 +152,9 @@ private fun ZoomableCommentImage(
     var scale by remember(url) { mutableFloatStateOf(1f) }
     var offset by remember(url) { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var imageState by remember(url) {
+        mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+    }
 
     Box(
         modifier = modifier
@@ -207,6 +216,11 @@ private fun ZoomableCommentImage(
                     translationY = offset.y
                 },
             contentScale = ContentScale.Fit,
+            onState = { imageState = it },
+        )
+        CommentImageLoadPlaceholder(
+            state = imageState,
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }

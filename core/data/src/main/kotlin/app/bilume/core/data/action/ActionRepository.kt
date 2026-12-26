@@ -35,6 +35,7 @@ data class ActionState(
     val liked: Boolean = false,
     val likeCount: Int = 0,
     val coinCount: Int = 0,
+    val coined: Boolean = false,
     val favorited: Boolean = false,
     val favoriteCount: Int = 0,
     val followed: Boolean = false,
@@ -166,7 +167,7 @@ class ActionRepository(
             }
             previous = _videoStates.value[bvid]
             val base = previous ?: ActionState(coinCount = currentCoinCount)
-            target = base.copy(coinCount = base.coinCount + count)
+            target = base.copy(coinCount = base.coinCount + count, coined = true)
             _videoStates.value = _videoStates.value + (bvid to target)
         }
         return runVideoAction(
@@ -424,6 +425,7 @@ class ActionRepository(
         liked = override.liked,
         likeCount = override.likeCount,
         coinCount = if (override.coinCount > 0) override.coinCount else defaults.coinCount,
+        coined = override.coined,
         favorited = override.favorited,
         favoriteCount = override.favoriteCount,
         forwarded = override.forwarded,

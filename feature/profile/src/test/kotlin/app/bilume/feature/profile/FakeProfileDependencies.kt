@@ -236,13 +236,31 @@ class FakeProfileLibraryRepository(
 
 class FakeProfileOfflineRepository(
     val itemsFlow: MutableStateFlow<List<ProfileOfflineItem>> = MutableStateFlow(emptyList()),
+    val loadingFlow: MutableStateFlow<Boolean> = MutableStateFlow(false),
 ) : ProfileOfflineRepository {
-    override val items: Flow<List<ProfileOfflineItem>> = itemsFlow
+    var itemsOverride: Flow<List<ProfileOfflineItem>>? = null
+
+    override val items: Flow<List<ProfileOfflineItem>>
+        get() = itemsOverride ?: itemsFlow
+
+    override val loading: Flow<Boolean> = loadingFlow
 
     var usedBytesValue: Long = 0L
     var usedBytesError: Throwable? = null
     var usedBytesCalls: Int = 0
         private set
+
+    var refreshCalls: Int = 0
+        private set
+
+    var refreshError: Throwable? = null
+    var refreshItems: List<ProfileOfflineItem>? = null
+
+    override suspend fun refresh() {
+        refreshCalls += 1
+        refreshError?.let { throw it }
+        refreshItems?.let { itemsFlow.value = it }
+    }
 
     override suspend fun usedBytes(): Long {
         usedBytesCalls += 1

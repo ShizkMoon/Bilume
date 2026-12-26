@@ -2,17 +2,23 @@ package app.bilume.feature.video
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsEnabled
@@ -29,6 +35,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.bilume.core.data.action.ActionState
 import app.bilume.core.designsystem.BilumeTheme
@@ -114,6 +121,205 @@ class VideoCommentDetailUiTest {
         composeRule.onNodeWithContentDescription("收藏 3").assertExists()
     }
 
+    @Test
+    fun `coin state follows coined flag instead of coin count`() {
+        val page = VideoPage(cid = 1001L, page = 1, title = "正片", durationSec = 600L)
+        val detail = testDetail(pages = listOf(page))
+        composeRule.setContent {
+            BilumeTheme(dynamicColor = false) {
+                var action by remember {
+                    mutableStateOf(
+                        ActionState(likeCount = 10, coinCount = 2, favoriteCount = 3, coined = false),
+                    )
+                }
+                Column(modifier = Modifier.width(360.dp)) {
+                    VideoInfoSection(
+                        uiState = VideoUiState(
+                            bvid = detail.bvid,
+                            detail = detail,
+                            detailLoading = false,
+                            selectedCid = page.cid,
+                            selectedPage = 1,
+                            actionState = action,
+                        ),
+                        onPageSelected = {},
+                        onUserClick = {},
+                        onToggleLike = {},
+                        onAddCoin = {
+                            action = action.copy(coinCount = action.coinCount + 1, coined = true)
+                        },
+                        onToggleFavorite = {},
+                        onForward = {},
+                        onShare = {},
+                        onToggleFollow = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("投币 2")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "未投币"))
+        composeRule.onNodeWithContentDescription("投币 2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("投币 3")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已投币"))
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp")
+    fun `action bar labels stay visible on narrow large font layout`() {
+        val page = VideoPage(cid = 1001L, page = 1, title = "正片", durationSec = 600L)
+        val detail = testDetail(pages = listOf(page))
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 1.2f),
+            ) {
+                BilumeTheme(dynamicColor = false) {
+                    var added by remember { mutableStateOf(false) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        VideoInfoSection(
+                            uiState = VideoUiState(
+                                bvid = detail.bvid,
+                                detail = detail,
+                                detailLoading = false,
+                                selectedCid = page.cid,
+                                selectedPage = 1,
+                                actionState = ActionState(
+                                    likeCount = 10,
+                                    coinCount = 2,
+                                    favoriteCount = 3,
+                                ),
+                                watchLaterAdded = added,
+                            ),
+                            onPageSelected = {},
+                            onUserClick = {},
+                            onToggleLike = {},
+                            onAddCoin = {},
+                            onToggleFavorite = {},
+                            onForward = { added = !added },
+                            onShare = {},
+                            onToggleFollow = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("稍后再看")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "未加入稍后再看"))
+        listOf("10", "2", "3", "稍后", "分享", "下载").forEach { label ->
+            val layout = composeRule.onAllNodesWithText(label, useUnmergedTree = true)
+                .onFirst()
+                .textLayoutResult()
+            val ellipsized = layout.lineCount > 0 && layout.isLineEllipsized(layout.lineCount - 1)
+            assertTrue(
+                "标签 $label 不应被省略 size=${layout.size} lineCount=${layout.lineCount} ellipsized=$ellipsized",
+                !ellipsized && layout.lineCount == 1,
+            )
+        }
+
+        composeRule.onNodeWithContentDescription("稍后再看").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("稍后再看")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已加入稍后再看"))
+        val addedLayout = composeRule.onAllNodesWithText("已加入", useUnmergedTree = true)
+            .onFirst()
+            .textLayoutResult()
+        assertTrue(
+            "已加入标签不应被省略",
+            !(addedLayout.lineCount > 0 && addedLayout.isLineEllipsized(addedLayout.lineCount - 1)),
+        )
+    }
+
+    @Test
+    fun `guest comment input opens login and cannot edit`() {
+        var loginClicks = 0
+        var draftChanges = 0
+        composeRule.setContent {
+            BilumeTheme(dynamicColor = false) {
+                VideoCommentsPage(
+                    state = CommentSheetUiState(
+                        initialized = true,
+                        end = true,
+                        draft = "",
+                    ),
+                    isLoggedIn = false,
+                    upAuthorMid = null,
+                    onSortChange = {},
+                    onRefresh = {},
+                    onLoadMore = {},
+                    onDraftChange = { draftChanges++ },
+                    onSend = {},
+                    onLike = {},
+                    onDislike = {},
+                    onReplyTarget = {},
+                    onLogin = { loginClicks++ },
+                    listState = rememberLazyListState(),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("评论输入框")
+            .assertHasClickAction()
+            .performClick()
+        composeRule.runOnIdle { assertEquals(1, loginClicks) }
+        composeRule.onNodeWithText("登录后评论").performClick()
+        composeRule.runOnIdle {
+            assertEquals(2, loginClicks)
+            assertEquals(0, draftChanges)
+        }
+    }
+
+    @Test
+    fun `invalid comment image urls are filtered consistently`() {
+        assertEquals(
+            listOf("https://example.com/a.jpg", "https://example.com/b.jpg"),
+            validCommentImageUrls(
+                listOf(
+                    "",
+                    "   ",
+                    "file:///tmp/local.jpg",
+                    "http://example.com/a.jpg",
+                    "not a url",
+                    "https://example.com/b.jpg",
+                ),
+            ),
+        )
+        val comment = testComment(rpid = 702L, content = "混合图片")
+            .copy(
+                images = listOf(
+                    "",
+                    "file:///tmp/local.jpg",
+                    "https://example.com/bilume-comment-image.jpg",
+                ),
+            )
+        composeRule.setContent {
+            BilumeTheme(dynamicColor = false) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    VideoCommentRow(comment = comment, onLike = {})
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("评论图片 1")
+            .assertExists()
+            .assertHasClickAction()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("关闭图片")
+            .assertExists()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithContentDescription("关闭图片").assertCountEquals(0)
+    }
+
     private fun SemanticsNodeInteraction.textLayoutResult(): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
         performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
@@ -177,7 +383,7 @@ class VideoCommentDetailUiTest {
     @Test
     fun `comment image opens fullscreen viewer and closes`() {
         val comment = testComment(rpid = 701L, content = "带图评论")
-            .copy(images = listOf("file:///tmp/bilume-comment-image.jpg"))
+            .copy(images = listOf("https://example.com/bilume-comment-image.jpg"))
         composeRule.setContent {
             BilumeTheme(dynamicColor = false) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -201,7 +407,7 @@ class VideoCommentDetailUiTest {
     @Test
     fun `reply image opens fullscreen viewer and closes`() {
         val reply = testReply(801L, "回复带图", replyToName = "测试UP")
-            .copy(images = listOf("file:///tmp/bilume-reply-image.jpg"))
+            .copy(images = listOf("https://example.com/bilume-reply-image.jpg"))
         composeRule.setContent {
             BilumeTheme(dynamicColor = false) {
                 ReplyRow(

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -49,7 +50,9 @@ class ProfileViewModel internal constructor(
     private val offlineRepository: ProfileOfflineRepository? = null,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ProfileUiState())
+    private val _uiState = MutableStateFlow(
+        ProfileUiState(offlineLoading = offlineRepository != null),
+    )
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
     private var activeMid: Long? = null
@@ -61,6 +64,7 @@ class ProfileViewModel internal constructor(
     private var toViewSyncJob: Job? = null
     private var favFoldersObserveJob: Job? = null
     private var favFoldersSyncJob: Job? = null
+    private var offlineRefreshJob: Job? = null
 
     private var historyObserveFailed = false
     private var watchLaterObserveFailed = false
@@ -400,17 +404,33 @@ class ProfileViewModel internal constructor(
         syncHistory(mid)
         syncWatchLater(mid)
         syncFavoriteFolders(mid)
+        refreshOffline()
     }
 
     // ---- 离线货架 ----
 
     private fun observeOffline() {
         val repository = offlineRepository ?: return
+        refreshOffline()
         viewModelScope.launch {
-            repository.items
+            repository.loading
+                .distinctUntilChanged()
                 .catch { throwable ->
                     if (throwable is CancellationException) throw throwable
-                    _uiState.update { it.copy(offline = emptyList(), offlineUsedBytes = 0L) }
+                    emit(false)
+                }
+                .collect { loading ->
+                    _uiState.update { it.copy(offlineLoading = loading) }
+                }
+        }
+        viewModelScope.launch {
+            repository.items
+                .distinctUntilChanged()
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    _uiState.update {
+                        it.copy(offline = emptyList(), offlineUsedBytes = 0L, offlineLoading = false)
+                    }
                 }
                 .collectLatest { items ->
                     val usedBytes = try {
@@ -422,6 +442,20 @@ class ProfileViewModel internal constructor(
                     }
                     _uiState.update { it.copy(offline = items, offlineUsedBytes = usedBytes) }
                 }
+        }
+    }
+
+    private fun refreshOffline() {
+        val repository = offlineRepository ?: return
+        if (offlineRefreshJob?.isActive == true) return
+        offlineRefreshJob = viewModelScope.launch {
+            try {
+                repository.refresh()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // 刷新失败时保留现有离线货架，下一次刷新再重试。
+            }
         }
     }
 

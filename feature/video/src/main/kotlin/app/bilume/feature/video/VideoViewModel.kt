@@ -1626,7 +1626,7 @@ class VideoViewModel(
         runAction(ACTION_COIN) {
             val before = _uiState.value.actionState
             _uiState.update {
-                it.copy(actionState = before.copy(coinCount = before.coinCount + 1))
+                it.copy(actionState = before.copy(coinCount = before.coinCount + 1, coined = true))
             }
             when (val result = deps.actions.addCoin(detail.bvid, detail.aid, 1, before.coinCount)) {
                 is AppResult.Success -> _uiState.update { it.copy(actionState = result.value) }

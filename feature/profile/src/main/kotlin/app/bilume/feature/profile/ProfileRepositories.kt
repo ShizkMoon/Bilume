@@ -9,6 +9,7 @@ import app.bilume.core.model.WatchLaterItem
 import app.bilume.core.offline.DownloadStatus
 import app.bilume.core.offline.OfflineDownloads
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 /** 个人中心对用户资料接口的最小依赖；测试用 fake 替换。 */
@@ -34,6 +35,10 @@ internal interface ProfileLibraryRepository {
 /** 离线货架数据源；未注入时货架展示空态。 */
 internal interface ProfileOfflineRepository {
     val items: Flow<List<ProfileOfflineItem>>
+
+    val loading: Flow<Boolean>
+
+    suspend fun refresh()
 
     suspend fun usedBytes(): Long
 }
@@ -106,6 +111,12 @@ internal class CoreProfileOfflineRepository(
     }
 
     override suspend fun usedBytes(): Long = downloads.usageBytes()
+
+    override val loading: Flow<Boolean> = downloads.state.map { it.loading }.distinctUntilChanged()
+
+    override suspend fun refresh() {
+        downloads.refresh()
+    }
 }
 
 internal fun FavoriteFolder.toProfileFavoriteFolder(): ProfileFavoriteFolder =

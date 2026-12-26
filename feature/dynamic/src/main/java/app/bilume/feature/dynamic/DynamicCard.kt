@@ -2,6 +2,7 @@ package app.bilume.feature.dynamic
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -518,10 +519,9 @@ private fun ArticleBlock(
                     Modifier
                         .testTag("dynamic-article")
                         .bilumeFocusBorder(blockShape)
-                        .clip(blockShape)
                         .clickable(
                             interactionSource = interactionSource,
-                            indication = LocalIndication.current,
+                            indication = null,
                             role = Role.Button,
                         ) { onArticleClick(articleUrl) }
                 } else {
@@ -563,6 +563,17 @@ private fun ArticleBlock(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (articleUrl != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(blockShape)
+                    .indication(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                    ),
+            )
         }
     }
 }

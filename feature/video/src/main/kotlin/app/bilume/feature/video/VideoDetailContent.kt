@@ -313,8 +313,8 @@ private fun VideoActionBar(
             text = formatCount(action.coinCount.toLong()),
             description = "投币",
             shape = actionSegmentShape(index = 1, count = itemCount),
-            active = action.coinCount > 0,
-            stateLabel = if (action.coinCount > 0) "已投币" else "未投币",
+            active = action.coined,
+            stateLabel = if (action.coined) "已投币" else "未投币",
             glyph = { tint, _ -> CoinGlyph(tint = tint) },
             onClick = onAddCoin,
             modifier = Modifier.weight(1f),
@@ -332,8 +332,9 @@ private fun VideoActionBar(
         )
         VideoActionItem(
             icon = BilumeIcons.History,
-            text = if (uiState.watchLaterAdded) "已加入" else "稍后再看",
+            text = if (uiState.watchLaterAdded) "已加入" else "稍后",
             description = "稍后再看",
+            semanticLabel = "稍后再看",
             shape = actionSegmentShape(index = 3, count = itemCount),
             active = uiState.watchLaterAdded,
             stateLabel = if (uiState.watchLaterAdded) "已加入稍后再看" else "未加入稍后再看",
@@ -384,6 +385,7 @@ private fun VideoActionItem(
     toggleValue: Boolean? = null,
     active: Boolean = false,
     stateLabel: String? = null,
+    semanticLabel: String? = null,
     glyph: (@Composable (tint: Color, container: Color) -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -457,7 +459,8 @@ private fun VideoActionItem(
             .bilumeFocusBorder(shape)
             .then(interactionModifier)
             .semantics(mergeDescendants = true) {
-                contentDescription = if (description == text) description else "$description $text"
+                contentDescription = semanticLabel
+                    ?: if (description == text) description else "$description $text"
                 if (stateLabel != null) {
                     stateDescription = stateLabel
                 }

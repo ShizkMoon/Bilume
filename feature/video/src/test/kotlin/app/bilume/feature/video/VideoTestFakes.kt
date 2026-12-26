@@ -608,7 +608,7 @@ class FakeActionPort : VideoActionPort {
         )
     }
     var addCoinHandler: suspend (String, Long, Int, Int) -> AppResult<app.bilume.core.data.action.ActionState> = { _, _, _, count ->
-        AppResult.Success(app.bilume.core.data.action.ActionState(coinCount = count + 1))
+        AppResult.Success(app.bilume.core.data.action.ActionState(coinCount = count + 1, coined = true))
     }
     var toggleFavoriteHandler: suspend (String, Long, Boolean, Int) -> AppResult<app.bilume.core.data.action.ActionState> = { _, _, _, _ ->
         AppResult.Failure(AppError.Unknown(null))

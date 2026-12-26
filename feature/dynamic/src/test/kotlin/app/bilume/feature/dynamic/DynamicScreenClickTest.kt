@@ -347,7 +347,7 @@ class DynamicScreenClickTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("dynamic-feed")
-            .performScrollToNode(hasTestTag("dynamic-card-text:dup:6"))
+            .performScrollToNode(hasTestTag("dynamic-card-text:dup:1"))
         composeRule.onNodeWithText("https://example.com/dup").performTouchInput { click() }
         composeRule.waitForIdle()
 

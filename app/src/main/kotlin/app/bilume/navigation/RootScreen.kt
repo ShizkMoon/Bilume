@@ -30,6 +30,25 @@ import app.bilume.feature.messages.MessagesScreen
 import app.bilume.feature.profile.ProfileScreen
 import app.bilume.feature.profile.ProfileViewModel
 
+private const val FavoritesMediaIdMaxLength = 128
+
+/**
+ * Validates the favorite folder id with the same rules as [FavoritesRoute] before constructing it,
+ * so malformed shelf ids surface as a message instead of throwing during navigation.
+ */
+internal fun safeFavoritesRoute(mediaId: String?): FavoritesRoute? {
+    if (mediaId == null) return FavoritesRoute()
+    if (
+        mediaId.isEmpty() ||
+        mediaId.length > FavoritesMediaIdMaxLength ||
+        mediaId != mediaId.trim() ||
+        mediaId.any { it.isISOControl() || it.isWhitespace() }
+    ) {
+        return null
+    }
+    return runCatching { FavoritesRoute(mediaId) }.getOrNull()
+}
+
 /** Content for the five root destinations. */
 @Composable
 fun RootScreen(
@@ -53,6 +72,10 @@ fun RootScreen(
     val openVideoComments: (String) -> Unit = { bvid ->
         val route = safeVideoRoute(bvid)?.copy(initialTab = VideoRoute.TAB_COMMENTS)
         if (route != null) onOpenRoute(route) else onShowMessage("视频链接无效")
+    }
+    val openFavoriteFolder: (String) -> Unit = { mediaId ->
+        val route = safeFavoritesRoute(mediaId)
+        if (route != null) onOpenRoute(route) else onShowMessage("收藏夹链接无效")
     }
     val sharedBoundsVisibilityScope = LocalNavAnimatedContentScope.current
     CompositionLocalProvider(LocalSharedElementVisibilityScope provides sharedBoundsVisibilityScope) {
@@ -145,7 +168,7 @@ fun RootScreen(
                     onOpenHistory = { onOpenRoute(HistoryRoute) },
                     onOpenWatchLater = { onOpenRoute(WatchLaterRoute) },
                     onOpenFavorites = { onOpenRoute(FavoritesRoute()) },
-                    onOpenFavFolder = { mediaId -> onOpenRoute(FavoritesRoute(mediaId)) },
+                    onOpenFavFolder = openFavoriteFolder,
                     onOpenMessages = { onSelectDestination(NavigationDestination.MESSAGES) },
                     onOpenUserSpace = { mid -> if (mid > 0L) onOpenRoute(UserSpaceRoute(mid)) },
                     onOpenFollowings = { onShowMessage("关注列表暂未接入") },

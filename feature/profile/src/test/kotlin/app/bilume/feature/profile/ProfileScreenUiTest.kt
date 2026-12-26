@@ -395,6 +395,40 @@ class ProfileScreenUiTest {
     }
 
     @Test
+    fun offlineLoadingShowsSkeletonInsteadOfEmptyText() {
+        composeRule.mainClock.autoAdvance = false
+        setContent(state = loggedInState(offlineLoading = true))
+        composeRule.mainClock.advanceTimeBy(100)
+
+        composeRule.onNodeWithText("离线缓存").assertExists()
+        composeRule.onNodeWithText("还没有离线缓存").assertDoesNotExist()
+    }
+
+    @Test
+    fun invalidFavoriteFolderIdIsNotClickable() {
+        var opened: String? = null
+        setContent(
+            state = loggedInState(
+                favFolders = ProfilePreviewState(
+                    loading = false,
+                    items = listOf(
+                        ProfileFavoriteFolder(mediaId = "bad id", title = "无效收藏夹", count = 1),
+                        ProfileFavoriteFolder(mediaId = "88", title = "默认收藏夹", count = 12),
+                    ),
+                ),
+            ),
+            actions = ProfileActions(onOpenFavFolder = { opened = it }),
+        )
+
+        composeRule.onNodeWithContentDescription("无效收藏夹，1 个视频  公开")
+            .performClick()
+        composeRule.runOnIdle { assertTrue(opened == null) }
+        composeRule.onNodeWithContentDescription("默认收藏夹，12 个视频  公开")
+            .performClick()
+        assertEquals("88", opened)
+    }
+
+    @Test
     fun longPressFavoriteFolderOffersCopyTitle() {
         setContent(
             state = loggedInState(
@@ -478,6 +512,7 @@ class ProfileScreenUiTest {
         favFolders: ProfilePreviewState<ProfileFavoriteFolder> = ProfilePreviewState(loading = false),
         offline: List<ProfileOfflineItem> = emptyList(),
         offlineUsedBytes: Long = 0L,
+        offlineLoading: Boolean = false,
     ): ProfileUiState = ProfileUiState(
         account = account,
         history = history,
@@ -485,6 +520,7 @@ class ProfileScreenUiTest {
         favFolders = favFolders,
         offline = offline,
         offlineUsedBytes = offlineUsedBytes,
+        offlineLoading = offlineLoading,
     )
 
     private val LoggedInAccount = ProfileAccount.LoggedIn(

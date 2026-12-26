@@ -10,6 +10,7 @@ import app.bilume.core.model.WatchLaterItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -467,29 +468,99 @@ class ProfileViewModelTest {
     // ---- 离线货架 ----
 
     @Test
-    fun offlineRepositoryFeedsItemsAndUsedBytes() = runTest(dispatcher) {
-        val offline = FakeProfileOfflineRepository(
-            itemsFlow = kotlinx.coroutines.flow.MutableStateFlow(
-                listOf(sampleOffline("off-1", "BV1"), sampleOffline("off-2", "BV2")),
-            ),
-        ).apply { usedBytesValue = 12L * 1024L * 1024L + 512L * 1024L }
+    fun offlineRepositoryFeedsItemsAfterInitialRefresh() = runTest(dispatcher) {
+        val offline = FakeProfileOfflineRepository().apply {
+            usedBytesValue = 12L * 1024L * 1024L + 512L * 1024L
+            refreshItems = listOf(sampleOffline("off-1", "BV1"), sampleOffline("off-2", "BV2"))
+        }
 
         val viewModel = createLoggedIn(offline = offline)
         advanceUntilIdle()
 
+        assertEquals(1, offline.refreshCalls)
         val state = viewModel.uiState.value
         assertEquals(listOf("off-1", "off-2"), state.offline.map { it.id })
         assertEquals(12L * 1024L * 1024L + 512L * 1024L, state.offlineUsedBytes)
+        assertFalse(state.offlineLoading)
         assertEquals(1, offline.usedBytesCalls)
 
         offline.usedBytesValue = 25L * 1024L * 1024L
-        offline.itemsFlow.value = listOf(sampleOffline("off-3", "BV3"))
+        offline.refreshItems = listOf(sampleOffline("off-3", "BV3"))
+        viewModel.onRefresh()
         advanceUntilIdle()
 
+        assertEquals(2, offline.refreshCalls)
         val updated = viewModel.uiState.value
         assertEquals(listOf("off-3"), updated.offline.map { it.id })
         assertEquals(25L * 1024L * 1024L, updated.offlineUsedBytes)
         assertEquals(2, offline.usedBytesCalls)
+    }
+
+    @Test
+    fun offlineRefreshFailureDoesNotBlockShelfOrLaterRetry() = runTest(dispatcher) {
+        val offline = FakeProfileOfflineRepository().apply {
+            refreshError = IllegalStateException("refresh failed")
+        }
+
+        val viewModel = createLoggedIn(offline = offline)
+        advanceUntilIdle()
+
+        assertEquals(1, offline.refreshCalls)
+        assertTrue(viewModel.uiState.value.offline.isEmpty())
+        assertFalse(viewModel.uiState.value.offlineLoading)
+
+        offline.refreshError = null
+        offline.refreshItems = listOf(sampleOffline("off-1", "BV1"))
+        viewModel.onRefresh()
+        advanceUntilIdle()
+
+        assertEquals(2, offline.refreshCalls)
+        assertEquals(listOf("off-1"), viewModel.uiState.value.offline.map { it.id })
+    }
+
+    @Test
+    fun offlineLoadingStateTracksRepositoryDuringRefresh() = runTest(dispatcher) {
+        val offline = FakeProfileOfflineRepository().apply {
+            loadingFlow.value = true
+        }
+        val viewModel = createLoggedIn(offline = offline)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.offlineLoading)
+        assertTrue(viewModel.uiState.value.offline.isEmpty())
+
+        offline.refreshItems = listOf(sampleOffline("off-1", "BV1"))
+        offline.loadingFlow.value = false
+        viewModel.onRefresh()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.offlineLoading)
+        assertEquals(listOf("off-1"), viewModel.uiState.value.offline.map { it.id })
+    }
+
+    @Test
+    fun offlineDuplicateListEmissionsDoNotRescanUsedBytes() = runTest(dispatcher) {
+        val shared = MutableSharedFlow<List<ProfileOfflineItem>>(replay = 1)
+        val offline = FakeProfileOfflineRepository().apply {
+            itemsOverride = shared
+            usedBytesValue = 4096L
+        }
+        val item = sampleOffline("off-1", "BV1")
+        val viewModel = createLoggedIn(offline = offline)
+        advanceUntilIdle()
+
+        shared.emit(listOf(item))
+        advanceUntilIdle()
+        assertEquals(1, offline.usedBytesCalls)
+
+        shared.emit(listOf(item))
+        advanceUntilIdle()
+        assertEquals(1, offline.usedBytesCalls)
+
+        shared.emit(listOf(sampleOffline("off-2", "BV2")))
+        advanceUntilIdle()
+        assertEquals(2, offline.usedBytesCalls)
+        assertEquals(listOf("off-2"), viewModel.uiState.value.offline.map { it.id })
     }
 
     @Test

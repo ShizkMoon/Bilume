@@ -6,6 +6,7 @@ import app.bilume.core.navigation.AnimeEmbyDetailRoute
 import app.bilume.core.navigation.AnimeEmbyPlayerRoute
 import app.bilume.core.navigation.AnimePlayerRoute
 import app.bilume.core.navigation.AnimeRulesRoute
+import app.bilume.core.navigation.FavoritesRoute
 import app.bilume.core.navigation.LoginRoute
 import app.bilume.core.navigation.MessageThreadRoute
 import app.bilume.core.navigation.NavigationDestination
@@ -47,6 +48,19 @@ class RouteCallbacksTest {
         assertNull(messageThreadRoute("bad id"))
         assertNull(messageThreadRoute("bad\u0001id"))
         assertNull(messageThreadRoute("a".repeat(129)))
+    }
+
+    @Test
+    fun `favorites route accepts only valid folder media ids`() {
+        assertEquals(FavoritesRoute(), safeFavoritesRoute(null))
+        assertEquals(FavoritesRoute(mediaId = "88"), safeFavoritesRoute("88"))
+        assertEquals(FavoritesRoute(mediaId = "9".repeat(128)), safeFavoritesRoute("9".repeat(128)))
+        assertNull(safeFavoritesRoute(""))
+        assertNull(safeFavoritesRoute(" 88"))
+        assertNull(safeFavoritesRoute("88 "))
+        assertNull(safeFavoritesRoute("8 8"))
+        assertNull(safeFavoritesRoute("8\u00008"))
+        assertNull(safeFavoritesRoute("9".repeat(129)))
     }
 
     @Test
