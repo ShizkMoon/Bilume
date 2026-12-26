@@ -64,9 +64,8 @@ internal fun CommentImageViewer(
 ) {
     val validImages = remember(images) { validCommentImageUrls(images) }
     if (validImages.isEmpty()) return
-    val startIndex = remember(images, initialIndex, validImages) {
-        val originalIndex = initialIndex.coerceAtLeast(0).coerceAtMost(images.size)
-        validCommentImageUrls(images.take(originalIndex)).size.coerceIn(0, validImages.lastIndex)
+    val startIndex = remember(initialIndex, validImages) {
+        initialIndex.coerceIn(0, validImages.lastIndex)
     }
     val pagerState = rememberPagerState(initialPage = startIndex) { validImages.size }
 

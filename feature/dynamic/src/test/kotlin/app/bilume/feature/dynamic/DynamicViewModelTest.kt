@@ -3,6 +3,8 @@ package app.bilume.feature.dynamic
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.common.PagingState
+import app.bilume.core.data.action.ActionApi
+import app.bilume.core.data.action.ActionRepository
 import app.bilume.core.data.action.ActionState
 import app.bilume.core.data.comment.CommentSent
 import app.bilume.core.model.CommentTarget
@@ -430,6 +432,35 @@ class DynamicViewModelTest {
     }
 
     @Test
+    fun `video like and forward from dynamic keep detail favorite count default`() = runTest(dispatcher) {
+        feedSource.enqueuePage(
+            items = listOf(videoItem("v1", bvid = "BV1")),
+            end = true,
+        )
+        val repository = ActionRepository(SuccessfulDynamicActionApi())
+        val viewModel = DynamicViewModel(feedSource, RepositoryDynamicActionSource(repository))
+        observeUiState(viewModel)
+        advanceUntilIdle()
+
+        val item = viewModel.uiState.value.items.single().item
+        viewModel.onLikeClick(item)
+        advanceUntilIdle()
+        viewModel.onForwardClick(item)
+        advanceUntilIdle()
+
+        val detail = repository.videoState(
+            "BV1",
+            ActionState(likeCount = 10, coinCount = 2, favoriteCount = 3, forwardCount = 2),
+        )
+        assertTrue(detail.liked)
+        assertEquals(11, detail.likeCount)
+        assertEquals(3, detail.favoriteCount)
+        assertFalse(detail.favorited)
+        assertTrue(detail.forwarded)
+        assertEquals(3, detail.forwardCount)
+    }
+
+    @Test
     fun `like on one card reuses unchanged card instances`() = runTest(dispatcher) {
         feedSource.enqueuePage(
             items = listOf(
@@ -645,4 +676,24 @@ class DynamicViewModelTest {
         url = "https://www.bilibili.com/read/cv1",
         commentTarget = commentTarget,
     )
+}
+
+private class SuccessfulDynamicActionApi : ActionApi {
+    override suspend fun like(bvid: String, aid: Long, liked: Boolean): AppResult<Unit> =
+        AppResult.Success(Unit)
+
+    override suspend fun coin(bvid: String, aid: Long, count: Int): AppResult<Unit> =
+        AppResult.Success(Unit)
+
+    override suspend fun favorite(
+        bvid: String,
+        aid: Long,
+        favorite: Boolean,
+        folderId: Long?,
+    ): AppResult<Unit> = AppResult.Success(Unit)
+
+    override suspend fun follow(mid: Long, follow: Boolean): AppResult<Unit> = AppResult.Success(Unit)
+
+    override suspend fun forward(bvid: String, aid: Long, content: String?): AppResult<Unit> =
+        AppResult.Success(Unit)
 }

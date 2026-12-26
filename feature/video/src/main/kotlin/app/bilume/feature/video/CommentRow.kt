@@ -66,6 +66,7 @@ fun VideoCommentRow(
     var expanded by rememberSaveable(comment.rpid) { mutableStateOf(false) }
     var canExpand by remember(comment.rpid) { mutableStateOf(false) }
     var viewerIndex by remember(comment.rpid) { mutableStateOf<Int?>(null) }
+    val validImages = remember(comment.images) { validCommentImageUrls(comment.images) }
     val collapsedLines = maxContentLines.coerceAtLeast(1)
     Row(
         modifier = modifier
@@ -135,9 +136,9 @@ fun VideoCommentRow(
                 onImageClick = { index -> viewerIndex = index },
             )
             viewerIndex?.let { index ->
-                if (comment.images.isNotEmpty()) {
+                if (validImages.isNotEmpty()) {
                     CommentImageViewer(
-                        images = comment.images,
+                        images = validImages,
                         initialIndex = index,
                         onDismiss = { viewerIndex = null },
                     )
@@ -377,6 +378,7 @@ internal fun ReplyRow(
     tonalContainer: Boolean = false,
 ) {
     var viewerIndex by remember(reply.rpid) { mutableStateOf<Int?>(null) }
+    val validImages = remember(reply.images) { validCommentImageUrls(reply.images) }
     val containerColor = if (tonalContainer) {
         MaterialTheme.colorScheme.surfaceContainerLow
     } else {
@@ -510,9 +512,9 @@ internal fun ReplyRow(
         }
     }
     viewerIndex?.let { index ->
-        if (reply.images.isNotEmpty()) {
+        if (validImages.isNotEmpty()) {
             CommentImageViewer(
-                images = reply.images,
+                images = validImages,
                 initialIndex = index,
                 onDismiss = { viewerIndex = null },
             )

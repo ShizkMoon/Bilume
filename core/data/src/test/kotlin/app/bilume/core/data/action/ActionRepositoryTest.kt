@@ -13,18 +13,22 @@ import org.junit.Test
 private class RecordingActionApi(
     var fail: Boolean = false,
     var gate: CompletableDeferred<Unit>? = null,
+    var coinGate: CompletableDeferred<Unit>? = null,
+    var likeFail: Boolean = false,
+    var coinFail: Boolean = false,
 ) : ActionApi {
     val calls = ArrayList<String>()
 
     override suspend fun like(bvid: String, aid: Long, liked: Boolean): AppResult<Unit> {
         calls += "like:$bvid:$liked"
         gate?.await()
-        return if (fail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
+        return if (fail || likeFail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
     }
 
     override suspend fun coin(bvid: String, aid: Long, count: Int): AppResult<Unit> {
         calls += "coin:$bvid:$count"
-        return if (fail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
+        coinGate?.await()
+        return if (fail || coinFail) AppResult.Failure(AppError.NetworkUnavailable) else AppResult.Success(Unit)
     }
 
     override suspend fun favorite(bvid: String, aid: Long, favorite: Boolean, folderId: Long?): AppResult<Unit> {
@@ -228,5 +232,104 @@ class ActionRepositoryTest {
         assertEquals(100, state.coinCount)
         assertFalse(state.coined)
         assertEquals(3, state.favoriteCount)
+    }
+
+    @Test
+    fun lateLikeFailureKeepsConcurrentSuccessfulCoin() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = RecordingActionApi(gate = gate, likeFail = true)
+        val repository = ActionRepository(api)
+        val initial = ActionState(likeCount = 10, coinCount = 5, favoriteCount = 3)
+
+        val like = async {
+            repository.toggleLike("BV1", 1L, currentLiked = false, currentLikeCount = 10, currentState = initial)
+        }
+        testScheduler.runCurrent()
+        val coin = repository.addCoin(
+            "BV1",
+            1L,
+            count = 1,
+            currentCoinCount = 5,
+            currentState = initial,
+        )
+        assertTrue(coin is AppResult.Success)
+
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+
+        assertTrue(like.await() is AppResult.Failure)
+        val state = repository.videoState("BV1", initial)
+        assertFalse(state.liked)
+        assertEquals(10, state.likeCount)
+        assertEquals(6, state.coinCount)
+        assertTrue(state.coined)
+        assertEquals(3, state.favoriteCount)
+    }
+
+    @Test
+    fun lateCoinFailureKeepsConcurrentSuccessfulLike() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = RecordingActionApi(coinGate = gate, coinFail = true)
+        val repository = ActionRepository(api)
+        val initial = ActionState(likeCount = 10, coinCount = 5, favoriteCount = 3)
+
+        val coin = async {
+            repository.addCoin("BV1", 1L, count = 1, currentCoinCount = 5, currentState = initial)
+        }
+        testScheduler.runCurrent()
+        val like = repository.toggleLike(
+            "BV1",
+            1L,
+            currentLiked = false,
+            currentLikeCount = 10,
+            currentState = initial,
+        )
+        assertTrue(like is AppResult.Success)
+
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+
+        assertTrue(coin.await() is AppResult.Failure)
+        val state = repository.videoState("BV1", initial)
+        assertTrue(state.liked)
+        assertEquals(11, state.likeCount)
+        assertEquals(5, state.coinCount)
+        assertFalse(state.coined)
+        assertEquals(3, state.favoriteCount)
+    }
+
+    @Test
+    fun dynamicVideoLikeBaselineDoesNotOverrideDetailFavoriteCount() = runTest {
+        val repository = ActionRepository(RecordingActionApi())
+        val dynamicBaseline = ActionState(
+            liked = false,
+            likeCount = 10,
+            forwarded = false,
+            forwardCount = 4,
+            favoriteCount = 0,
+        )
+
+        val liked = repository.toggleLike(
+            "BV1",
+            1L,
+            currentLiked = false,
+            currentLikeCount = 10,
+            currentState = dynamicBaseline,
+        )
+        assertTrue(liked is AppResult.Success)
+
+        val detailDefaults = ActionState(
+            likeCount = 10,
+            coinCount = 2,
+            favoriteCount = 3,
+            forwardCount = 4,
+        )
+        val detailState = repository.videoState("BV1", detailDefaults)
+        assertTrue(detailState.liked)
+        assertEquals(11, detailState.likeCount)
+        assertEquals(3, detailState.favoriteCount)
+        assertFalse(detailState.favorited)
+        assertEquals(4, detailState.forwardCount)
+        assertFalse(detailState.forwarded)
     }
 }

@@ -311,24 +311,62 @@ class VideoCommentDetailUiTest {
     }
 
     @Test
-    fun `comment viewer maps initial index after invalid urls are filtered`() {
-        val images = listOf(
-            "file:///tmp/invalid.jpg",
-            "https://example.com/one.jpg",
-            "https://example.com/two.jpg",
-        )
+    fun `clicking third raw comment image opens matching viewer page after invalid url filtering`() {
+        val comment = testComment(rpid = 700L, content = "带图评论")
+            .copy(
+                images = listOf(
+                    "",
+                    "https://example.com/one.jpg",
+                    "https://example.com/two.jpg",
+                ),
+            )
         composeRule.setContent {
             BilumeTheme(dynamicColor = false) {
-                CommentImageViewer(
-                    images = images,
-                    initialIndex = 1,
-                    onDismiss = {},
+                Column(modifier = Modifier.fillMaxSize()) {
+                    VideoCommentRow(comment = comment, onLike = {})
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("评论图片 2")
+            .assertExists()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("第 2 张，共 2 张").assertExists()
+        composeRule.onNodeWithContentDescription("关闭图片")
+            .assertExists()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithContentDescription("关闭图片").assertCountEquals(0)
+    }
+
+    @Test
+    fun `clicking third raw reply image opens matching viewer page after invalid url filtering`() {
+        val reply = testReply(802L, "回复带图", replyToName = "测试UP")
+            .copy(
+                images = listOf(
+                    "",
+                    "https://example.com/one.jpg",
+                    "https://example.com/two.jpg",
+                ),
+            )
+        composeRule.setContent {
+            BilumeTheme(dynamicColor = false) {
+                ReplyRow(
+                    reply = reply,
+                    nowSec = reply.createdAtSec,
+                    onReply = {},
+                    rootAuthorName = "测试UP",
+                    tonalContainer = true,
                 )
             }
         }
 
+        composeRule.onNodeWithContentDescription("评论图片 2")
+            .assertExists()
+            .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 张，共 2 张").assertExists()
+        composeRule.onNodeWithContentDescription("第 2 张，共 2 张").assertExists()
     }
 
     @Test
