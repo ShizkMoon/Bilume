@@ -29,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -39,7 +38,6 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.EmbyPlayRequest
-import app.bilume.core.designsystem.BilumeCircularProgressIndicator
 import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
@@ -144,27 +142,20 @@ fun EmbyAnimePlayerScreen(
                 modifier = Modifier.weight(1f),
             )
         }
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (loading) {
-                BilumeCircularProgressIndicator(
-                    modifier = Modifier.size(36.dp),
-                    color = BilumeFixedColors.PlayerChrome,
-                    strokeWidth = 2.dp,
-                    contentDescription = "正在准备播放地址",
-                    liveRegion = LiveRegionMode.Polite,
-                )
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = "正在准备播放地址",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = BilumeFixedColors.PlayerChrome,
-                )
-            } else {
+        if (loading) {
+            AnimePlayerLoadingStatus(
+                text = "正在准备播放地址",
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp),
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Text(
                     text = "无法获取播放地址",
                     style = MaterialTheme.typography.titleMedium,

@@ -421,6 +421,71 @@ class Media3PlayerEngineTest {
         assertTrue(rejected)
     }
     @Test
+    fun `real media3 io runs queued tasks and rejects submit after shutdown`() {
+        listOf(
+            "cache" to Media3Io.create(),
+            "manifest" to Media3Io.createManifest(),
+        ).forEach { (name, io) ->
+            val firstStarted = CountDownLatch(1)
+            val releaseFirst = CountDownLatch(1)
+            val queuedRan = CountDownLatch(1)
+            try {
+                io.submit {
+                    firstStarted.countDown()
+                    releaseFirst.await(5, TimeUnit.SECONDS)
+                }
+                assertTrue("$name first task should start", firstStarted.await(5, TimeUnit.SECONDS))
+                io.submit { queuedRan.countDown() }
+                io.shutdown()
+
+                var rejected = false
+                try {
+                    io.submit {}
+                } catch (_: RejectedExecutionException) {
+                    rejected = true
+                }
+                assertTrue("$name submit after shutdown should reject", rejected)
+
+                releaseFirst.countDown()
+                assertTrue("$name queued task should run", queuedRan.await(5, TimeUnit.SECONDS))
+            } finally {
+                releaseFirst.countDown()
+                io.shutdown()
+            }
+        }
+    }
+
+    @Test
+    fun `dash load falls back to progressive when manifest io is already shut down`() {
+        val cacheIo = Media3Io.create()
+        val manifestIo = Media3Io.createManifest()
+        manifestIo.shutdown()
+        val engine = newEngine(cacheIo, manifestIo)
+        try {
+            engine.load(
+                PlayableMedia.Dash(
+                    manifestXml = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\"/>",
+                    cacheKey = "dash-rejected-${System.nanoTime()}",
+                    fallback = PlayableMedia.Progressive(
+                        videoUrl = "https://cdn.example.com/fallback.mp4",
+                        audioUrl = null,
+                    ),
+                ),
+                0L,
+                false,
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val player = requireNotNull(engine.media3PlayerForSurface)
+            assertEquals(1, player.mediaItemCount)
+            assertTrue(engine.state.value is PlayerState.Preparing)
+        } finally {
+            engine.release()
+            cacheIo.shutdown()
+        }
+    }
+
+    @Test
     fun `player error stops and clears media and allows reload`() {
         val engine = newEngine()
         engine.load(

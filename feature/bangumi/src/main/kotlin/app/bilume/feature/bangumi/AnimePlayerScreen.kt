@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -210,6 +212,17 @@ fun AnimePlayerScreen(
         mutableStateOf(0L)
     }
     val isDirect = directMedia != null
+
+    LaunchedEffect(resolvedUrl) {
+        if (resolvedUrl == null && controlsFocusActive) {
+            controlsFocusActive = false
+            try {
+                focusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // The player root may leave composition while the parse state is shown.
+            }
+        }
+    }
 
     val danmakuDisplayEnabled = danmakuEnabled && danmakuConfig.enabled
     val playbackDurationMs = when (val state = playerState) {
@@ -501,9 +514,6 @@ fun AnimePlayerScreen(
             .onPreviewKeyEvent { event -> handlePlaybackKey(event) }
             .semantics { contentDescription = "播放器" }
             .bilumeFocusBorder(MaterialTheme.shapes.small)
-            .onFocusChanged { focusState ->
-                controlsFocusActive = focusState.hasFocus && !focusState.isFocused
-            }
             .focusable(),
     ) {
         val url = resolvedUrl
@@ -602,8 +612,37 @@ fun AnimePlayerScreen(
             }
 
             val toggleControls: () -> Unit = {
+                if (controlsVisible && controlsFocusActive) {
+                    try {
+                        focusRequester.requestFocus()
+                    } catch (_: IllegalStateException) {
+                        // The player root may leave composition while controls hide.
+                    }
+                }
                 controlsVisible = !controlsVisible
                 interactionTick++
+            }
+
+            LaunchedEffect(controlsVisible) {
+                if (!controlsVisible && controlsFocusActive) {
+                    controlsFocusActive = false
+                    try {
+                        focusRequester.requestFocus()
+                    } catch (_: IllegalStateException) {
+                        // The player root may leave composition while controls hide.
+                    }
+                }
+            }
+
+            LaunchedEffect(showPlaybackError) {
+                if (showPlaybackError && controlsFocusActive) {
+                    controlsFocusActive = false
+                    try {
+                        focusRequester.requestFocus()
+                    } catch (_: IllegalStateException) {
+                        // The player root may leave composition while the error overlay is shown.
+                    }
+                }
             }
 
             BilumeVideoSurface(
@@ -659,7 +698,11 @@ fun AnimePlayerScreen(
                     exit = fadeOut(BilumeMotion.effectsFast()),
                     modifier = Modifier.matchParentSize(),
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .animePlayerControlsFocus { focused -> controlsFocusActive = focused },
+                    ) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
@@ -805,6 +848,37 @@ private fun formatSpeedLabel(speed: Float): String = when {
     else -> String.format(Locale.US, "%.1fx", speed)
 }
 
+/**
+ * 播放器加载状态：指示器不单独暴露 contentDescription，标题文本与指示器合并为一个语义节点，
+ * 由容器统一做礼貌播报，避免 TalkBack 重复朗读同一句状态。
+ */
+@Composable
+internal fun AnimePlayerLoadingStatus(
+    text: String,
+    modifier: Modifier = Modifier,
+    supportingContent: @Composable () -> Unit = {},
+) {
+    Column(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BilumeCircularProgressIndicator(
+            modifier = Modifier.size(36.dp),
+            color = BilumeFixedColors.PlayerChrome,
+            strokeWidth = 2.dp,
+        )
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            color = BilumeFixedColors.PlayerChrome,
+        )
+        supportingContent()
+    }
+}
+
 @Composable
 private fun AnimeParseStateOverlay(
     title: String,
@@ -847,25 +921,12 @@ private fun AnimeParseStateOverlay(
                     modifier = Modifier.weight(1f),
                 )
             }
-            Column(
+            AnimePlayerLoadingStatus(
+                text = "正在解析播放地址",
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                BilumeCircularProgressIndicator(
-                    modifier = Modifier.size(36.dp),
-                    color = BilumeFixedColors.PlayerChrome,
-                    strokeWidth = 2.dp,
-                    contentDescription = "正在解析播放地址",
-                    liveRegion = LiveRegionMode.Polite,
-                )
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = "正在解析播放地址",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = BilumeFixedColors.PlayerChrome,
-                )
                 val host = remember(pageUrl) { pageHost(pageUrl) }
                 val sourceLine = listOf(ruleName, host)
                     .filter { it.isNotBlank() }
@@ -978,6 +1039,13 @@ private fun AnimePlaybackErrorOverlay(
         }
     }
 }
+
+/**
+ * 只跟踪控制条容器内的后代焦点，覆盖层控件（解析、错误、重试）不计入控制条焦点。
+ */
+internal fun Modifier.animePlayerControlsFocus(onChange: (Boolean) -> Unit): Modifier =
+    onFocusChanged { focusState -> onChange(focusState.hasFocus && !focusState.isFocused) }
+        .focusTarget()
 
 @Composable
 private fun AnimePlayerTopChrome(

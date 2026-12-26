@@ -1446,19 +1446,18 @@ private fun VideoRelatedPage(
 }
 
 @Composable
-private fun RelatedLoadingIndicator(
+internal fun RelatedLoadingIndicator(
     text: String,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+        },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        BilumeLoading(
-            contentDescription = text,
-            liveRegion = LiveRegionMode.Polite,
-        )
+        BilumeLoading()
         Text(
             text = text,
             modifier = Modifier.padding(top = 12.dp),

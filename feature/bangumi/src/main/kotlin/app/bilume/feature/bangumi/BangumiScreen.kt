@@ -53,6 +53,7 @@ import app.bilume.core.data.pgc.PgcRepository
 import app.bilume.core.designsystem.BilumeCard
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.rememberSkeletonVisible
@@ -61,7 +62,6 @@ import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.LocalBilumeWidthClass
 import app.bilume.core.designsystem.currentBilumeContentWidthClass
 import app.bilume.core.ui.SemanticBadge
-import app.bilume.core.ui.SkeletonGrid
 import app.bilume.core.ui.StatusPage
 import app.bilume.core.ui.StatusPageState
 import app.bilume.core.ui.UiMessage
@@ -210,13 +210,60 @@ private fun BangumiLoading(widthClass: BilumeWidthClass) {
         contentAlignment = Alignment.TopCenter,
     ) {
         if (skeletonVisible) {
-            SkeletonGrid(
+            BangumiSkeletonGrid(
                 columns = columns,
                 modifier = Modifier
                     .widthIn(max = 1280.dp)
                     .fillMaxWidth(),
                 rows = 3,
             )
+        }
+    }
+}
+
+@Composable
+private fun BangumiSkeletonGrid(
+    columns: Int,
+    modifier: Modifier = Modifier,
+    rows: Int = 3,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+    ) {
+        repeat(rows.coerceAtLeast(1)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(BilumeSpacing.ListItemGap),
+            ) {
+                repeat(columns.coerceAtLeast(1)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        BilumeSkeleton(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f),
+                            shape = MaterialTheme.shapes.medium,
+                            showAfterMillis = 0L,
+                        )
+                        Spacer(Modifier.height(BilumeSpacing.CompactGap))
+                        BilumeSkeleton(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(16.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
+                            showAfterMillis = 0L,
+                        )
+                        Spacer(Modifier.height(BilumeSpacing.FineGap))
+                        BilumeSkeleton(
+                            modifier = Modifier
+                                .fillMaxWidth(0.7f)
+                                .height(12.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
+                            showAfterMillis = 0L,
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -670,6 +670,7 @@ private fun CatalogSkeletonGrid(
                                 .fillMaxWidth()
                                 .aspectRatio(AnimeGridCoverAspectRatio),
                             shape = MaterialTheme.shapes.extraLarge,
+                            showAfterMillis = 0L,
                         )
                         Spacer(Modifier.height(8.dp))
                         BilumeSkeleton(
@@ -677,6 +678,7 @@ private fun CatalogSkeletonGrid(
                                 .fillMaxWidth(if (index % 2 == 0) 0.9f else 0.72f)
                                 .height(16.dp),
                             shape = MaterialTheme.shapes.extraSmall,
+                            showAfterMillis = 0L,
                         )
                         Spacer(Modifier.height(6.dp))
                         BilumeSkeleton(
@@ -684,6 +686,7 @@ private fun CatalogSkeletonGrid(
                                 .fillMaxWidth(0.55f)
                                 .height(12.dp),
                             shape = MaterialTheme.shapes.extraSmall,
+                            showAfterMillis = 0L,
                         )
                     }
                 }
