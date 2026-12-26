@@ -13,10 +13,13 @@ import app.bilume.core.designsystem.LocalSharedElementVisibilityScope
 import app.bilume.core.navigation.AnimeRulesRoute
 import app.bilume.core.navigation.BilumeRoute
 import app.bilume.core.navigation.DownloadsRoute
+import app.bilume.core.navigation.FavoritesRoute
+import app.bilume.core.navigation.HistoryRoute
 import app.bilume.core.navigation.NavigationDestination
 import app.bilume.core.navigation.SearchRoute
 import app.bilume.core.navigation.SettingsRoute
 import app.bilume.core.navigation.UserSpaceRoute
+import app.bilume.core.navigation.WatchLaterRoute
 import app.bilume.core.navigation.CommentRoute
 import app.bilume.core.navigation.VideoRoute
 import app.bilume.feature.bangumi.AnimeHomeScreen
@@ -130,6 +133,7 @@ fun RootScreen(
                         userRepository = container.repositories.user,
                         libraryRepository = container.repositories.library,
                         actionRepository = container.repositories.action,
+                        offlineDownloads = container.offlineDownloads,
                     ),
                 )
                 ProfileScreen(
@@ -137,6 +141,15 @@ fun RootScreen(
                     onVideoClick = openVideoAt,
                     onOpenSettings = { onOpenRoute(SettingsRoute) },
                     onOpenDownloads = { onOpenRoute(DownloadsRoute) },
+                    onOpenOffline = { onOpenRoute(DownloadsRoute) },
+                    onOpenHistory = { onOpenRoute(HistoryRoute) },
+                    onOpenWatchLater = { onOpenRoute(WatchLaterRoute) },
+                    onOpenFavorites = { onOpenRoute(FavoritesRoute()) },
+                    onOpenFavFolder = { mediaId -> onOpenRoute(FavoritesRoute(mediaId)) },
+                    onOpenMessages = { onSelectDestination(NavigationDestination.MESSAGES) },
+                    onOpenUserSpace = { mid -> if (mid > 0L) onOpenRoute(UserSpaceRoute(mid)) },
+                    onOpenFollowings = { onShowMessage("关注列表暂未接入") },
+                    onOpenCoinLog = { onShowMessage("硬币记录暂未接入") },
                     onLogin = onOpenLogin,
                     modifier = modifier,
                 )
