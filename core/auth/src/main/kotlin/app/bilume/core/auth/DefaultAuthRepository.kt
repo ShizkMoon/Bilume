@@ -79,6 +79,9 @@ class DefaultAuthRepository(
 
     // 新登录事务开始前的 Cookie 快照；成功提交或失败恢复后清空。
     private var loginBaseline: List<StoredCookie>? = null
+
+    // 当前 loginBaseline 的归属事务 epoch；只有归属者能清理，避免已中止事务误清后续事务共享的基线。
+    private var loginBaselineOwnerEpoch: Long? = null
     private var activeQrAttempt: ActiveQrAttempt? = null
 
     // ---- 会话恢复与登出 ----
@@ -172,7 +175,7 @@ class DefaultAuthRepository(
         attemptMutex.withLock {
             synchronized(authLock) {
                 cookieGuard.advance()
-                loginBaseline = null
+                clearLoginBaselineLocked()
                 activeQrAttempt = null
                 _authState.value = AuthState.Guest
             }
@@ -535,8 +538,14 @@ class DefaultAuthRepository(
         if (!publishIfCurrent(epoch, AuthState.Refreshing)) {
             return AppResult.Failure(AppError.LoginRequired)
         }
-        return withContext(cookieGuard.epochContext(epoch)) {
-            performBoundCookieRefresh(epoch, previous)
+        return try {
+            withContext(cookieGuard.epochContext(epoch)) {
+                performBoundCookieRefresh(epoch, previous)
+            }
+        } catch (cancellation: CancellationException) {
+            // 发布 Refreshing 后、进入刷新体前被取消时不会走 performBoundCookieRefresh 的回滚。
+            rollbackRefreshingIfCurrent(epoch, previous)
+            throw cancellation
         }
     }
 
@@ -819,7 +828,7 @@ class DefaultAuthRepository(
     private fun clearSession() {
         synchronized(authLock) {
             cookieGuard.advance()
-            loginBaseline = null
+            clearLoginBaselineLocked()
             activeQrAttempt = null
             sessionManager.logout()
             _authState.value = AuthState.Guest
@@ -840,9 +849,11 @@ class DefaultAuthRepository(
     private suspend fun openLoginAttemptLocked(): LoginAttempt {
         val snapshot = loginBaseline ?: withContext(ioDispatcher) { cookieStore.readAll() }
         val epoch = synchronized(authLock) {
+            val openedEpoch = cookieGuard.advance()
             loginBaseline = snapshot
+            loginBaselineOwnerEpoch = openedEpoch
             activeQrAttempt = null
-            cookieGuard.advance()
+            openedEpoch
         }
         try {
             withContext(ioDispatcher) { cookieStore.writeAll(emptyList()) }
@@ -871,7 +882,7 @@ class DefaultAuthRepository(
         }
         if (restoreEpoch == null) {
             synchronized(authLock) {
-                if (loginBaseline === snapshot) loginBaseline = null
+                if (loginBaselineOwnerEpoch == epoch) clearLoginBaselineLocked()
             }
             return
         }
@@ -884,7 +895,7 @@ class DefaultAuthRepository(
                 }
             } finally {
                 synchronized(authLock) {
-                    if (loginBaseline === snapshot) loginBaseline = null
+                    if (loginBaselineOwnerEpoch == epoch) clearLoginBaselineLocked()
                 }
             }
         }
@@ -936,7 +947,7 @@ class DefaultAuthRepository(
                 }
             } finally {
                 synchronized(authLock) {
-                    if (loginBaseline === snapshot) loginBaseline = null
+                    if (loginBaselineOwnerEpoch == attempt.epoch) clearLoginBaselineLocked()
                 }
             }
         }
@@ -959,7 +970,7 @@ class DefaultAuthRepository(
                 return false
             }
             if (!cookieGuard.advanceIfCurrent(epoch)) return false
-            loginBaseline = null
+            clearLoginBaselineLocked()
             activeQrAttempt = null
             sessionManager.logout()
             _authState.value = AuthState.Guest
@@ -981,7 +992,7 @@ class DefaultAuthRepository(
     private fun commitSessionIfCurrent(epoch: Long, session: SessionData, state: AuthState): Boolean =
         synchronized(authLock) {
             if (!cookieGuard.advanceIfCurrent(epoch)) return false
-            loginBaseline = null
+            clearLoginBaselineLocked()
             activeQrAttempt = null
             sessionManager.save(session)
             _authState.value = state
@@ -992,6 +1003,19 @@ class DefaultAuthRepository(
         synchronized(authLock) {
             if (_authState.value is AuthState.Refreshing) _authState.value = previous
         }
+    }
+
+    private fun rollbackRefreshingIfCurrent(epoch: Long, previous: AuthState) {
+        synchronized(authLock) {
+            if (cookieGuard.currentEpoch() == epoch && _authState.value is AuthState.Refreshing) {
+                _authState.value = previous
+            }
+        }
+    }
+
+    private fun clearLoginBaselineLocked() {
+        loginBaseline = null
+        loginBaselineOwnerEpoch = null
     }
 
     private suspend fun <T> callApi(block: suspend () -> AppResult<T>): AppResult<T> = try {

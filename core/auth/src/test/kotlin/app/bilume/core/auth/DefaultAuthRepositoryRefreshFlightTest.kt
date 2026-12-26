@@ -7,11 +7,16 @@ import app.bilume.core.network.CookieRefreshResult
 import app.bilume.core.network.LoginResult
 import app.bilume.core.network.PasswordKey
 import app.bilume.core.network.ProtocolConfig
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import okhttp3.Cookie
@@ -37,6 +42,31 @@ class DefaultAuthRepositoryRefreshFlightTest {
         api.navHandler = { AppResult.Success(sampleNav) }
         repository.restore()
         assertEquals(AuthState.LoggedIn(1001L, "测试用户", "https://i0.hdslb.com/face.png"), repository.authState.value)
+    }
+
+    @Test
+    fun `cancellation after publishing refreshing rolls back state before refresh body`() = runTest {
+        val harness = AuthHarness(session = storedSession(), cookies = listOf(sessionCookie()))
+        harness.restoreLoggedIn()
+        harness.api.cookieRefreshHandler = { error("取消后不应进入刷新体") }
+        val refreshJobRef = AtomicReference<Job?>()
+        val collector = launch(Dispatchers.Unconfined) {
+            harness.repository.authState.collect { state ->
+                if (state is AuthState.Refreshing) refreshJobRef.get()?.cancel()
+            }
+        }
+        val refreshJob = launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+            harness.repository.refreshCookieIfNeeded()
+        }
+        refreshJobRef.set(refreshJob)
+        refreshJob.start()
+        refreshJob.join()
+
+        assertTrue(refreshJob.isCancelled)
+        assertEquals(AuthState.LoggedIn(1001L, "测试用户", "https://i0.hdslb.com/face.png"), harness.repository.authState.value)
+        assertEquals(0, harness.api.cookieRefreshCalls)
+        collector.cancel()
+        collector.join()
     }
 
     @Test

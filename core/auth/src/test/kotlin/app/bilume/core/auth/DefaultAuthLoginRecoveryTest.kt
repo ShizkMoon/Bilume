@@ -1,5 +1,6 @@
 package app.bilume.core.auth
 
+import app.bilume.core.common.ApiErrorKind
 import app.bilume.core.common.AppError
 import app.bilume.core.common.AppResult
 import app.bilume.core.datastore.SessionData
@@ -13,7 +14,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
@@ -21,9 +26,47 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+private class HoldableDispatcher(
+    private val delegate: ExecutorCoroutineDispatcher,
+) : CoroutineDispatcher() {
+    private val lock = Any()
+    private var holdNext = false
+    private var held: Pair<CoroutineContext, Runnable>? = null
+    val heldLatch = CountDownLatch(1)
+
+    fun holdNextDispatch() {
+        synchronized(lock) { holdNext = true }
+    }
+
+    fun releaseHeld() {
+        val task = synchronized(lock) {
+            held.also { held = null }
+        } ?: error("没有挂起的派发任务")
+        delegate.dispatch(task.first, task.second)
+    }
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        val shouldHold = synchronized(lock) {
+            if (!holdNext) {
+                false
+            } else {
+                holdNext = false
+                true
+            }
+        }
+        if (shouldHold) {
+            synchronized(lock) { held = context to block }
+            heldLatch.countDown()
+        } else {
+            delegate.dispatch(context, block)
+        }
+    }
+}
 
 class DefaultAuthLoginRecoveryTest {
     private fun cookie(name: String, value: String) = StoredCookie(
@@ -231,6 +274,84 @@ class DefaultAuthLoginRecoveryTest {
         assertTrue(store.cookies.isEmpty(), "重试扫码应再次清理旧 Cookie")
         assertEquals(emptyList(), store.attemptedWrites.last())
         assertEquals(2, store.attemptedWrites.count { it.isEmpty() })
+    }
+
+    @Test
+    fun `aborted restore does not clear baseline owned by overlapping attempt`() = runBlocking {
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "auth-owner-io") }
+        val delegate = executor.asCoroutineDispatcher()
+        val io = HoldableDispatcher(delegate)
+        try {
+            val store = FakeCookieStore(oldCookies)
+            val harness = AuthHarness(
+                session = oldSession,
+                cookies = oldCookies,
+                cookieStore = store,
+                ioDispatcher = io,
+            )
+            harness.restoreB()
+
+            val bInApi = CountDownLatch(1)
+            val bRelease = CompletableDeferred<Unit>()
+            harness.api.smsLoginHandler = { call ->
+                if (call.tel == "13800000002") {
+                    bInApi.countDown()
+                    bRelease.await()
+                }
+                AppResult.Failure(AppError.Api(-105, "验证码错误", ApiErrorKind.Unknown))
+            }
+
+            harness.api.qrGenerateResult = AppResult.Success(QrGenerate("https://qr/owner", "key-owner"))
+            val ticket = assertIs<AppResult.Success<QrLoginTicket>>(harness.repository.requestQrLogin()).value
+            assertEquals(emptyList(), store.cookies)
+
+            io.holdNextDispatch()
+            val abortA = async(Dispatchers.Default) {
+                harness.repository.abortQrLogin(ticket.key, QrLoginMode.Web)
+            }
+            assertTrue(io.heldLatch.await(5, TimeUnit.SECONDS), "A 的恢复写回应挂起在 ioDispatcher")
+
+            val loginB = async(Dispatchers.Default) {
+                harness.repository.loginBySms(
+                    cid = "86",
+                    tel = "13800000002",
+                    code = "123456",
+                    captchaKey = "captcha-key",
+                )
+            }
+            assertTrue(bInApi.await(5, TimeUnit.SECONDS), "B 应已打开事务并进入登录请求")
+            val epochB = harness.repository.currentAuthEpoch()
+
+            io.releaseHeld()
+            abortA.await()
+
+            val authError = AppError.Api(-101, "账号未登录", ApiErrorKind.Unauthorized)
+            assertFalse(harness.repository.handleAuthError(authError, epochB), "B 事务期间鉴权失败不得清掉已有会话")
+            assertEquals(AuthState.LoggedIn(2002L, "B", "https://i0.hdslb.com/2002.png"), harness.repository.authState.value)
+            assertEquals(oldSession, harness.sessionStore.stored)
+            assertEquals(emptyList(), store.cookies, "A 的过期恢复不得覆盖 B 已清空的 Cookie")
+
+            val loginC = async(Dispatchers.Default) {
+                harness.repository.loginBySms(
+                    cid = "86",
+                    tel = "13800000003",
+                    code = "654321",
+                    captchaKey = "captcha-key",
+                )
+            }
+            assertIs<AuthResult.Failure>(loginC.await())
+            assertEquals(oldCookies, store.cookies, "C 失败恢复应写回原旧会话 Cookie，而不是空列表")
+            assertEquals(AuthState.LoggedIn(2002L, "B", "https://i0.hdslb.com/2002.png"), harness.repository.authState.value)
+            assertEquals(oldSession, harness.sessionStore.stored)
+
+            bRelease.complete(Unit)
+            assertIs<AuthResult.Failure>(loginB.await())
+            assertEquals(oldCookies, store.cookies)
+            assertEquals(AuthState.LoggedIn(2002L, "B", "https://i0.hdslb.com/2002.png"), harness.repository.authState.value)
+            assertEquals(oldSession, harness.sessionStore.stored)
+        } finally {
+            delegate.close()
+        }
     }
 
     @Test
