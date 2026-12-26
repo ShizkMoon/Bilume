@@ -1,6 +1,9 @@
 package app.bilume.feature.dynamic
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -477,51 +481,69 @@ private fun ArticleBlock(
     val targetInset = if (depth > 0) DynamicContentNestedInset else 0.dp
     val articleUrl = item.url?.takeIf { it.isNotBlank() }
     val blockShape = MaterialTheme.shapes.large
-    Column(
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .bilumeFocusBorder(blockShape)
-            .clip(blockShape)
             .then(
                 if (articleUrl != null) {
-                    Modifier.clickable(role = Role.Button) { onArticleClick(articleUrl) }
+                    Modifier
+                        .bilumeFocusBorder(blockShape)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Button,
+                        ) { onArticleClick(articleUrl) }
                 } else {
                     Modifier
                 },
             ),
     ) {
-        val coverUrl = item.coverUrl
-        if (!coverUrl.isNullOrBlank()) {
+        if (articleUrl != null) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 10f),
-            ) {
-                DynamicRemoteImage(
-                    url = coverUrl,
-                    targetWidth = dynamicContentWidth(extraInset = targetInset),
-                    modifier = Modifier.matchParentSize(),
-                    shape = MaterialTheme.shapes.medium,
-                    coverBucket = true,
-                )
-            }
-            Spacer(Modifier.height(BilumeSpacing.CompactGap))
+                    .matchParentSize()
+                    .clip(blockShape)
+                    .indication(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                    ),
+            )
         }
-        Text(
-            text = item.title.ifBlank { "文章" },
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (item.summary.isNotBlank()) {
-            Spacer(Modifier.height(BilumeSpacing.FineGap))
+        Column(modifier = Modifier.fillMaxWidth()) {
+            val coverUrl = item.coverUrl
+            if (!coverUrl.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 10f),
+                ) {
+                    DynamicRemoteImage(
+                        url = coverUrl,
+                        targetWidth = dynamicContentWidth(extraInset = targetInset),
+                        modifier = Modifier.matchParentSize(),
+                        shape = MaterialTheme.shapes.medium,
+                        coverBucket = true,
+                    )
+                }
+                Spacer(Modifier.height(BilumeSpacing.CompactGap))
+            }
             Text(
-                text = item.summary,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
+                text = item.title.ifBlank { "文章" },
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (item.summary.isNotBlank()) {
+                Spacer(Modifier.height(BilumeSpacing.FineGap))
+                Text(
+                    text = item.summary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -629,13 +651,16 @@ private fun ActionToggleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shapes = ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.size)
+    val focusShape = if (checked) shapes.checkedShape else shapes.shape
     ToggleButton(
         checked = checked,
         onCheckedChange = { onClick() },
         enabled = enabled,
+        shapes = shapes,
         modifier = modifier
             .heightIn(min = BilumeSpacing.TouchTarget)
-            .bilumeFocusBorder(ToggleButtonDefaults.shape)
+            .bilumeFocusBorder(focusShape)
             .semantics { this.stateDescription = stateDescription },
         colors = ToggleButtonDefaults.colors(
             checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,

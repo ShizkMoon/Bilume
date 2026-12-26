@@ -20,6 +20,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -184,13 +185,16 @@ fun OfflineDownloadsScreen(
                         ) {
                             OfflineDownloadFilter.entries.forEach { option ->
                                 val selected = option == filter
+                                val shapes = ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.size)
+                                val focusShape = if (selected) shapes.checkedShape else shapes.shape
                                 ToggleButton(
                                     checked = selected,
                                     onCheckedChange = { checked -> if (checked) filter = option },
+                                    shapes = shapes,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .bilumeFocusBorder(MaterialTheme.shapes.medium)
+                                        .bilumeFocusBorder(focusShape)
                                         .semantics { role = Role.RadioButton },
                                 ) {
                                     Text(

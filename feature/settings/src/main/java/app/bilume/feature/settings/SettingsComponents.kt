@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -457,12 +458,15 @@ internal fun SettingsSelectableChip(
     modifier: Modifier = Modifier,
     role: Role = Role.Checkbox,
 ) {
+    val shapes = ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.size)
+    val focusShape = if (selected) shapes.checkedShape else shapes.shape
     ToggleButton(
         checked = selected,
         onCheckedChange = { onClick() },
+        shapes = shapes,
         modifier = modifier
             .heightIn(min = BilumeSpacing.TouchTarget)
-            .bilumeFocusBorder(MaterialTheme.shapes.medium)
+            .bilumeFocusBorder(focusShape)
             .semantics { this.role = role },
         contentPadding = PaddingValues(horizontal = BilumeSpacing.CardPadding, vertical = 0.dp),
     ) {
