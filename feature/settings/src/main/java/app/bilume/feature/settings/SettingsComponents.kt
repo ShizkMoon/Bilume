@@ -484,7 +484,9 @@ private fun SettingsRemovableChip(
 ) {
     Surface(
         onClick = onRemove,
-        modifier = modifier.semantics { contentDescription = "移除 $label" },
+        modifier = modifier
+            .bilumeFocusBorder(MaterialTheme.shapes.small)
+            .semantics { contentDescription = "移除 $label" },
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,

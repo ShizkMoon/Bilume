@@ -476,9 +476,12 @@ private fun ArticleBlock(
 ) {
     val targetInset = if (depth > 0) DynamicContentNestedInset else 0.dp
     val articleUrl = item.url?.takeIf { it.isNotBlank() }
+    val blockShape = MaterialTheme.shapes.large
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .bilumeFocusBorder(blockShape)
+            .clip(blockShape)
             .then(
                 if (articleUrl != null) {
                     Modifier.clickable(role = Role.Button) { onArticleClick(articleUrl) }

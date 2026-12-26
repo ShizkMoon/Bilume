@@ -741,9 +741,11 @@ private fun RichCardBubble(bubble: MessageBubbleUi) {
             .semantics(mergeDescendants = true) { contentDescription = description }
             .then(
                 if (canOpen) {
-                    Modifier.clickable(role = Role.Button) {
-                        openExternalLink(uriHandler, bubble.jumpUrl)
-                    }
+                    Modifier
+                        .bilumeFocusBorder(MaterialTheme.shapes.largeIncreased)
+                        .clickable(role = Role.Button) {
+                            openExternalLink(uriHandler, bubble.jumpUrl)
+                        }
                 } else {
                     Modifier
                 },
@@ -838,9 +840,11 @@ private fun NoticeBubble(bubble: MessageBubbleUi) {
                 }
                 .then(
                     if (canOpen) {
-                        Modifier.clickable(role = Role.Button) {
-                            openExternalLink(uriHandler, bubble.jumpUrl)
-                        }
+                        Modifier
+                            .bilumeFocusBorder(MaterialTheme.shapes.large)
+                            .clickable(role = Role.Button) {
+                                openExternalLink(uriHandler, bubble.jumpUrl)
+                            }
                     } else {
                         Modifier
                     },

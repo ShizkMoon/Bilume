@@ -73,6 +73,7 @@ import app.bilume.core.designsystem.BilumeTheme
 import app.bilume.core.designsystem.BilumeWidthClass
 import app.bilume.core.designsystem.BilumeWidthTokens
 import app.bilume.core.designsystem.bilumeContentWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.bilumeTwoPaneFits
 import app.bilume.core.designsystem.LocalBilumeWidthClass
@@ -473,6 +474,7 @@ private fun GuestServiceRow(
             .fillMaxWidth()
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.large)
+            .bilumeFocusBorder(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         leadingContent = {
             BilumeIcon(
@@ -628,6 +630,7 @@ private fun ExpandedLoggedInContent(
                             .fillMaxWidth()
                             .heightIn(min = BilumeSpacing.TouchTarget)
                             .clip(MaterialTheme.shapes.large)
+                            .bilumeFocusBorder(MaterialTheme.shapes.large)
                             .clickable(onClick = actions.onOpenDownloads),
                         leadingContent = {
                             BilumeIcon(
@@ -647,6 +650,7 @@ private fun ExpandedLoggedInContent(
                             .fillMaxWidth()
                             .heightIn(min = BilumeSpacing.TouchTarget)
                             .clip(MaterialTheme.shapes.large)
+                            .bilumeFocusBorder(MaterialTheme.shapes.large)
                             .clickable(onClick = actions.onOpenSettings),
                         leadingContent = {
                             BilumeIcon(
@@ -666,6 +670,7 @@ private fun ExpandedLoggedInContent(
                             .fillMaxWidth()
                             .heightIn(min = BilumeSpacing.TouchTarget)
                             .clip(MaterialTheme.shapes.large)
+                            .bilumeFocusBorder(MaterialTheme.shapes.large)
                             .clickable(onClick = actions.onLogoutClick),
                         colors = ListItemDefaults.colors(
                             headlineColor = MaterialTheme.colorScheme.error,

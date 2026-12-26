@@ -66,6 +66,7 @@ import app.bilume.core.designsystem.BilumeSpacing
 import app.bilume.core.designsystem.BilumeTopAppBar
 import app.bilume.core.designsystem.BilumeWidthTokens
 import app.bilume.core.designsystem.bilumeContentWidthClass
+import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.designsystem.bilumeInitialFocus
 import app.bilume.core.designsystem.currentBilumeContentWidth
 import app.bilume.core.designsystem.rememberSkeletonVisible
@@ -543,6 +544,7 @@ private fun ConversationRow(
             .fillMaxWidth()
             .heightIn(min = BilumeSpacing.TouchTarget)
             .clip(MaterialTheme.shapes.large)
+            .bilumeFocusBorder(MaterialTheme.shapes.large)
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
                 this.selected = selected
