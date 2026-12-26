@@ -25,10 +25,15 @@ import app.bilume.core.network.SmsSendResult
 import app.bilume.core.network.StoredCookie
 import app.bilume.core.network.loginRequired
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -45,12 +50,13 @@ class DefaultAuthRepository(
     private val cookieStore: CookieStore,
     private val geetestSolver: GeetestSolver = NativeGeetestSolver(),
     private val cookieGuard: AuthCookieGuard = AuthCookieGuard(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AuthRepository {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Unknown)
     override val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
     // 整条刷新链（cookieRefresh、nav、会话写回）按 single-flight 合并，避免并发重复请求与重复写会话。
-    private val refreshFlight = SingleFlight<Unit, AppResult<Unit>>()
+    private val refreshFlight = SingleFlight<Long, AppResult<Unit>>()
 
     // 启动后台校验与个人页的按需恢复可能并发，合并为一次 nav 校验，避免重复请求与状态抖动。
     private val restoreFlight = SingleFlight<Unit, Unit>()
@@ -58,10 +64,22 @@ class DefaultAuthRepository(
     // 认证 epoch 与 Cookie 写入边界共用同一守卫：登出、新尝试启动、会话提交均推进 epoch，
     // 旧请求捕获的 epoch 在 Cookie 落库前被原子拒绝，阻止陈旧 Set-Cookie/JSON Cookie 回写。
     private val authLock = Any()
+    private val attemptMutex = Mutex()
 
     private data class LoginAttempt(
         val epoch: Long,
+        val cookieSnapshot: List<StoredCookie>,
     )
+
+    private data class ActiveQrAttempt(
+        val key: String,
+        val mode: QrLoginMode,
+        val attempt: LoginAttempt,
+    )
+
+    // 新登录事务开始前的 Cookie 快照；成功提交或失败恢复后清空。
+    private var loginBaseline: List<StoredCookie>? = null
+    private var activeQrAttempt: ActiveQrAttempt? = null
 
     // ---- 会话恢复与登出 ----
 
@@ -154,11 +172,12 @@ class DefaultAuthRepository(
         clearSession()
     }
 
-    override suspend fun handleAuthError(error: AppError): Boolean {
+    override suspend fun handleAuthError(error: AppError, expectedEpoch: Long): Boolean {
         if (!isLoginRequired(error)) return false
-        clearSession()
-        return true
+        return clearSessionIfCurrent(expectedEpoch)
     }
+
+    override fun currentAuthEpoch(): Long = cookieGuard.currentEpoch()
 
     // ---- 扫码登录 ----
 
@@ -168,22 +187,49 @@ class DefaultAuthRepository(
         } else {
             ProtocolConfig.Paths.QR_GENERATE
         }
-        val result = callApi {
-            if (mode == QrLoginMode.Tv) api.tvQrGenerate() else api.qrGenerate()
-        }
-        return when (result) {
-            is AppResult.Failure -> result
-            is AppResult.Success -> {
-                val generated = result.value
-                if (generated.url.isBlank() || generated.qrcodeKey.isBlank()) {
-                    AppResult.Failure(
-                        AppError.Parse(path, "扫码响应缺少 url 或 key"),
-                    )
-                } else {
-                    AppResult.Success(
-                        QrLoginTicket(qrUrl = generated.url, key = generated.qrcodeKey, mode = mode),
-                    )
+        val attempt = attemptMutex.withLock { openLoginAttemptLocked() }
+        var registered = false
+        try {
+            val result = withContext(cookieGuard.epochContext(attempt.epoch)) {
+                callApi {
+                    if (mode == QrLoginMode.Tv) api.tvQrGenerate() else api.qrGenerate()
                 }
+            }
+            return when (result) {
+                is AppResult.Failure -> result
+                is AppResult.Success -> {
+                    val generated = result.value
+                    if (generated.url.isBlank() || generated.qrcodeKey.isBlank()) {
+                        AppResult.Failure(
+                            AppError.Parse(path, "扫码响应缺少 url 或 key"),
+                        )
+                    } else {
+                        val active = synchronized(authLock) {
+                            if (cookieGuard.currentEpoch() != attempt.epoch) {
+                                false
+                            } else {
+                                activeQrAttempt = ActiveQrAttempt(
+                                    key = generated.qrcodeKey,
+                                    mode = mode,
+                                    attempt = attempt,
+                                )
+                                true
+                            }
+                        }
+                        if (!active) {
+                            AppResult.Failure(AppError.LoginRequired)
+                        } else {
+                            registered = true
+                            AppResult.Success(
+                                QrLoginTicket(qrUrl = generated.url, key = generated.qrcodeKey, mode = mode),
+                            )
+                        }
+                    }
+                }
+            }
+        } finally {
+            if (!registered) {
+                withContext(NonCancellable) { abortLoginAttempt(attempt) }
             }
         }
     }
@@ -194,14 +240,31 @@ class DefaultAuthRepository(
                 AppError.Api(-400, "qrcode_key 不能为空", ApiErrorKind.Unknown),
             )
         }
-        return runLoginAttempt { attempt ->
-            when (
-                val result = callApi {
-                    if (mode == QrLoginMode.Tv) api.tvQrPoll(key) else api.qrPoll(key)
+        val attempt = acquireQrAttempt(key, mode)
+        val state = try {
+            withContext(cookieGuard.epochContext(attempt.epoch)) {
+                when (
+                    val result = callApi {
+                        if (mode == QrLoginMode.Tv) api.tvQrPoll(key) else api.qrPoll(key)
+                    }
+                ) {
+                    is AppResult.Failure -> QrLoginState.Error(result.error)
+                    is AppResult.Success -> mapQrPoll(result.value, mode, attempt)
                 }
-            ) {
-                is AppResult.Failure -> QrLoginState.Error(result.error)
-                is AppResult.Success -> mapQrPoll(result.value, mode, attempt)
+            }
+        } catch (cancellation: CancellationException) {
+            withContext(NonCancellable) { abortLoginAttempt(attempt) }
+            throw cancellation
+        }
+        return when (state) {
+            QrLoginState.Waiting, QrLoginState.Scanned -> state
+            QrLoginState.Confirmed -> {
+                clearActiveQrAttempt(attempt)
+                state
+            }
+            QrLoginState.Expired, is QrLoginState.Error -> {
+                abortLoginAttempt(attempt)
+                state
             }
         }
     }
@@ -220,23 +283,32 @@ class DefaultAuthRepository(
                 onState(state)
             }
         }
-
-        val terminal = withTimeoutOrNull(timeoutMs.coerceAtLeast(0L)) {
-            var finalState: QrLoginState? = null
-            while (finalState == null) {
-                val state = pollQrLogin(ticket.key, ticket.mode)
-                notify(state)
-                when (state) {
-                    QrLoginState.Confirmed, QrLoginState.Expired, is QrLoginState.Error -> finalState = state
-                    QrLoginState.Waiting, QrLoginState.Scanned -> delay(interval)
+        var confirmed = false
+        try {
+            val terminal = withTimeoutOrNull(timeoutMs.coerceAtLeast(0L)) {
+                var finalState: QrLoginState? = null
+                while (finalState == null) {
+                    val state = pollQrLogin(ticket.key, ticket.mode)
+                    notify(state)
+                    when (state) {
+                        QrLoginState.Confirmed, QrLoginState.Expired, is QrLoginState.Error -> finalState = state
+                        QrLoginState.Waiting, QrLoginState.Scanned -> delay(interval)
+                    }
                 }
+                finalState
             }
-            finalState
+            if (terminal != null) {
+                confirmed = terminal is QrLoginState.Confirmed
+                return terminal
+            }
+            val expired = QrLoginState.Expired
+            notify(expired)
+            return expired
+        } finally {
+            if (!confirmed) {
+                withContext(NonCancellable) { abortActiveQrAttempt(ticket.key, ticket.mode) }
+            }
         }
-        if (terminal != null) return terminal
-        val expired = QrLoginState.Expired
-        notify(expired)
-        return expired
     }
 
     private suspend fun mapQrPoll(
@@ -429,7 +501,7 @@ class DefaultAuthRepository(
     // ---- 会话刷新 ----
 
     override suspend fun refreshCookieIfNeeded(): AppResult<Unit> =
-        refreshFlight.run(Unit) { performCookieRefresh() }
+        refreshFlight.run(cookieGuard.currentEpoch()) { performCookieRefresh() }
 
     private suspend fun performCookieRefresh(): AppResult<Unit> {
         val epoch = cookieGuard.currentEpoch()
@@ -450,7 +522,7 @@ class DefaultAuthRepository(
             val refreshed = when (val result = callApi { api.cookieRefresh() }) {
                 is AppResult.Failure -> {
                     if (isLoginRequired(result.error)) {
-                        clearSessionIfCurrent(epoch)
+                        if (!clearSessionIfCurrent(epoch)) rollbackRefreshing(previous)
                     } else if (!publishIfCurrent(epoch, previous)) {
                         rollbackRefreshing(previous)
                     }
@@ -467,7 +539,7 @@ class DefaultAuthRepository(
             return when (nav) {
                 is AppResult.Failure -> {
                     if (isLoginRequired(nav.error)) {
-                        clearSessionIfCurrent(epoch)
+                        if (!clearSessionIfCurrent(epoch)) rollbackRefreshing(previous)
                     } else if (!publishIfCurrent(epoch, previous)) {
                         rollbackRefreshing(previous)
                     }
@@ -689,7 +761,7 @@ class DefaultAuthRepository(
         }
         if (cookieGuard.currentEpoch() != attempt.epoch) return staleLoginFailure()
         if (!nav.isLogin || nav.mid <= 0) {
-            if (!clearSessionIfCurrent(attempt.epoch)) staleLoginFailure()
+            clearSessionIfCurrent(attempt.epoch)
             return AuthResult.Failure(
                 AuthError.TypedError(
                     kind = AuthErrorKind.SessionInvalid,
@@ -699,13 +771,14 @@ class DefaultAuthRepository(
             )
         }
         val existing = sessionManager.load()
+        val sameMid = existing?.mid == nav.mid
         val currentCookies = cookieStore.readAll().ifEmpty { cookies }
         val session = SessionData(
             mid = nav.mid,
             uname = nav.uname,
             avatarUrl = nav.face,
-            accessKey = accessToken ?: existing?.accessKey,
-            refreshToken = refreshToken ?: existing?.refreshToken,
+            accessKey = accessToken ?: existing?.accessKey?.takeIf { sameMid },
+            refreshToken = refreshToken ?: existing?.refreshToken?.takeIf { sameMid },
             cookies = currentCookies,
         )
         if (!commitSessionIfCurrent(attempt.epoch, session, nav.toAuthState())) {
@@ -723,22 +796,85 @@ class DefaultAuthRepository(
     private fun clearSession() {
         synchronized(authLock) {
             cookieGuard.advance()
+            loginBaseline = null
+            activeQrAttempt = null
             sessionManager.logout()
             _authState.value = AuthState.Guest
         }
     }
 
     private suspend fun <T> runLoginAttempt(block: suspend (LoginAttempt) -> T): T {
-        val attempt = synchronized(authLock) {
-            val epoch = cookieGuard.advance()
-            val state = _authState.value
-            if (state !is AuthState.LoggedIn && state !is AuthState.Refreshing) {
-                cookieStore.writeAll(emptyList())
+        val attempt = attemptMutex.withLock { openLoginAttemptLocked() }
+        try {
+            return withContext(cookieGuard.epochContext(attempt.epoch)) {
+                block(attempt)
             }
-            LoginAttempt(epoch = epoch)
+        } finally {
+            withContext(NonCancellable) { abortLoginAttempt(attempt) }
         }
-        return withContext(cookieGuard.epochContext(attempt.epoch)) {
-            block(attempt)
+    }
+
+    private suspend fun openLoginAttemptLocked(): LoginAttempt {
+        val snapshot = loginBaseline ?: withContext(ioDispatcher) { cookieStore.readAll() }
+        val epoch = synchronized(authLock) {
+            loginBaseline = snapshot
+            activeQrAttempt = null
+            cookieGuard.advance()
+        }
+        try {
+            withContext(ioDispatcher) { cookieStore.writeAll(emptyList()) }
+        } catch (throwable: Throwable) {
+            synchronized(authLock) {
+                if (cookieGuard.currentEpoch() == epoch) {
+                    cookieGuard.advance()
+                }
+                if (loginBaseline === snapshot) loginBaseline = null
+            }
+            throw throwable
+        }
+        return LoginAttempt(epoch = epoch, cookieSnapshot = snapshot)
+    }
+
+    private suspend fun acquireQrAttempt(key: String, mode: QrLoginMode): LoginAttempt =
+        attemptMutex.withLock {
+            val existing = synchronized(authLock) {
+                activeQrAttempt?.takeIf {
+                    it.key == key && it.mode == mode && cookieGuard.currentEpoch() == it.attempt.epoch
+                }
+            }
+            if (existing != null) return@withLock existing.attempt
+            val attempt = openLoginAttemptLocked()
+            synchronized(authLock) {
+                activeQrAttempt = ActiveQrAttempt(key = key, mode = mode, attempt = attempt)
+            }
+            attempt
+        }
+
+    private fun clearActiveQrAttempt(attempt: LoginAttempt) {
+        synchronized(authLock) {
+            if (activeQrAttempt?.attempt?.epoch == attempt.epoch) activeQrAttempt = null
+        }
+    }
+
+    private suspend fun abortActiveQrAttempt(key: String, mode: QrLoginMode) {
+        val active = synchronized(authLock) {
+            activeQrAttempt?.takeIf { it.key == key && it.mode == mode }
+        } ?: return
+        abortLoginAttempt(active.attempt)
+    }
+
+    private suspend fun abortLoginAttempt(attempt: LoginAttempt) {
+        var restore: List<StoredCookie>? = null
+        synchronized(authLock) {
+            if (cookieGuard.currentEpoch() != attempt.epoch) return
+            cookieGuard.advance()
+            restore = loginBaseline ?: attempt.cookieSnapshot
+            loginBaseline = null
+            if (activeQrAttempt?.attempt?.epoch == attempt.epoch) activeQrAttempt = null
+        }
+        val snapshot = restore ?: return
+        withContext(NonCancellable + ioDispatcher) {
+            cookieStore.writeAll(snapshot)
         }
     }
 
@@ -753,12 +889,24 @@ class DefaultAuthRepository(
 
     private fun clearSessionIfCurrent(epoch: Long): Boolean {
         synchronized(authLock) {
+            // 登录事务进行中发生的鉴权失败不能登出原有会话；事务失败时自行恢复基线。
+            if (loginBaseline != null) {
+                if (!hasExistingSessionLocked()) _authState.value = AuthState.Guest
+                return false
+            }
             if (!cookieGuard.advanceIfCurrent(epoch)) return false
+            loginBaseline = null
+            activeQrAttempt = null
             sessionManager.logout()
             _authState.value = AuthState.Guest
             return true
         }
     }
+
+    private fun hasExistingSessionLocked(): Boolean =
+        sessionManager.load() != null ||
+            _authState.value is AuthState.LoggedIn ||
+            _authState.value is AuthState.Refreshing
 
     private fun publishIfCurrent(epoch: Long, state: AuthState): Boolean = synchronized(authLock) {
         if (cookieGuard.currentEpoch() != epoch) return false
@@ -769,6 +917,8 @@ class DefaultAuthRepository(
     private fun commitSessionIfCurrent(epoch: Long, session: SessionData, state: AuthState): Boolean =
         synchronized(authLock) {
             if (!cookieGuard.advanceIfCurrent(epoch)) return false
+            loginBaseline = null
+            activeQrAttempt = null
             sessionManager.save(session)
             _authState.value = state
             true

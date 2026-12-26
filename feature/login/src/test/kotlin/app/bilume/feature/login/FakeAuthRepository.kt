@@ -142,7 +142,7 @@ class FakeAuthRepository : AuthRepository {
         authState.value = AuthState.Guest
     }
 
-    override suspend fun handleAuthError(error: AppError): Boolean = false
+    override suspend fun handleAuthError(error: AppError, expectedEpoch: Long): Boolean = false
 
     override suspend fun requestQrLogin(mode: QrLoginMode): AppResult<QrLoginTicket> {
         qrRequestCount += 1

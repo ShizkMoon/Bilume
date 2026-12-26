@@ -60,7 +60,7 @@ class FakeProfileAuthRepository(
         state.value = AuthState.Guest
     }
 
-    override suspend fun handleAuthError(error: AppError): Boolean {
+    override suspend fun handleAuthError(error: AppError, expectedEpoch: Long): Boolean {
         events += "handleAuthError"
         handledAuthErrors += error
         if (handleAuthErrorResult) {

@@ -464,8 +464,78 @@ class OfflineDownloadRepository(
                     val current = pendingAdds[id] ?: return@withLock
                     if (current.token != token || current.expired) return@withLock
                     pendingAdds[id] = current.copy(expired = true)
-                    applyBackendState()
+                    // 超时结果独立落地：即使随后的快照失败，也不能把记录留在 Queued。
+                    markExpiredPendingFailedLocked()
+                    if (!applyBackendState()) {
+                        scheduleBackendReconcileLocked()
+                    }
                 }
+            }
+        }
+    }
+
+    private fun markExpiredPendingFailedLocked() {
+        val expiredIds = pendingAdds.filterValues { it.expired }.keys.toSet()
+        if (expiredIds.isEmpty()) return
+        val now = clockMs()
+        val existingIds = mutableState.value.records.map { it.id }.toSet()
+        val updated = mutableState.value.records.map { record ->
+            if (record.id in expiredIds) {
+                record.copy(
+                    downloadedBytes = 0L,
+                    status = DownloadStatus.Failed,
+                    errorMessage = PENDING_EXPIRED_MESSAGE,
+                    speedBytesPerSec = 0L,
+                    updatedAtMs = now,
+                )
+            } else {
+                record
+            }
+        }
+        val extras = expiredIds.filter { it !in existingIds }.mapNotNull { id ->
+            metadata[id]?.let { meta ->
+                DownloadRecord(
+                    id = meta.id,
+                    bvid = meta.bvid,
+                    cid = meta.cid,
+                    qn = meta.qn,
+                    title = meta.title,
+                    coverUrl = meta.coverUrl,
+                    upName = meta.upName,
+                    page = meta.page,
+                    pageTitle = meta.pageTitle,
+                    durationMs = meta.durationMs,
+                    estimatedBytes = meta.estimatedBytes,
+                    downloadedBytes = 0L,
+                    totalBytes = meta.estimatedBytes,
+                    status = DownloadStatus.Failed,
+                    errorMessage = PENDING_EXPIRED_MESSAGE,
+                    speedBytesPerSec = 0L,
+                    requestUri = meta.requestUri,
+                    mimeType = meta.mimeType,
+                    manifestPath = meta.manifestPath,
+                    createdAtMs = meta.createdAtMs,
+                    updatedAtMs = now,
+                )
+            }
+        }
+        expiredIds.forEach { pendingAdds.remove(it) }
+        mutableState.value = mutableState.value.copy(
+            records = updated + extras,
+            loading = false,
+        )
+    }
+
+    private fun scheduleBackendReconcileLocked() {
+        scope.launch {
+            var attempt = 0
+            while (attempt < ADD_CONFIRM_MAX_RETRIES) {
+                delay(ADD_CONFIRM_RETRY_MS)
+                val applied = withContext(dispatcher) {
+                    mutex.withLock { applyBackendState() }
+                }
+                attempt++
+                if (applied) return@launch
             }
         }
     }
@@ -576,7 +646,7 @@ class OfflineDownloadRepository(
                     downloadedBytes = 0L,
                     totalBytes = meta.estimatedBytes,
                     status = DownloadStatus.Failed,
-                    errorMessage = "离线文件信息已失效，点重试可重新下载",
+                    errorMessage = PENDING_EXPIRED_MESSAGE,
                     speedBytesPerSec = 0L,
                     requestUri = meta.requestUri,
                     mimeType = meta.mimeType,
@@ -688,6 +758,9 @@ class OfflineDownloadRepository(
         const val REMOVE_WAIT_MS: Long = 3000L
         const val REMOVE_POLL_MS: Long = 80L
         const val ADD_CONFIRM_TIMEOUT_MS: Long = 10_000L
+        const val ADD_CONFIRM_RETRY_MS: Long = 80L
+        const val ADD_CONFIRM_MAX_RETRIES: Int = 3
+        private const val PENDING_EXPIRED_MESSAGE = "离线文件信息已失效，点重试可重新下载"
 
         fun downloadId(bvid: String, cid: Long, qn: Int): String = "${bvid}_${cid}_${qn}"
 

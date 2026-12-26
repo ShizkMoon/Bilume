@@ -38,24 +38,32 @@ class KtorBiliApi(
     private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
-    private val onAuthRequired: (AppError) -> Unit = {},
+    private val onAuthRequired: (AppError, Long) -> Unit = { _, _ -> },
 ) : BiliApi {
+
+    private data class FetchedEnvelope(
+        val envelope: BiliEnvelope,
+        val requestEpoch: Long,
+    )
 
     private val wbiSigner = WbiSigner(wbiKeyStore)
     private val wbiRefreshFlight = SingleFlight<Unit, WbiKeys?>()
-    private val cookieRefreshFlight = SingleFlight<Unit, AppResult<CookieRefreshResult>>()
+    private val cookieRefreshFlight = SingleFlight<Long, AppResult<CookieRefreshResult>>()
 
     // ---- 账号、启动引导与 Cookie ----
 
     override suspend fun nav(): AppResult<NavState> {
-        val envelope = when (val raw = fetchEnvelopeRaw(apiUrl(ProtocolConfig.Paths.NAV))) {
+        val fetched = when (val raw = fetchEnvelopeRaw(apiUrl(ProtocolConfig.Paths.NAV))) {
             is AppResult.Failure -> return raw
             is AppResult.Success -> raw.value
         }
+        val envelope = fetched.envelope
         val data = envelope.payloadObject
         val keys = data?.let { parseWbiKeys(it, clockMillis()) }
         if (keys != null) wbiKeyStore.save(keys)
-        if (envelope.code != 0) return failure(envelope, BiliCallScope.General)
+        if (envelope.code != 0) {
+            return failure(envelope, BiliCallScope.General, fetched.requestEpoch)
+        }
         return parsePayload(ProtocolConfig.Paths.NAV, data) { payload ->
             parseNavState(payload ?: error("nav 缺少 data"), keys)
         }
@@ -114,62 +122,85 @@ class KtorBiliApi(
         return result
     }
 
-    override suspend fun cookieRefresh(): AppResult<CookieRefreshResult> =
-        cookieRefreshFlight.run(Unit) { performCookieRefresh() }
+    override suspend fun cookieRefresh(): AppResult<CookieRefreshResult> {
+        val refreshEpoch = cookieJar.authGuard.sendingEpoch()
+        return cookieRefreshFlight.run(refreshEpoch) { performCookieRefresh(refreshEpoch) }
+    }
 
-    private suspend fun performCookieRefresh(): AppResult<CookieRefreshResult> {
-        val csrf = cookieJar.cookieValue("bili_jct").orEmpty()
-        val info = when (
-            val result = getPayload(
-                path = ProtocolConfig.Paths.COOKIE_INFO,
-                params = listOf("csrf" to csrf),
-                baseUrl = ProtocolConfig.PASSPORT_BASE,
-            ) { data -> parseCookieRefreshInfo(data) }
-        ) {
-            is AppResult.Failure -> return result
-            is AppResult.Success -> result.value
-        }
-        if (!info.refresh) return AppResult.Success(CookieRefreshResult(refreshed = false, info = info))
+    private suspend fun performCookieRefresh(refreshEpoch: Long): AppResult<CookieRefreshResult> {
+        return withContext(cookieJar.authGuard.epochContext(refreshEpoch)) {
+            if (cookieJar.authGuard.currentEpoch() != refreshEpoch) {
+                return@withContext refreshStaleFailure()
+            }
+            val csrf = cookieJar.cookieValue("bili_jct").orEmpty()
+            val info = when (
+                val result = getPayload(
+                    path = ProtocolConfig.Paths.COOKIE_INFO,
+                    params = listOf("csrf" to csrf),
+                    baseUrl = ProtocolConfig.PASSPORT_BASE,
+                ) { data -> parseCookieRefreshInfo(data) }
+            ) {
+                is AppResult.Failure -> return@withContext result
+                is AppResult.Success -> result.value
+            }
+            if (cookieJar.authGuard.currentEpoch() != refreshEpoch) {
+                return@withContext refreshStaleFailure()
+            }
+            if (!info.refresh) {
+                return@withContext AppResult.Success(CookieRefreshResult(refreshed = false, info = info))
+            }
 
-        val refreshCsrf = info.refreshCsrf ?: cookieJar.cookieValue("refresh_csrf")
-        val refreshToken = info.refreshToken
-        val timestamp = info.timestamp
-        if (refreshCsrf.isNullOrBlank() || refreshToken.isNullOrBlank() || timestamp == null) {
-            return AppResult.Failure(AppError.Api(-1, "Cookie 刷新参数不完整", ApiErrorKind.Unknown))
-        }
+            val refreshCsrf = info.refreshCsrf ?: cookieJar.cookieValue("refresh_csrf")
+            val refreshToken = info.refreshToken
+            val timestamp = info.timestamp
+            if (refreshCsrf.isNullOrBlank() || refreshToken.isNullOrBlank() || timestamp == null) {
+                return@withContext AppResult.Failure(
+                    AppError.Api(-1, "Cookie 刷新参数不完整", ApiErrorKind.Unknown),
+                )
+            }
 
-        val refreshForm = listOf(
-            "csrf" to csrf,
-            "refresh_csrf" to refreshCsrf,
-            "source" to ProtocolConfig.LOGIN_SOURCE_WEB,
-            "refresh_token" to refreshToken,
-            "timestamp" to timestamp.toString(),
-        )
-        val refreshed = when (
-            val result = postFormPayload(
-                path = ProtocolConfig.Paths.COOKIE_REFRESH,
-                form = refreshForm,
-            ) { data -> parseCookieRefreshInfo(data) }
-        ) {
-            is AppResult.Failure -> return result
-            is AppResult.Success -> result.value
-        }
+            if (cookieJar.authGuard.currentEpoch() != refreshEpoch) {
+                return@withContext refreshStaleFailure()
+            }
+            val refreshForm = listOf(
+                "csrf" to csrf,
+                "refresh_csrf" to refreshCsrf,
+                "source" to ProtocolConfig.LOGIN_SOURCE_WEB,
+                "refresh_token" to refreshToken,
+                "timestamp" to timestamp.toString(),
+            )
+            val refreshed = when (
+                val result = postFormPayload(
+                    path = ProtocolConfig.Paths.COOKIE_REFRESH,
+                    form = refreshForm,
+                ) { data -> parseCookieRefreshInfo(data) }
+            ) {
+                is AppResult.Failure -> return@withContext result
+                is AppResult.Success -> result.value
+            }
+            if (cookieJar.authGuard.currentEpoch() != refreshEpoch) {
+                return@withContext refreshStaleFailure()
+            }
 
-        val confirmForm = listOf(
-            "csrf" to (cookieJar.cookieValue("bili_jct") ?: csrf),
-            "refresh_token" to (refreshed.refreshToken ?: refreshToken),
-            "timestamp" to (refreshed.timestamp ?: timestamp).toString(),
-        )
-        return when (
+            val confirmForm = listOf(
+                "csrf" to (cookieJar.cookieValue("bili_jct") ?: csrf),
+                "refresh_token" to (refreshed.refreshToken ?: refreshToken),
+                "timestamp" to (refreshed.timestamp ?: timestamp).toString(),
+            )
             val result = postFormPayload(
                 path = ProtocolConfig.Paths.COOKIE_CONFIRM,
                 form = confirmForm,
             ) { data -> parseCookieRefreshInfo(data) }
-        ) {
-            is AppResult.Failure -> result
-            is AppResult.Success -> AppResult.Success(CookieRefreshResult(refreshed = true, info = info))
+            if (result is AppResult.Failure) return@withContext result
+            if (cookieJar.authGuard.currentEpoch() != refreshEpoch) {
+                return@withContext refreshStaleFailure()
+            }
+            AppResult.Success(CookieRefreshResult(refreshed = true, info = info))
         }
     }
+
+    private fun refreshStaleFailure(): AppResult.Failure =
+        AppResult.Failure(AppError.LoginRequired)
 
     // ---- 扫码登录 ----
 
@@ -199,13 +230,16 @@ class KtorBiliApi(
             appSec = AppSign.APP_SEC_ANDROID_HD,
             ts = clockSeconds(),
         )
-        val transport = apiClient.postForm(
-            url = ProtocolConfig.PASSPORT_BASE + ProtocolConfig.Paths.TV_QR_AUTH_CODE,
-            form = emptyList(),
-            query = params.toList(),
-            headers = appHeaders(ProtocolConfig.APP_USER_AGENT),
-            includeOrigin = false,
-        )
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            apiClient.postForm(
+                url = ProtocolConfig.PASSPORT_BASE + ProtocolConfig.Paths.TV_QR_AUTH_CODE,
+                form = emptyList(),
+                query = params.toList(),
+                headers = appHeaders(ProtocolConfig.APP_USER_AGENT),
+                includeOrigin = false,
+            )
+        }
         val parsed = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> parseEnvelope(transport.value, ProtocolConfig.Paths.TV_QR_AUTH_CODE)
@@ -214,7 +248,9 @@ class KtorBiliApi(
             is AppResult.Failure -> return parsed
             is AppResult.Success -> parsed.value
         }
-        if (envelope.code != 0) return failure(envelope, BiliCallScope.General)
+        if (envelope.code != 0) {
+            return failure(envelope, BiliCallScope.General, requestEpoch)
+        }
         return parsePayload(ProtocolConfig.Paths.TV_QR_AUTH_CODE, envelope.payloadObject) { data ->
             val obj = data ?: error("tv qr auth_code 缺少 data")
             val url = obj.stringOrNull("url")?.takeIf { it.isNotBlank() } ?: error("tv qr auth_code 缺少 url")
@@ -235,13 +271,15 @@ class KtorBiliApi(
             appSec = AppSign.APP_SEC_ANDROID_HD,
             ts = clockSeconds(),
         )
-        val transport = apiClient.postForm(
-            url = ProtocolConfig.PASSPORT_BASE + ProtocolConfig.Paths.TV_QR_POLL,
-            form = emptyList(),
-            query = params.toList(),
-            headers = appHeaders(ProtocolConfig.APP_USER_AGENT),
-            includeOrigin = false,
-        )
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            apiClient.postForm(
+                url = ProtocolConfig.PASSPORT_BASE + ProtocolConfig.Paths.TV_QR_POLL,
+                form = emptyList(),
+                query = params.toList(),
+                headers = appHeaders(ProtocolConfig.APP_USER_AGENT),
+                includeOrigin = false,
+            )
+        }
         val parsed = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> parseEnvelope(transport.value, ProtocolConfig.Paths.TV_QR_POLL)
@@ -269,7 +307,7 @@ class KtorBiliApi(
             86_038 -> QrPollStatus.Expired
             86_039, 86_101 -> QrPollStatus.NotScanned
             86_090 -> QrPollStatus.Scanned
-            else -> return failure(envelope, BiliCallScope.General)
+            else -> return failure(envelope, BiliCallScope.General, requestEpoch)
         }
         return AppResult.Success(QrPoll(status = status, code = envelope.code, message = envelope.message))
     }
@@ -591,21 +629,26 @@ class KtorBiliApi(
     ) { data -> parsePlayerV2Data(data ?: JsonObject(emptyMap())) }
 
     override suspend fun danmakuSegment(cid: Long, segIndex: Int, wbi: Boolean): AppResult<ByteArray> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
         val params = listOf(
             "type" to "1",
             "oid" to cid.toString(),
             "segment_index" to segIndex.toString(),
         )
-        val transport = if (wbi) {
-            if (wbiKeyStore.get() == null) refreshWbiKeys()
-            val signedUrl = wbiSigner.sign(
-                apiUrl(ProtocolConfig.Paths.DANMAKU_SEGMENT_WBI),
-                params.toMap(),
-                clockSeconds(),
-            ) ?: return AppResult.Failure(AppError.Api(-1, "WBI key 不可用", ApiErrorKind.Unknown))
-            apiClient.get(signedUrl)
-        } else {
-            apiClient.get(apiUrl(ProtocolConfig.Paths.DANMAKU_SEGMENT), params)
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            if (wbi) {
+                if (wbiKeyStore.get() == null) refreshWbiKeys()
+                val signedUrl = wbiSigner.sign(
+                    apiUrl(ProtocolConfig.Paths.DANMAKU_SEGMENT_WBI),
+                    params.toMap(),
+                    clockSeconds(),
+                ) ?: return@withContext AppResult.Failure(
+                    AppError.Api(-1, "WBI key 不可用", ApiErrorKind.Unknown),
+                )
+                apiClient.get(signedUrl)
+            } else {
+                apiClient.get(apiUrl(ProtocolConfig.Paths.DANMAKU_SEGMENT), params)
+            }
         }
         val response = when (transport) {
             is AppResult.Failure -> return transport
@@ -617,7 +660,9 @@ class KtorBiliApi(
                 is AppResult.Failure -> return parsed
                 is AppResult.Success -> parsed.value
             }
-            if (envelope.code != 0) return failure(envelope, BiliCallScope.General)
+            if (envelope.code != 0) {
+                return failure(envelope, BiliCallScope.General, requestEpoch)
+            }
             return AppResult.Failure(
                 AppError.Parse(ProtocolConfig.Paths.DANMAKU_SEGMENT, "seg.so 返回了 JSON 而非 protobuf"),
             )
@@ -853,10 +898,11 @@ class KtorBiliApi(
     }
 
     override suspend fun messageSend(receiverId: Long, text: String): AppResult<MessageSendResult> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
         val senderUid = cookieJar.cookieValue("DedeUserID")?.trim()?.toLongOrNull()
-            ?: return imAuthFailure(-101, "未登录或登录状态缺少用户 ID")
+            ?: return imAuthFailure(-101, "未登录或登录状态缺少用户 ID", requestEpoch)
         val csrf = cookieJar.cookieValue("bili_jct")?.takeIf { it.isNotBlank() }
-            ?: return imAuthFailure(-111, "缺少 CSRF token")
+            ?: return imAuthFailure(-111, "缺少 CSRF token", requestEpoch)
         val form = listOf(
             "msg[sender_uid]" to senderUid.toString(),
             "msg[receiver_id]" to receiverId.toString(),
@@ -879,8 +925,9 @@ class KtorBiliApi(
     }
 
     override suspend fun messageAck(talkerId: Long, ackSeqno: Long): AppResult<Unit> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
         val csrf = cookieJar.cookieValue("bili_jct")?.takeIf { it.isNotBlank() }
-            ?: return imAuthFailure(-111, "缺少 CSRF token")
+            ?: return imAuthFailure(-111, "缺少 CSRF token", requestEpoch)
         val form = listOf(
             "talker_id" to talkerId.toString(),
             "session_type" to "1",
@@ -977,15 +1024,15 @@ class KtorBiliApi(
         "Origin" to ProtocolConfig.MESSAGE_ORIGIN,
     )
 
-    private fun imAuthFailure(code: Int, message: String): AppResult.Failure {
+    private fun imAuthFailure(code: Int, message: String, requestEpoch: Long): AppResult.Failure {
         val error = AppError.Api(code, message, ApiErrorKind.Unauthorized)
-        if (error.requiresAuthCallback()) onAuthRequired(error)
+        notifyAuthRequired(error, requestEpoch)
         return AppResult.Failure(error)
     }
 
-    private fun imFailure(envelope: BiliEnvelope): AppResult.Failure {
+    private fun imFailure(envelope: BiliEnvelope, requestEpoch: Long): AppResult.Failure {
         val error = BiliMessageParser.mapError(envelope.code, envelope.message)
-        if (error.requiresAuthCallback()) onAuthRequired(error)
+        notifyAuthRequired(error, requestEpoch)
         return AppResult.Failure(error)
     }
 
@@ -998,12 +1045,12 @@ class KtorBiliApi(
             params = params,
             headers = imHeaders,
         )
-        val envelope = when (transport) {
+        val fetched = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> transport.value
         }
-        if (envelope.code != 0) return imFailure(envelope)
-        return AppResult.Success(envelope)
+        if (fetched.envelope.code != 0) return imFailure(fetched.envelope, fetched.requestEpoch)
+        return AppResult.Success(fetched.envelope)
     }
 
     private suspend fun <T> getImPayload(
@@ -1023,12 +1070,15 @@ class KtorBiliApi(
         form: List<Pair<String, String>>,
         transform: (JsonObject?) -> T,
     ): AppResult<T> {
-        val transport = apiClient.postForm(
-            url = ProtocolConfig.VC_BASE + path,
-            form = form,
-            headers = imHeaders,
-            includeOrigin = false,
-        )
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            apiClient.postForm(
+                url = ProtocolConfig.VC_BASE + path,
+                form = form,
+                headers = imHeaders,
+                includeOrigin = false,
+            )
+        }
         val parsed = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> parseEnvelope(transport.value, path)
@@ -1037,7 +1087,7 @@ class KtorBiliApi(
             is AppResult.Failure -> return parsed
             is AppResult.Success -> parsed.value
         }
-        if (envelope.code != 0) return imFailure(envelope)
+        if (envelope.code != 0) return imFailure(envelope, requestEpoch)
         return parsePayload(path, envelope.payloadObject, transform)
     }
 
@@ -1066,9 +1116,20 @@ class KtorBiliApi(
         url: String,
         params: List<Pair<String, String>> = emptyList(),
         headers: Map<String, String> = emptyMap(),
-    ): AppResult<BiliEnvelope> = when (val transport = apiClient.get(url, params, headers)) {
-        is AppResult.Failure -> transport
-        is AppResult.Success -> parseEnvelope(transport.value, url)
+    ): AppResult<FetchedEnvelope> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            apiClient.get(url, params, headers)
+        }
+        return when (transport) {
+            is AppResult.Failure -> transport
+            is AppResult.Success -> when (val parsed = parseEnvelope(transport.value, url)) {
+                is AppResult.Failure -> parsed
+                is AppResult.Success -> AppResult.Success(
+                    FetchedEnvelope(envelope = parsed.value, requestEpoch = requestEpoch),
+                )
+            }
+        }
     }
 
     private suspend fun <T> getPayload(
@@ -1078,11 +1139,12 @@ class KtorBiliApi(
         scope: BiliCallScope = BiliCallScope.General,
         transform: (JsonObject?) -> T,
     ): AppResult<T> {
-        val envelope = when (val raw = fetchEnvelopeRaw(baseUrl + path, params)) {
+        val fetched = when (val raw = fetchEnvelopeRaw(baseUrl + path, params)) {
             is AppResult.Failure -> return raw
             is AppResult.Success -> raw.value
         }
-        if (envelope.code != 0) return failure(envelope, scope)
+        val envelope = fetched.envelope
+        if (envelope.code != 0) return failure(envelope, scope, fetched.requestEpoch)
         return parsePayload(path, envelope.payloadObject, transform)
     }
 
@@ -1093,11 +1155,12 @@ class KtorBiliApi(
         scope: BiliCallScope = BiliCallScope.General,
         transform: (JsonElement?) -> T,
     ): AppResult<T> {
-        val envelope = when (val raw = fetchEnvelopeRaw(baseUrl + path, params)) {
+        val fetched = when (val raw = fetchEnvelopeRaw(baseUrl + path, params)) {
             is AppResult.Failure -> return raw
             is AppResult.Success -> raw.value
         }
-        if (envelope.code != 0) return failure(envelope, scope)
+        val envelope = fetched.envelope
+        if (envelope.code != 0) return failure(envelope, scope, fetched.requestEpoch)
         return parseElementPayload(path, envelope.payload, transform)
     }
 
@@ -1111,13 +1174,16 @@ class KtorBiliApi(
         includeOrigin: Boolean = true,
         transform: (JsonObject?) -> T,
     ): AppResult<T> {
-        val transport = apiClient.postForm(
-            url = baseUrl + path,
-            form = form,
-            query = query,
-            headers = headers,
-            includeOrigin = includeOrigin,
-        )
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            apiClient.postForm(
+                url = baseUrl + path,
+                form = form,
+                query = query,
+                headers = headers,
+                includeOrigin = includeOrigin,
+            )
+        }
         val parsed = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> parseEnvelope(transport.value, path)
@@ -1126,7 +1192,7 @@ class KtorBiliApi(
             is AppResult.Failure -> return parsed
             is AppResult.Success -> parsed.value
         }
-        if (envelope.code != 0) return failure(envelope, scope)
+        if (envelope.code != 0) return failure(envelope, scope, requestEpoch)
         return parsePayload(path, envelope.payloadObject, transform)
     }
 
@@ -1180,25 +1246,30 @@ class KtorBiliApi(
         params: Map<String, String>,
         scope: BiliCallScope,
     ): AppResult<BiliEnvelope> {
-        val url = apiUrl(path)
-        val first = when (val raw = signedRequest(url, params)) {
-            is AppResult.Failure -> return raw
-            is AppResult.Success -> raw.value
-        }
-        if (first.code == 0) return AppResult.Success(first)
-        if (first.code == ProtocolConfig.CODE_FORBIDDEN && isSignatureFailure(first.message)) {
-            refreshWbiKeys()
-            val retried = when (val raw = signedRequest(url, params)) {
-                is AppResult.Failure -> return raw
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        return withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            val url = apiUrl(path)
+            val first = when (val raw = signedRequest(url, params)) {
+                is AppResult.Failure -> return@withContext raw
                 is AppResult.Success -> raw.value
             }
-            if (retried.code == 0) return AppResult.Success(retried)
-            return failure(retried, scope)
+            if (first.envelope.code == 0) return@withContext AppResult.Success(first.envelope)
+            if (first.envelope.code == ProtocolConfig.CODE_FORBIDDEN &&
+                isSignatureFailure(first.envelope.message)
+            ) {
+                refreshWbiKeys()
+                val retried = when (val raw = signedRequest(url, params)) {
+                    is AppResult.Failure -> return@withContext raw
+                    is AppResult.Success -> raw.value
+                }
+                if (retried.envelope.code == 0) return@withContext AppResult.Success(retried.envelope)
+                return@withContext failure(retried.envelope, scope, requestEpoch)
+            }
+            failure(first.envelope, scope, requestEpoch)
         }
-        return failure(first, scope)
     }
 
-    private suspend fun signedRequest(url: String, params: Map<String, String>): AppResult<BiliEnvelope> {
+    private suspend fun signedRequest(url: String, params: Map<String, String>): AppResult<FetchedEnvelope> {
         if (wbiKeyStore.get() == null) refreshWbiKeys()
         val signedUrl = wbiSigner.sign(url, params, clockSeconds())
             ?: return AppResult.Failure(AppError.Api(-1, "WBI key 不可用", ApiErrorKind.Unknown))
@@ -1210,18 +1281,28 @@ class KtorBiliApi(
 
     private suspend fun fetchWbiKeys(): WbiKeys? {
         val raw = fetchEnvelopeRaw(apiUrl(ProtocolConfig.Paths.NAV))
-        val envelope = (raw as? AppResult.Success)?.value ?: return null
+        val envelope = (raw as? AppResult.Success)?.value?.envelope ?: return null
         val data = envelope.payloadObject ?: return null
         val keys = parseWbiKeys(data, clockMillis()) ?: return null
         wbiKeyStore.save(keys)
         return keys
     }
 
-    private fun failure(envelope: BiliEnvelope, scope: BiliCallScope): AppResult.Failure {
+    private fun failure(
+        envelope: BiliEnvelope,
+        scope: BiliCallScope,
+        requestEpoch: Long,
+    ): AppResult.Failure {
         val error = BiliErrorMapper.map(envelope.code, envelope.message, scope)
             ?: AppError.Api(envelope.code, envelope.message, ApiErrorKind.Unknown)
-        if (error.requiresAuthCallback()) onAuthRequired(error)
+        notifyAuthRequired(error, requestEpoch)
         return AppResult.Failure(error)
+    }
+
+    private fun notifyAuthRequired(error: AppError, requestEpoch: Long) {
+        if (error.requiresAuthCallback() && cookieJar.authGuard.currentEpoch() == requestEpoch) {
+            onAuthRequired(error, requestEpoch)
+        }
     }
 
     private fun AppError.requiresAuthCallback(): Boolean = when (this) {

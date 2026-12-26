@@ -187,6 +187,36 @@ class OfflineDownloadRepositoryTest {
     }
 
     @Test
+    fun `deferred add snapshot failure at timeout fails record and retries reconciliation bounded`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val repository = repository(dispatcher = dispatcher, clockMs = { now + testScheduler.currentTime })
+            backend.deferAdd = true
+
+            assertEquals(EnqueueOutcome.Enqueued, repository.enqueue(downloadRequest()))
+            assertEquals(DownloadStatus.Queued, repository.state.value.records.single().status)
+
+            backend.snapshotFailuresRemaining = Int.MAX_VALUE
+            val snapshotsBefore = backend.snapshotCount
+            advanceTimeBy(OfflineDownloadRepository.ADD_CONFIRM_TIMEOUT_MS + 1L)
+            runCurrent()
+
+            val failed = repository.state.value.records.single()
+            assertEquals(DownloadStatus.Failed, failed.status)
+            assertTrue(failed.errorMessage.orEmpty().contains("离线文件信息已失效"))
+            assertFalse(repository.state.value.loading)
+
+            advanceUntilIdle()
+
+            assertEquals(
+                1 + OfflineDownloadRepository.ADD_CONFIRM_MAX_RETRIES,
+                backend.snapshotCount - snapshotsBefore,
+            )
+            assertEquals(DownloadStatus.Failed, repository.state.value.records.single().status)
+            scope.cancel()
+        }
+
+    @Test
     fun `deferred add confirmed as backend failure uses failure reason instead of missing metadata`() =
         runTest(UnconfinedTestDispatcher()) {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)

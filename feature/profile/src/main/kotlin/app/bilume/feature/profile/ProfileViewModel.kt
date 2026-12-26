@@ -192,6 +192,7 @@ class ProfileViewModel internal constructor(
         profileJob?.cancel()
         profileJob = viewModelScope.launch {
             updateLoggedIn(mid) { it.copy(isLoadingProfile = true, profileError = null) }
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { userRepository.profile(mid) }) {
                 is AppResult.Success -> updateLoggedIn(mid) {
                     it.copy(
@@ -202,7 +203,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     updateLoggedIn(mid) {
                         it.copy(
                             isLoadingProfile = false,
@@ -369,6 +370,7 @@ class ProfileViewModel internal constructor(
             )
         }
         historySyncJob = viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { libraryRepository.syncHistory() }) {
                 is AppResult.Success -> {
                     historyInitialSyncDone = true
@@ -387,7 +389,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     historyInitialSyncDone = true
                     val message = result.error.toUiMessage()
                     val offline = result.error.isOffline()
@@ -476,10 +478,11 @@ class ProfileViewModel internal constructor(
     fun onHistoryDelete(item: HistoryItem) {
         if (activeMid == null) return
         viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { libraryRepository.deleteHistory(item.bvid) }) {
                 is AppResult.Success -> _effects.send(ProfileEffect.Message("已删除"))
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     _effects.send(ProfileEffect.Message(failureText("删除失败", result.error)))
                 }
             }
@@ -503,6 +506,7 @@ class ProfileViewModel internal constructor(
         if (_uiState.value.isClearingHistory) return
         _uiState.update { it.copy(isClearingHistory = true) }
         viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { libraryRepository.clearHistory() }) {
                 is AppResult.Success -> {
                     resetHistoryLimit()
@@ -525,7 +529,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    val handled = handleAuthFailure(result.error)
+                    val handled = handleAuthFailure(result.error, requestEpoch)
                     _uiState.update { state ->
                         state.copy(showClearHistoryDialog = false, isClearingHistory = false)
                     }
@@ -604,6 +608,7 @@ class ProfileViewModel internal constructor(
             )
         }
         foldersSyncJob = viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { libraryRepository.syncFavoriteFolders(mid) }) {
                 is AppResult.Success -> {
                     foldersInitialSyncDone = true
@@ -622,7 +627,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     foldersInitialSyncDone = true
                     val message = result.error.toUiMessage()
                     val offline = result.error.isOffline()
@@ -744,6 +749,7 @@ class ProfileViewModel internal constructor(
             )
         }
         favoriteItemsSyncJob = viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             val result = callResult { libraryRepository.syncFavoriteItems(folder.mediaId) }
             if (_uiState.value.favorites.selectedFolder?.mediaId != folder.mediaId) return@launch
             when (result) {
@@ -762,7 +768,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     favoriteItemsInitialSyncDone = true
                     val message = result.error.toUiMessage()
                     val offline = result.error.isOffline()
@@ -858,6 +864,7 @@ class ProfileViewModel internal constructor(
             state.copy(items = state.items.filterNot { favoriteKey(it) == key })
         }
         viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { libraryRepository.unfavorite(item) }) {
                 is AppResult.Success -> {
                     _effects.send(ProfileEffect.Message("已取消收藏"))
@@ -865,7 +872,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     hiddenFavoriteIndexes.remove(key)
                     restoreFavoriteItem(folder, key, index, item)
                     _effects.send(ProfileEffect.Message(failureText("取消收藏失败", result.error)))
@@ -970,6 +977,7 @@ class ProfileViewModel internal constructor(
             )
         }
         watchLaterSyncJob = viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { libraryRepository.syncWatchLater() }) {
                 is AppResult.Success -> {
                     watchLaterInitialSyncDone = true
@@ -986,7 +994,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     watchLaterInitialSyncDone = true
                     val message = result.error.toUiMessage()
                     val offline = result.error.isOffline()
@@ -1022,6 +1030,7 @@ class ProfileViewModel internal constructor(
             )
         }
         viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { libraryRepository.removeWatchLater(key) }) {
                 is AppResult.Success -> {
                     _effects.send(
@@ -1033,7 +1042,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     hiddenWatchLater.remove(key)
                     restoreWatchLaterItem(item, index)
                     _effects.send(ProfileEffect.Message(failureText("移除失败", result.error)))
@@ -1052,6 +1061,7 @@ class ProfileViewModel internal constructor(
     private fun undoWatchLater(item: WatchLaterItem) {
         if (activeMid == null) return
         viewModelScope.launch {
+            val requestEpoch = authRepository.currentAuthEpoch()
             when (val result = callResult { libraryRepository.addWatchLater(item) }) {
                 is AppResult.Success -> {
                     val index = hiddenWatchLater.remove(item.bvid)
@@ -1059,7 +1069,7 @@ class ProfileViewModel internal constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (handleAuthFailure(result.error)) return@launch
+                    if (handleAuthFailure(result.error, requestEpoch)) return@launch
                     _effects.send(ProfileEffect.Message(failureText("撤销失败", result.error)))
                 }
             }
@@ -1175,12 +1185,12 @@ class ProfileViewModel internal constructor(
         }
     }
 
-    private suspend fun handleAuthFailure(error: AppError): Boolean {
+    private suspend fun handleAuthFailure(error: AppError, expectedEpoch: Long): Boolean {
         val authFailure = (error is AppError.Api && error.kind == ApiErrorKind.Unauthorized) ||
             (error is AppError.Http && error.status == 401)
         if (!authFailure) return false
         return try {
-            authRepository.handleAuthError(error)
+            authRepository.handleAuthError(error, expectedEpoch)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {

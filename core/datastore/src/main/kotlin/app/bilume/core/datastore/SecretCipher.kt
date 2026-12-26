@@ -7,6 +7,7 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,13 +28,15 @@ interface SecretCipher {
  * 输出格式为 `[version:1][ivLength:1][iv][ciphertext+tag]`；每次加密由 Cipher 生成新的随机 IV。
  * 密钥被系统失效（例如设备恢复）时，解密会失败，由上层清空密文并要求重新登录。
  */
-class KeystoreAesGcmCipher(
-    private val keyAlias: String = DEFAULT_KEY_ALIAS,
+class KeystoreAesGcmCipher internal constructor(
+    private val keyAlias: String,
+    private val keyProvider: SecretKeyProvider,
 ) : SecretCipher {
-    @Synchronized
-    override fun encrypt(plaintext: ByteArray): ByteArray {
+    constructor(keyAlias: String = DEFAULT_KEY_ALIAS) : this(keyAlias, AndroidSecretKeyProvider)
+
+    override fun encrypt(plaintext: ByteArray): ByteArray = synchronized(aliasLock()) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, obtainKey())
+        cipher.init(Cipher.ENCRYPT_MODE, obtainKeyLocked())
         cipher.updateAAD(ASSOCIATED_DATA)
         val iv = cipher.iv ?: throw IllegalStateException("AES-GCM cipher did not provide an IV")
         require(iv.isNotEmpty() && iv.size <= MAX_IV_LENGTH) { "Invalid GCM IV length: ${iv.size}" }
@@ -43,11 +46,10 @@ class KeystoreAesGcmCipher(
         output[1] = iv.size.toByte()
         iv.copyInto(output, destinationOffset = HEADER_SIZE)
         ciphertext.copyInto(output, destinationOffset = HEADER_SIZE + iv.size)
-        return output
+        output
     }
 
-    @Synchronized
-    override fun decrypt(ciphertext: ByteArray): ByteArray {
+    override fun decrypt(ciphertext: ByteArray): ByteArray = synchronized(aliasLock()) {
         require(ciphertext.size >= HEADER_SIZE + 2) { "Ciphertext too short" }
         require(ciphertext[0] == FORMAT_VERSION) { "Unsupported ciphertext version: ${ciphertext[0]}" }
         val ivLength = ciphertext[1].toInt() and 0xFF
@@ -55,34 +57,25 @@ class KeystoreAesGcmCipher(
         val iv = ciphertext.copyOfRange(HEADER_SIZE, HEADER_SIZE + ivLength)
         val payload = ciphertext.copyOfRange(HEADER_SIZE + ivLength, ciphertext.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, obtainKey(), GCMParameterSpec(TAG_BITS, iv))
+        cipher.init(Cipher.DECRYPT_MODE, obtainKeyLocked(), GCMParameterSpec(TAG_BITS, iv))
         cipher.updateAAD(ASSOCIATED_DATA)
-        return cipher.doFinal(payload)
+        cipher.doFinal(payload)
     }
 
-    private fun obtainKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+    private fun aliasLock(): Any = aliasLocks.computeIfAbsent(keyAlias) { Any() }
+
+    private fun obtainKeyLocked(): SecretKey {
         val existing = try {
-            keyStore.getKey(keyAlias, null) as? SecretKey
+            keyProvider.get(keyAlias)
         } catch (_: Exception) {
             null
         }
         if (existing != null) return existing
-        if (keyStore.containsAlias(keyAlias)) {
-            keyStore.deleteEntry(keyAlias)
+        if (keyProvider.contains(keyAlias)) {
+            // 持有 alias 进程级锁，删除与重建在并发首启下串行执行。
+            keyProvider.delete(keyAlias)
         }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                keyAlias,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(KEY_SIZE_BITS)
-                .build(),
-        )
-        return generator.generateKey()
+        return keyProvider.generate(keyAlias)
     }
 
     companion object {
@@ -99,6 +92,49 @@ class KeystoreAesGcmCipher(
         private const val HEADER_SIZE = 2
         private const val MAX_IV_LENGTH = 255
         private val ASSOCIATED_DATA = "bilume.datastore.v1".toByteArray(Charsets.UTF_8)
+        private val aliasLocks = ConcurrentHashMap<String, Any>()
+    }
+}
+
+internal interface SecretKeyProvider {
+    fun get(alias: String): SecretKey?
+
+    fun contains(alias: String): Boolean
+
+    fun delete(alias: String)
+
+    fun generate(alias: String): SecretKey
+}
+
+private object AndroidSecretKeyProvider : SecretKeyProvider {
+    override fun get(alias: String): SecretKey? {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return keyStore.getKey(alias, null) as? SecretKey
+    }
+
+    override fun contains(alias: String): Boolean {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return keyStore.containsAlias(alias)
+    }
+
+    override fun delete(alias: String) {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        keyStore.deleteEntry(alias)
+    }
+
+    override fun generate(alias: String): SecretKey {
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
     }
 }
 
@@ -112,6 +148,7 @@ internal class EncryptedBlobStore(
     private val file: File,
     private val cipher: SecretCipher,
     private val deleteFile: (File) -> Boolean = { it.delete() },
+    private val invalidateOnWriteFailure: Boolean = false,
 ) {
     private val lock = Any()
     private val invalidMarker = File(file.parentFile, "${file.name}.invalid")
@@ -135,8 +172,15 @@ internal class EncryptedBlobStore(
 
     fun write(plaintext: ByteArray): Boolean = synchronized(lock) {
         val written = writeBlobLocked(plaintext)
-        if (written && !deactivateMarkerLocked()) return false
-        return written
+        if (!written) {
+            if (invalidateOnWriteFailure) {
+                // 写入失败时旧密文仍可能被新实例读出，立即作废旧内容。
+                clearLocked()
+            }
+            return false
+        }
+        if (!deactivateMarkerLocked()) return false
+        return true
     }
 
     /**
@@ -161,8 +205,40 @@ internal class EncryptedBlobStore(
             deactivateMarkerLocked()
             return false
         }
-        writeInvalidMarkerLocked()
+        if (!writeInvalidMarkerLocked()) {
+            // 删除、tombstone 与标记均失败时，尽量用无效密文覆盖旧文件，避免新实例复活旧内容。
+            overwriteInvalidCiphertextLocked()
+        }
         return false
+    }
+
+    private fun overwriteInvalidCiphertextLocked(): Boolean {
+        val temp = File(file.parentFile, "${file.name}.tmp")
+        return try {
+            val parent = file.parentFile
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs()
+            }
+            FileOutputStream(temp).use { output ->
+                output.write(RAW_TOMBSTONE)
+                output.flush()
+                output.fd.sync()
+            }
+            try {
+                Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Exception) {
+                Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            true
+        } catch (_: Exception) {
+            deleteQuietly(temp)
+            false
+        }
     }
 
     private fun writeBlobLocked(plaintext: ByteArray): Boolean {
@@ -246,6 +322,7 @@ internal class EncryptedBlobStore(
 
     private companion object {
         val TOMBSTONE = byteArrayOf(0)
+        val RAW_TOMBSTONE = byteArrayOf(0, 0)
         const val INVALID_MARKER = "invalid"
         const val LIVE_MARKER = "live"
     }

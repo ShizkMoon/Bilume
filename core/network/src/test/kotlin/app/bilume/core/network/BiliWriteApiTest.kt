@@ -6,12 +6,17 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.common.DefaultDispatcherProvider
 import app.bilume.core.model.Comment
 import app.bilume.core.model.CommentKind
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import java.io.Closeable
 import java.net.URLDecoder
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,6 +35,10 @@ class BiliWriteApiTest {
         private val client: ApiClient
         val api: KtorBiliWriteApi
         var nowSeconds: Long = 1_702_204_169L
+
+        fun advanceEpoch() {
+            jar.authGuard.advance()
+        }
 
         init {
             server.start()
@@ -51,7 +60,7 @@ class BiliWriteApiTest {
                 cookieJar = jar,
                 dispatcherProvider = DefaultDispatcherProvider(),
                 baseUrl = server.url("/").toString().trimEnd('/'),
-                onAuthRequired = { authErrors += it },
+                onAuthRequired = { error, _ -> authErrors += error },
                 clockSeconds = { nowSeconds },
             )
         }
@@ -403,6 +412,33 @@ class BiliWriteApiTest {
         assertEquals(-101, error.code)
         assertEquals(ApiErrorKind.Unauthorized, error.kind)
         assertEquals(1, h.authErrors.size)
+    }
+
+    @Test
+    fun `stale unauthorized response after epoch advance does not notify`() = withApi { h ->
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"code":-101,"message":"账号未登录"}""")
+            }
+        }
+
+        val job = coroutineScope {
+            val request = async(start = CoroutineStart.UNDISPATCHED) { h.api.coin(aid = 1L, count = 1) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            h.advanceEpoch()
+            release.countDown()
+            request.await()
+        }
+
+        val error = assertIs<AppError.Api>(assertIs<AppResult.Failure>(job).error)
+        assertEquals(-101, error.code)
+        assertTrue(h.authErrors.isEmpty(), "stale callback should be suppressed: ${h.authErrors}")
     }
 
     @Test

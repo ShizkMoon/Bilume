@@ -237,18 +237,29 @@ class EncryptedWbiKeyStore(
     cipher: SecretCipher,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val maxAgeMs: Long = ProtocolConfig.WBI_KEY_TTL_MS,
+    private val writeRetryMs: Long = DEFAULT_WRITE_RETRY_MS,
+    scheduler: ScheduledExecutorService? = null,
+    deleteFile: (File) -> Boolean = { it.delete() },
 ) : WbiKeyStore {
-    private val blobStore = EncryptedBlobStore(file, cipher)
+    private val blobStore = EncryptedBlobStore(
+        file = file,
+        cipher = cipher,
+        deleteFile = deleteFile,
+        invalidateOnWriteFailure = true,
+    )
+    private val scheduler = scheduler ?: sharedConfidentialScheduler
     private val lock = Any()
     private var loaded = false
     private var cache: WbiKeys? = null
+    private var dirty = false
+    private var scheduled = false
 
     override fun get(): WbiKeys? = synchronized(lock) {
-        ensureLoaded()
+        ensureLoadedLocked()
         val keys = cache ?: return null
         if (!keys.isFresh(nowMs(), maxAgeMs)) {
             cache = null
-            blobStore.clear()
+            persistOrScheduleLocked()
             return null
         }
         return keys
@@ -258,7 +269,7 @@ class EncryptedWbiKeyStore(
         synchronized(lock) {
             loaded = true
             cache = keys
-            blobStore.write(WbiKeysCodec.encode(keys).toByteArray(Charsets.UTF_8))
+            persistOrScheduleLocked()
         }
     }
 
@@ -266,18 +277,59 @@ class EncryptedWbiKeyStore(
         synchronized(lock) {
             loaded = true
             cache = null
-            blobStore.clear()
+            persistOrScheduleLocked()
         }
     }
 
-    private fun ensureLoaded() {
+    fun flush() {
+        synchronized(lock) {
+            if (!dirty) return
+            persistOrScheduleLocked()
+        }
+    }
+
+    private fun persistOrScheduleLocked(): Boolean {
+        val persisted = cache?.let { keys ->
+            blobStore.write(WbiKeysCodec.encode(keys).toByteArray(Charsets.UTF_8))
+        } ?: blobStore.clear()
+        dirty = !persisted
+        if (!persisted) scheduleLocked()
+        return persisted
+    }
+
+    private fun scheduleLocked() {
+        if (scheduled) return
+        scheduled = true
+        try {
+            scheduler.schedule(::runScheduledRetry, writeRetryMs, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            scheduled = false
+        }
+    }
+
+    private fun runScheduledRetry() {
+        synchronized(lock) {
+            scheduled = false
+            if (!loaded || !dirty) return
+            persistOrScheduleLocked()
+        }
+    }
+
+    private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true
-        val bytes = blobStore.read() ?: return
+        val bytes = blobStore.read()
+        if (bytes == null) {
+            if (blobStore.hasResidue()) {
+                dirty = true
+                scheduleLocked()
+            }
+            return
+        }
         val decoded = WbiKeysCodec.decode(bytes.toString(Charsets.UTF_8))
         if (decoded == null) {
-            blobStore.clear()
             cache = null
+            persistOrScheduleLocked()
         } else {
             cache = decoded
         }
@@ -306,22 +358,33 @@ class EncryptedWbiKeyStore(
 class EncryptedSessionStore(
     file: File,
     cipher: SecretCipher,
+    private val writeRetryMs: Long = DEFAULT_WRITE_RETRY_MS,
+    scheduler: ScheduledExecutorService? = null,
+    deleteFile: (File) -> Boolean = { it.delete() },
 ) : SessionStore {
-    private val blobStore = EncryptedBlobStore(file, cipher)
+    private val blobStore = EncryptedBlobStore(
+        file = file,
+        cipher = cipher,
+        deleteFile = deleteFile,
+        invalidateOnWriteFailure = true,
+    )
+    private val scheduler = scheduler ?: sharedConfidentialScheduler
     private val lock = Any()
     private var loaded = false
     private var cache: SessionData? = null
+    private var dirty = false
+    private var scheduled = false
 
     override fun load(): SessionData? = synchronized(lock) {
-        ensureLoaded()
-        cache
+        ensureLoadedLocked()
+        return cache
     }
 
     override fun save(session: SessionData) {
         synchronized(lock) {
             loaded = true
             cache = session
-            blobStore.write(SessionDataCodec.encode(session).toByteArray(Charsets.UTF_8))
+            persistOrScheduleLocked()
         }
     }
 
@@ -329,18 +392,59 @@ class EncryptedSessionStore(
         synchronized(lock) {
             loaded = true
             cache = null
-            blobStore.clear()
+            persistOrScheduleLocked()
         }
     }
 
-    private fun ensureLoaded() {
+    fun flush() {
+        synchronized(lock) {
+            if (!dirty) return
+            persistOrScheduleLocked()
+        }
+    }
+
+    private fun persistOrScheduleLocked(): Boolean {
+        val persisted = cache?.let { session ->
+            blobStore.write(SessionDataCodec.encode(session).toByteArray(Charsets.UTF_8))
+        } ?: blobStore.clear()
+        dirty = !persisted
+        if (!persisted) scheduleLocked()
+        return persisted
+    }
+
+    private fun scheduleLocked() {
+        if (scheduled) return
+        scheduled = true
+        try {
+            scheduler.schedule(::runScheduledRetry, writeRetryMs, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            scheduled = false
+        }
+    }
+
+    private fun runScheduledRetry() {
+        synchronized(lock) {
+            scheduled = false
+            if (!loaded || !dirty) return
+            persistOrScheduleLocked()
+        }
+    }
+
+    private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true
-        val bytes = blobStore.read() ?: return
+        val bytes = blobStore.read()
+        if (bytes == null) {
+            if (blobStore.hasResidue()) {
+                dirty = true
+                scheduleLocked()
+            }
+            return
+        }
         val decoded = SessionDataCodec.decode(bytes.toString(Charsets.UTF_8))
         if (decoded == null) {
-            blobStore.clear()
             cache = null
+            persistOrScheduleLocked()
         } else {
             cache = decoded
         }
@@ -357,6 +461,14 @@ class EncryptedSessionStore(
             return EncryptedSessionStore(file, cipher)
         }
     }
+}
+
+private const val DEFAULT_WRITE_RETRY_MS: Long = 100L
+
+private val sharedConfidentialScheduler: ScheduledExecutorService by lazy {
+    ScheduledThreadPoolExecutor(1) { runnable ->
+        Thread(runnable, "bilume-confidential-writer").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
 }
 
 internal object CookieSnapshotCodec {

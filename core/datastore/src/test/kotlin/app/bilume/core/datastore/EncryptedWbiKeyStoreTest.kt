@@ -130,4 +130,24 @@ class EncryptedWbiKeyStoreTest {
         assertEquals(keys, store.get())
         assertNull(EncryptedWbiKeyStore(file, FakeSecretCipher(), nowMs = { 1_000_000L }).get())
     }
+
+    @Test
+    fun `save failure after persisted keys invalidates old keys for new instances`() {
+        val file = newFile()
+        EncryptedWbiKeyStore(file, FakeSecretCipher(), nowMs = { 1_000_000L }).save(keys)
+        val updated = keys.copy(imgKey = "new-img", subKey = "new-sub")
+        val store = EncryptedWbiKeyStore(
+            file = file,
+            cipher = FakeSecretCipher().apply { failEncrypt = true },
+            nowMs = { 1_000_000L },
+            writeRetryMs = 60_000L,
+        )
+
+        store.save(updated)
+
+        assertEquals(updated, store.get())
+        assertNull(
+            EncryptedWbiKeyStore(file, FakeSecretCipher(), nowMs = { 1_000_000L }, writeRetryMs = 60_000L).get(),
+        )
+    }
 }

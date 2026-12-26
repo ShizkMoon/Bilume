@@ -390,15 +390,17 @@ class DefaultAuthRepositorySessionTest {
         harness.repository.restore()
 
         val mediaError = AppError.Media(-101, MediaErrorKind.LoginRequired)
-        assertTrue(!harness.repository.handleAuthError(mediaError))
+        val epoch = harness.repository.currentAuthEpoch()
+        assertTrue(!harness.repository.handleAuthError(mediaError, epoch))
         assertEquals(AuthState.LoggedIn(1001L, "测试用户", "https://i0.hdslb.com/face.png"), harness.repository.authState.value)
         assertTrue(harness.cookieStore.cookies.isNotEmpty())
 
-        assertTrue(!harness.repository.handleAuthError(AppError.NetworkUnavailable))
+        assertTrue(!harness.repository.handleAuthError(AppError.NetworkUnavailable, epoch))
         assertEquals(AuthState.LoggedIn(1001L, "测试用户", "https://i0.hdslb.com/face.png"), harness.repository.authState.value)
 
         val handled = harness.repository.handleAuthError(
             AppError.Api(-111, "csrf 校验失败", ApiErrorKind.Unauthorized),
+            epoch,
         )
 
         assertTrue(handled)

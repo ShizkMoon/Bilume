@@ -19,6 +19,8 @@ import app.bilume.core.datastore.DataStoreSettingsRepository
 import app.bilume.core.datastore.EncryptedCookieStore
 import app.bilume.core.datastore.EncryptedSessionStore
 import app.bilume.core.datastore.EncryptedWbiKeyStore
+import app.bilume.core.datastore.KeystoreAesGcmCipher
+import app.bilume.core.datastore.SecretCipher
 import app.bilume.core.datastore.SessionManager
 import app.bilume.core.datastore.SettingsRepository
 import app.bilume.core.network.BiliNetwork
@@ -117,16 +119,23 @@ class AppContainer(context: Context) {
         DataStoreSettingsRepository.create(appContext)
     }
 
-    private val cookieStore: EncryptedCookieStore by lazy { EncryptedCookieStore.create(appContext) }
-    private val wbiKeyStore: EncryptedWbiKeyStore by lazy { EncryptedWbiKeyStore.create(appContext) }
-    private val sessionStore: EncryptedSessionStore by lazy { EncryptedSessionStore.create(appContext) }
+    private val secretCipher: SecretCipher by lazy { KeystoreAesGcmCipher() }
+    private val cookieStore: EncryptedCookieStore by lazy {
+        EncryptedCookieStore.create(appContext, secretCipher)
+    }
+    private val wbiKeyStore: EncryptedWbiKeyStore by lazy {
+        EncryptedWbiKeyStore.create(appContext, secretCipher)
+    }
+    private val sessionStore: EncryptedSessionStore by lazy {
+        EncryptedSessionStore.create(appContext, secretCipher)
+    }
     private val sessionManager: SessionManager by lazy { SessionManager(sessionStore, cookieStore) }
 
     private val networkDelegate = lazy {
         BiliNetwork.create(
             cookieStore = cookieStore,
             wbiKeyStore = wbiKeyStore,
-            onAuthRequired = { error -> handleAuthRequired(error) },
+            onAuthRequired = { error, epoch -> handleAuthRequired(error, epoch) },
         )
     }
     val network: BiliNetwork by networkDelegate
@@ -426,12 +435,15 @@ class AppContainer(context: Context) {
         }
     }
 
-    private fun handleAuthRequired(error: AppError) {
+    private fun handleAuthRequired(error: AppError, expectedEpoch: Long) {
         applicationScope.launch {
             authErrorMutex.withLock {
-                if (authRepository.authState.value is AuthState.LoggedIn) {
+                val state = authRepository.authState.value
+                if (state is AuthState.LoggedIn || state is AuthState.Refreshing) {
                     try {
-                        authRepository.handleAuthError(error)
+                        if (authRepository.handleAuthError(error, expectedEpoch)) {
+                            // Auth-state observation performs the user-data cleanup.
+                        }
                     } catch (cancellation: CancellationException) {
                         throw cancellation
                     } catch (_: Throwable) {

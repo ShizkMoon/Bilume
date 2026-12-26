@@ -73,7 +73,7 @@ class BiliNetwork private constructor(
             sleeper: suspend (Long) -> Unit = { delay(it) },
             clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
             clockMillis: () -> Long = { System.currentTimeMillis() },
-            onAuthRequired: (AppError) -> Unit = {},
+            onAuthRequired: (AppError, Long) -> Unit = { _, _ -> },
             shortLinkClient: OkHttpClient? = null,
             networkResources: NetworkResources? = null,
             dns: Dns? = null,

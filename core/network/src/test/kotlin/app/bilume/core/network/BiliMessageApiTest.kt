@@ -69,7 +69,7 @@ class BiliMessageApiTest {
             dispatcherProvider = DefaultDispatcherProvider(),
             clockSeconds = { nowSec },
             clockMillis = { nowSec * 1000L },
-            onAuthRequired = { authErrors += it },
+            onAuthRequired = { error, _ -> authErrors += error },
         )
         return Harness(api, apiClient, requests, authErrors)
     }

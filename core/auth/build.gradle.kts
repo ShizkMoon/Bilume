@@ -9,4 +9,5 @@ dependencies {
     api(project(":core:datastore"))
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.okhttp)
+    testImplementation(libs.ktor.client.mock)
 }

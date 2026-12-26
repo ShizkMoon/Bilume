@@ -71,7 +71,7 @@ class KtorBiliWriteApi(
     private val cookieJar: BiliCookieJar,
     private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     private val baseUrl: String = ProtocolConfig.API_BASE,
-    private val onAuthRequired: (AppError) -> Unit = {},
+    private val onAuthRequired: (AppError, Long) -> Unit = { _, _ -> },
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
 ) : BiliWriteApi {
     private val folderCacheLock = Mutex()
@@ -101,7 +101,10 @@ class KtorBiliWriteApi(
     )
 
     override suspend fun favorite(aid: Long, favorite: Boolean, folderId: Long?): AppResult<Unit> {
-        if (folderId == null && csrfToken() == null) return failureFromAuth(csrfMissingMessage())
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        if (folderId == null && csrfToken() == null) {
+            return failureFromAuth(csrfMissingMessage(), requestEpoch)
+        }
         val targetFolder = folderId ?: when (val resolved = resolveDefaultFolderId()) {
             is AppResult.Failure -> return resolved
             is AppResult.Success -> resolved.value
@@ -192,22 +195,25 @@ class KtorBiliWriteApi(
     )
 
     override suspend fun likeDynamic(dynamicId: String, liked: Boolean): AppResult<Unit> {
-        val csrf = csrfToken() ?: return failureFromAuth(csrfMissingMessage())
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        val csrf = csrfToken() ?: return failureFromAuth(csrfMissingMessage(), requestEpoch)
         val path = ProtocolConfig.Paths.DYNAMIC_LIKE
         val body = buildJsonObject {
             put("dyn_id_str", JsonPrimitive(dynamicId))
             put("up", JsonPrimitive(if (liked) 1 else 2))
             put("spmid", JsonPrimitive("333.1365.0.0"))
         }.toString()
-        val transport = apiClient.postJson(
-            url = baseUrl + path,
-            body = body,
-            query = listOf("csrf" to csrf),
-            headers = mapOf(
-                "Origin" to "https://t.bilibili.com",
-                "Referer" to "https://t.bilibili.com/",
-            ),
-        )
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            apiClient.postJson(
+                url = baseUrl + path,
+                body = body,
+                query = listOf("csrf" to csrf),
+                headers = mapOf(
+                    "Origin" to "https://t.bilibili.com",
+                    "Referer" to "https://t.bilibili.com/",
+                ),
+            )
+        }
         val response = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> transport.value
@@ -217,7 +223,7 @@ class KtorBiliWriteApi(
             is AppResult.Failure -> return parsed
             is AppResult.Success -> parsed.value
         }
-        if (envelope.code != 0) return failure(envelope)
+        if (envelope.code != 0) return failure(envelope, requestEpoch)
         return AppResult.Success(Unit)
     }
 
@@ -249,11 +255,14 @@ class KtorBiliWriteApi(
         form: List<Pair<String, String>>,
         transform: (JsonObject?) -> T,
     ): AppResult<T> {
-        val csrf = csrfToken() ?: return failureFromAuth(csrfMissingMessage())
-        val transport = apiClient.postForm(
-            url = baseUrl + path,
-            form = form + ("csrf" to csrf),
-        )
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        val csrf = csrfToken() ?: return failureFromAuth(csrfMissingMessage(), requestEpoch)
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            apiClient.postForm(
+                url = baseUrl + path,
+                form = form + ("csrf" to csrf),
+            )
+        }
         val response = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> transport.value
@@ -263,13 +272,14 @@ class KtorBiliWriteApi(
             is AppResult.Failure -> return parsed
             is AppResult.Success -> parsed.value
         }
-        if (envelope.code != 0) return failure(envelope)
+        if (envelope.code != 0) return failure(envelope, requestEpoch)
         return parsePayload(path, envelope.payloadObject, transform)
     }
 
     private suspend fun resolveDefaultFolderId(): AppResult<Long?> {
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
         val mid = cookieJar.cookieValue("DedeUserID")?.takeIf { it.isNotBlank() }
-            ?: return failureFromAuth("未登录：缺少 DedeUserID")
+            ?: return failureFromAuth("未登录：缺少 DedeUserID", requestEpoch)
         val now = clockSeconds()
         defaultFolderCache?.takeIf { it.mid == mid && now < it.expiresAtSec }?.let { cached ->
             return AppResult.Success(cached.folderId)
@@ -297,10 +307,13 @@ class KtorBiliWriteApi(
     }
 
     private suspend fun fetchDefaultFolderId(mid: String): AppResult<Long?> {
-        val transport = apiClient.get(
-            url = baseUrl + ProtocolConfig.Paths.FAV_FOLDERS,
-            params = listOf("up_mid" to mid),
-        )
+        val requestEpoch = cookieJar.authGuard.sendingEpoch()
+        val transport = withContext(cookieJar.authGuard.epochContext(requestEpoch)) {
+            apiClient.get(
+                url = baseUrl + ProtocolConfig.Paths.FAV_FOLDERS,
+                params = listOf("up_mid" to mid),
+            )
+        }
         val response = when (transport) {
             is AppResult.Failure -> return transport
             is AppResult.Success -> transport.value
@@ -310,7 +323,7 @@ class KtorBiliWriteApi(
             is AppResult.Failure -> return parsed
             is AppResult.Success -> parsed.value
         }
-        if (envelope.code != 0) return failure(envelope)
+        if (envelope.code != 0) return failure(envelope, requestEpoch)
         val folders = envelope.payloadObject?.objects("list").orEmpty()
         val preferred = folders.firstOrNull { folder ->
             val attr = folder.longOrNull("attr") ?: folder.longOrNull("attribute") ?: 0L
@@ -345,17 +358,23 @@ class KtorBiliWriteApi(
         }
     }
 
-    private fun failure(envelope: BiliEnvelope): AppResult.Failure {
+    private fun failure(envelope: BiliEnvelope, requestEpoch: Long): AppResult.Failure {
         val error = BiliErrorMapper.map(envelope.code, envelope.message)
             ?: AppError.Api(envelope.code, envelope.message, ApiErrorKind.Unknown)
-        if (error.requiresAuthCallback()) onAuthRequired(error)
+        notifyAuthRequired(error, requestEpoch)
         return AppResult.Failure(error)
     }
 
-    private fun failureFromAuth(message: String): AppResult.Failure {
+    private fun failureFromAuth(message: String, requestEpoch: Long): AppResult.Failure {
         val error = AppError.Api(ProtocolConfig.CODE_NOT_LOGGED_IN, message, ApiErrorKind.Unauthorized)
-        onAuthRequired(error)
+        notifyAuthRequired(error, requestEpoch)
         return AppResult.Failure(error)
+    }
+
+    private fun notifyAuthRequired(error: AppError, requestEpoch: Long) {
+        if (error.requiresAuthCallback() && cookieJar.authGuard.currentEpoch() == requestEpoch) {
+            onAuthRequired(error, requestEpoch)
+        }
     }
 
     private fun AppError.requiresAuthCallback(): Boolean = when (this) {

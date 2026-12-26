@@ -9,6 +9,8 @@ import app.bilume.core.network.CaptchaInfo
 import app.bilume.core.network.CookieStore
 import app.bilume.core.network.StoredCookie
 import app.bilume.core.network.ProtocolConfig
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 
 internal class FakeSessionStore(
     var stored: SessionData? = null,
@@ -38,11 +40,17 @@ internal class FakeCookieStore(
         private set
     var writeCount: Int = 0
         private set
+    val readThreads: MutableList<String> = mutableListOf()
+    val writeThreads: MutableList<String> = mutableListOf()
 
-    override fun readAll(): List<StoredCookie> = cookies
+    override fun readAll(): List<StoredCookie> {
+        synchronized(readThreads) { readThreads += Thread.currentThread().name }
+        return cookies
+    }
 
     override fun writeAll(cookies: List<StoredCookie>) {
         writeCount++
+        synchronized(writeThreads) { writeThreads += Thread.currentThread().name }
         this.cookies = cookies.toList()
     }
 }
@@ -88,10 +96,11 @@ internal class AuthHarness(
     session: SessionData? = null,
     cookies: List<StoredCookie> = listOf(sessionCookie()),
     solverResult: GeetestSolveResult = GeetestSolveResult.Unsupported(),
+    val cookieStore: FakeCookieStore = FakeCookieStore(cookies),
+    ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
 ) {
     val api = FakeBiliApi()
     val sessionStore = FakeSessionStore(session)
-    val cookieStore = FakeCookieStore(cookies)
     val cookieGuard = AuthCookieGuard()
     val cookieJar = BiliCookieJar(cookieStore, authGuard = cookieGuard)
     val sessionManager = SessionManager(sessionStore, cookieStore)
@@ -102,6 +111,7 @@ internal class AuthHarness(
         cookieStore = cookieStore,
         geetestSolver = solver,
         cookieGuard = cookieGuard,
+        ioDispatcher = ioDispatcher,
     )
 }
 

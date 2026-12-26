@@ -87,7 +87,7 @@ class CommentRepositoryMockEngineTest {
                 cookieJar = jar,
                 dispatcherProvider = dispatchers,
                 baseUrl = "https://api.bili.invalid",
-                onAuthRequired = {},
+                onAuthRequired = { _, _ -> },
                 clockSeconds = { 1_702_204_169L },
             )
             repository = CommentRepository(

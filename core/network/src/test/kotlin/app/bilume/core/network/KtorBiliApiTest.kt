@@ -70,7 +70,7 @@ class KtorBiliApiTest {
     private fun harness(
         initialKeys: WbiKeys? = null,
         initialCookies: List<StoredCookie> = emptyList(),
-        onAuthRequired: (AppError) -> Unit = {},
+        onAuthRequired: (AppError, Long) -> Unit = { _, _ -> },
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ): Harness {
         val store = InMemoryCookieStore(initialCookies)
@@ -291,7 +291,7 @@ class KtorBiliApiTest {
     @Test
     fun `account -101 and -111 notify onAuthRequired once with the mapped error`() = runTest {
         val notified = mutableListOf<AppError>()
-        val h = harness(onAuthRequired = { notified += it }) { request ->
+        val h = harness(onAuthRequired = { error, _ -> notified += error }) { request ->
             when (request.url.encodedPath) {
                 ProtocolConfig.Paths.POPULAR -> json("""{"code":-101,"message":"账号未登录"}""")
                 ProtocolConfig.Paths.VIDEO_VIEW -> json("""{"code":-111,"message":"csrf 校验失败"}""")
@@ -308,9 +308,133 @@ class KtorBiliApiTest {
     }
 
     @Test
+    fun `auth callback carries request epoch and stale -101 after epoch advance is ignored`() = runTest {
+        val notified = mutableListOf<Pair<AppError, Long>>()
+        val h = harness(onAuthRequired = { error, epoch -> notified += error to epoch }) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.POPULAR -> json("""{"code":-101,"message":"账号未登录"}""")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val requestEpoch = h.jar.authGuard.currentEpoch()
+        assertIs<AppResult.Failure>(h.api.popular(1))
+        assertEquals(1, notified.size)
+        assertEquals(AppError.Api(-101, "账号未登录", ApiErrorKind.Unauthorized), notified.single().first)
+        assertEquals(requestEpoch, notified.single().second)
+
+        notified.clear()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val stale = harness(onAuthRequired = { error, epoch -> notified += error to epoch }) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.POPULAR -> {
+                    started.complete(Unit)
+                    release.await()
+                    json("""{"code":-101,"message":"账号未登录"}""")
+                }
+
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val job = async { stale.api.popular(1) }
+        started.await()
+        stale.jar.authGuard.advance()
+        release.complete(Unit)
+        assertIs<AppResult.Failure>(job.await())
+        assertTrue(notified.isEmpty(), "stale callback should be suppressed: $notified")
+        stale.close()
+        h.close()
+    }
+
+    @Test
+    fun `cookie refresh stops before confirm when epoch advances after refresh step`() = runTest {
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        lateinit var h: Harness
+        h = harness(
+            initialCookies = listOf(
+                StoredCookie(name = "bili_jct", value = "csrf-fixture", domain = "bilibili.com"),
+                StoredCookie(name = "refresh_csrf", value = "rcsrf-cookie", domain = "bilibili.com"),
+            ),
+        ) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.COOKIE_INFO -> json(
+                    """{"code":0,"data":{"refresh":true,"timestamp":1700001111,"refresh_csrf":"rcsrf","refresh_token":"rtoken"}}""",
+                )
+
+                ProtocolConfig.Paths.COOKIE_REFRESH -> {
+                    refreshStarted.complete(Unit)
+                    releaseRefresh.await()
+                    json(
+                        """{"code":0,"data":{"refresh":true,"timestamp":1700002222,"refresh_csrf":"rcsrf2","refresh_token":"rtoken2"}}""",
+                    )
+                }
+
+                ProtocolConfig.Paths.COOKIE_CONFIRM -> error("confirm must not be called after epoch change")
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val job = async { h.api.cookieRefresh() }
+        refreshStarted.await()
+        h.jar.authGuard.advance()
+        releaseRefresh.complete(Unit)
+
+        val result = job.await()
+        assertIs<AppResult.Failure>(result)
+        assertEquals(AppError.LoginRequired, result.error)
+        assertEquals(
+            listOf(ProtocolConfig.Paths.COOKIE_INFO, ProtocolConfig.Paths.COOKIE_REFRESH),
+            h.requests.map { it.url.encodedPath },
+        )
+        h.close()
+    }
+
+    @Test
+    fun `cookie refresh in new epoch does not join stale refresh flight`() = runTest {
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        var infoCalls = 0
+        val h = harness(
+            initialCookies = listOf(
+                StoredCookie(name = "bili_jct", value = "csrf-fixture", domain = "bilibili.com"),
+            ),
+        ) { request ->
+            when (request.url.encodedPath) {
+                ProtocolConfig.Paths.COOKIE_INFO -> {
+                    infoCalls++
+                    if (infoCalls == 1) {
+                        firstStarted.complete(Unit)
+                        releaseFirst.await()
+                        json("""{"code":0,"data":{"refresh":true,"timestamp":1700001111,"refresh_csrf":"rcsrf","refresh_token":"rtoken"}}""")
+                    } else {
+                        json("""{"code":0,"data":{"refresh":false}}""")
+                    }
+                }
+
+                ProtocolConfig.Paths.COOKIE_REFRESH,
+                ProtocolConfig.Paths.COOKIE_CONFIRM -> error("stale refresh must not continue")
+
+                else -> error("unexpected path: ${request.url.encodedPath}")
+            }
+        }
+        val stale = async { h.api.cookieRefresh() }
+        firstStarted.await()
+        h.jar.authGuard.advance()
+
+        val fresh = assertIs<AppResult.Success<CookieRefreshResult>>(h.api.cookieRefresh())
+        assertEquals(false, fresh.value.refreshed)
+        assertEquals(2, infoCalls)
+
+        releaseFirst.complete(Unit)
+        val staleResult = assertIs<AppResult.Failure>(stale.await())
+        assertEquals(AppError.LoginRequired, staleResult.error)
+        h.close()
+    }
+
+    @Test
     fun `playUrl -101 notifies onAuthRequired with media login required`() = runTest {
         val notified = mutableListOf<AppError>()
-        val h = harness(initialKeys = keys, onAuthRequired = { notified += it }) {
+        val h = harness(initialKeys = keys, onAuthRequired = { error, _ -> notified += error }) {
             json("""{"code":-101,"message":"账号未登录"}""")
         }
         val failure = assertIs<AppResult.Failure>(h.api.playUrl("BV1TEST000001", 10001001L, 80))
@@ -323,7 +447,7 @@ class KtorBiliApiTest {
     @Test
     fun `non auth failures and successful nav do not notify onAuthRequired`() = runTest {
         val notified = mutableListOf<AppError>()
-        val h = harness(onAuthRequired = { notified += it }) { request ->
+        val h = harness(onAuthRequired = { error, _ -> notified += error }) { request ->
             when (request.url.encodedPath) {
                 ProtocolConfig.Paths.NAV -> jsonFixture("nav_login.json")
                 ProtocolConfig.Paths.POPULAR -> json("""{"code":-352,"message":"风控校验失败"}""")
@@ -343,7 +467,7 @@ class KtorBiliApiTest {
     fun `wbi retry notifies onAuthRequired only for the final auth failure`() = runTest {
         val notified = mutableListOf<AppError>()
         var feedCalls = 0
-        val h = harness(initialKeys = keys, onAuthRequired = { notified += it }) { request ->
+        val h = harness(initialKeys = keys, onAuthRequired = { error, _ -> notified += error }) { request ->
             when (request.url.encodedPath) {
                 ProtocolConfig.Paths.NAV -> jsonFixture("nav_login.json")
                 ProtocolConfig.Paths.FEED_RECOMMEND -> {
@@ -859,7 +983,7 @@ class KtorBiliApiTest {
     @Test
     fun `video related maps business errors and tolerates missing or empty data`() = runTest {
         val authErrors = mutableListOf<AppError>()
-        val h = harness(onAuthRequired = { authErrors += it }) { request ->
+        val h = harness(onAuthRequired = { error, _ -> authErrors += error }) { request ->
             when (request.url.parameters["bvid"]) {
                 "BV1ERR" -> json("""{"code":-404,"message":"啥都木有"}""")
                 "BV1MISSING" -> json("""{"code":0,"message":"OK"}""")

@@ -77,8 +77,10 @@ internal class FakeBiliApi : BiliApi {
     var genWebTicketResult: AppResult<BiliTicketResult> = notConfigured("genWebTicket")
     var cookieRefreshHandler: suspend () -> AppResult<CookieRefreshResult> = { notConfigured("cookieRefresh") }
     var qrGenerateResult: AppResult<QrGenerate> = notConfigured("qrGenerate")
+    var qrGenerateHandler: (suspend () -> AppResult<QrGenerate>)? = null
     var qrPollHandler: suspend (String) -> AppResult<QrPoll> = { notConfigured("qrPoll") }
     var tvQrGenerateResult: AppResult<QrGenerate> = notConfigured("tvQrGenerate")
+    var tvQrGenerateHandler: (suspend () -> AppResult<QrGenerate>)? = null
     var tvQrPollHandler: suspend (String) -> AppResult<QrPoll> = { notConfigured("tvQrPoll") }
     var captchaResult: AppResult<CaptchaInfo> = notConfigured("captcha")
     var geetestClientConfigResult: AppResult<GeetestClientConfig> = notConfigured("geetestClientConfig")
@@ -137,14 +139,16 @@ internal class FakeBiliApi : BiliApi {
         return cookieRefreshHandler()
     }
 
-    override suspend fun qrGenerate(): AppResult<QrGenerate> = qrGenerateResult
+    override suspend fun qrGenerate(): AppResult<QrGenerate> =
+        qrGenerateHandler?.invoke() ?: qrGenerateResult
 
     override suspend fun qrPoll(key: String): AppResult<QrPoll> {
         qrPollKeys += key
         return qrPollHandler(key)
     }
 
-    override suspend fun tvQrGenerate(): AppResult<QrGenerate> = tvQrGenerateResult
+    override suspend fun tvQrGenerate(): AppResult<QrGenerate> =
+        tvQrGenerateHandler?.invoke() ?: tvQrGenerateResult
 
     override suspend fun tvQrPoll(authCode: String): AppResult<QrPoll> {
         tvQrPollCodes += authCode

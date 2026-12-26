@@ -104,7 +104,7 @@ class BiliNetworkTest {
         }
         val network = BiliNetwork.create(
             engine = engine,
-            onAuthRequired = { notified += it },
+            onAuthRequired = { error, _ -> notified += error },
         )
         try {
             val failure = assertIs<AppResult.Failure>(network.api.popular(1))

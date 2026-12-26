@@ -48,11 +48,14 @@ interface AuthRepository {
     /** 清除 Cookie、会话快照与内存态，转为 Guest（AUTH-02）。 */
     suspend fun logout()
 
+    /** 当前认证 epoch；请求发起时捕获，供 [handleAuthError] 拒绝陈旧回调。 */
+    fun currentAuthEpoch(): Long = 0L
+
     /**
-     * 收到任意接口 [error] 时调用：-101/-111 清除会话并转 Guest 并返回 true；
-     * playurl 的 Media(LoginRequired) 与其他错误返回 false，不影响全局登录态（AUTH-03）。
+     * 收到任意接口 [error] 时调用：仅当当前 epoch 仍等于 [expectedEpoch] 时清除会话并转 Guest；
+     * -101/-111 清除并返回 true，陈旧回调与其他错误返回 false。
      */
-    suspend fun handleAuthError(error: AppError): Boolean
+    suspend fun handleAuthError(error: AppError, expectedEpoch: Long): Boolean
 
     // ---- 扫码登录（AUTH-01） ----
 
