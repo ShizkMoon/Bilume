@@ -85,9 +85,10 @@ sealed interface BilumeState {
  * Full-area state page for loading, empty, error, and offline states.
  *
  * Layout follows the Bilume guidance: a 40dp icon inside an 80dp expressive shape container,
- * title, one actionable sentence, and an optional retry button. Error and offline content are
- * announced as an assertive live region so screen readers report failures immediately. Callers
- * pass localised copy; the default retry label is "重试".
+ * title, one actionable sentence, and an optional retry button. Loading content is announced
+ * politely through a live region so screen readers report the state without interrupting.
+ * Error and offline content are announced as an assertive live region so screen readers report
+ * failures immediately. Callers pass localised copy; the default retry label is "重试".
  *
  * @param state which state to show.
  * @param modifier layout modifier; defaults to filling the available space.
@@ -95,6 +96,8 @@ sealed interface BilumeState {
  * for [BilumeState.Error] with `canRetry = true`, and for [BilumeState.Offline] with
  * `canRetry = true`.
  * @param retryLabel label of the retry button; defaults to "重试".
+ * @param loadingContentDescription screen-reader label for [BilumeState.Loading]; defaults to
+ * "正在加载".
  */
 @Composable
 fun BilumeStateMessage(
@@ -102,6 +105,7 @@ fun BilumeStateMessage(
     modifier: Modifier = Modifier,
     onRetry: (() -> Unit)? = null,
     retryLabel: String = "重试",
+    loadingContentDescription: String = "正在加载",
 ) {
     when (state) {
         BilumeState.Loading -> Box(
@@ -110,7 +114,10 @@ fun BilumeStateMessage(
                 .padding(horizontal = 24.dp, vertical = 32.dp),
             contentAlignment = Alignment.Center,
         ) {
-            BilumeLoading()
+            BilumeLoading(
+                contentDescription = loadingContentDescription,
+                liveRegion = LiveRegionMode.Polite,
+            )
         }
 
         is BilumeState.Empty -> BilumeStateMessage(
