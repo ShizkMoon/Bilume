@@ -3,6 +3,8 @@ package app.bilume.feature.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -459,11 +461,18 @@ internal fun SettingsSelectableChip(
     role: Role = Role.Checkbox,
 ) {
     val shapes = ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.size)
-    val focusShape = if (selected) shapes.checkedShape else shapes.shape
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val focusShape = when {
+        pressed -> shapes.pressedShape
+        selected -> shapes.checkedShape
+        else -> shapes.shape
+    }
     ToggleButton(
         checked = selected,
         onCheckedChange = { onClick() },
         shapes = shapes,
+        interactionSource = interactionSource,
         modifier = modifier
             .heightIn(min = BilumeSpacing.TouchTarget)
             .bilumeFocusBorder(focusShape)

@@ -4,6 +4,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -499,17 +501,6 @@ private fun ArticleBlock(
                 },
             ),
     ) {
-        if (articleUrl != null) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(blockShape)
-                    .indication(
-                        interactionSource = interactionSource,
-                        indication = LocalIndication.current,
-                    ),
-            )
-        }
         Column(modifier = Modifier.fillMaxWidth()) {
             val coverUrl = item.coverUrl
             if (!coverUrl.isNullOrBlank()) {
@@ -544,6 +535,17 @@ private fun ArticleBlock(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (articleUrl != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(blockShape)
+                    .indication(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                    ),
+            )
         }
     }
 }
@@ -652,12 +654,19 @@ private fun ActionToggleButton(
     modifier: Modifier = Modifier,
 ) {
     val shapes = ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.size)
-    val focusShape = if (checked) shapes.checkedShape else shapes.shape
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val focusShape = when {
+        pressed -> shapes.pressedShape
+        checked -> shapes.checkedShape
+        else -> shapes.shape
+    }
     ToggleButton(
         checked = checked,
         onCheckedChange = { onClick() },
         enabled = enabled,
         shapes = shapes,
+        interactionSource = interactionSource,
         modifier = modifier
             .heightIn(min = BilumeSpacing.TouchTarget)
             .bilumeFocusBorder(focusShape)

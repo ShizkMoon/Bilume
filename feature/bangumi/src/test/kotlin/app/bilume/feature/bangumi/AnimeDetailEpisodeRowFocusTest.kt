@@ -3,8 +3,11 @@ package app.bilume.feature.bangumi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
@@ -37,7 +40,10 @@ class AnimeDetailEpisodeRowFocusTest {
             EpisodeRowHost(playable = false)
         }
 
-        composeRule.onNodeWithText("第1话").assertIsNotEnabled()
+        val row = composeRule.onNodeWithText("第1话")
+        row.assertIsNotEnabled()
+        row.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused))
+        row.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.RequestFocus))
     }
 
     @Composable
