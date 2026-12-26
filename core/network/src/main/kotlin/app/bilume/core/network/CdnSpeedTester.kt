@@ -7,6 +7,8 @@ import app.bilume.core.player.CdnSelectionContext
 import app.bilume.core.player.CdnSelectionConfig
 import app.bilume.core.player.NetworkClass
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -37,8 +39,11 @@ class CdnSpeedTester(
         } catch (_: IllegalArgumentException) {
             return failed(candidate.host, network, startedAtMs)
         }
+        val budgetMs = timeoutMs.coerceAtLeast(1L)
         return try {
-            cdnClient.newCall(request).execute().use { response ->
+            val call = cdnClient.newCall(request)
+            call.timeout().timeout(budgetMs, TimeUnit.MILLISECONDS)
+            call.execute().use { response ->
                 if (!response.isSuccessful) return failed(candidate.host, network, startedAtMs)
                 val body = response.body ?: return failed(candidate.host, network, startedAtMs)
                 val source = body.source()
@@ -59,6 +64,8 @@ class CdnSpeedTester(
                     measuredAtMs = clockMs(),
                 )
             }
+        } catch (_: InterruptedIOException) {
+            timedOut(candidate.host, network, clockMs())
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: IOException) {
@@ -82,7 +89,7 @@ class CdnSpeedTester(
                     async {
                         withTimeoutOrNull(remainingMs) {
                             probe(candidate, context.network, remainingMs)
-                        } ?: failed(candidate.host, context.network, clockMs())
+                        } ?: timedOut(candidate.host, context.network, clockMs())
                     }
                 }.awaitAll()
             }
@@ -97,6 +104,17 @@ class CdnSpeedTester(
             latencyMs = null,
             bytesPerSec = null,
             measuredAtMs = measuredAtMs,
+        )
+
+    private fun timedOut(host: String, network: NetworkClass, measuredAtMs: Long): CdnProbeRecord =
+        CdnProbeRecord(
+            host = host,
+            network = network,
+            ok = false,
+            latencyMs = null,
+            bytesPerSec = null,
+            measuredAtMs = measuredAtMs,
+            timedOut = true,
         )
 
     companion object {

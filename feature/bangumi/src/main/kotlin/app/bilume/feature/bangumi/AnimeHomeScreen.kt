@@ -646,13 +646,15 @@ private fun CatalogSkeletonGrid(
     modifier: Modifier = Modifier,
 ) {
     val skeletonVisible = rememberSkeletonVisible(loading = true)
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clearAndSetSemantics { contentDescription = "正在加载番剧" },
+    ) {
         if (skeletonVisible) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clearAndSetSemantics { contentDescription = "正在加载番剧" },
+                modifier = Modifier.fillMaxSize(),
                 userScrollEnabled = false,
                 contentPadding = PaddingValues(
                     start = horizontalPadding,

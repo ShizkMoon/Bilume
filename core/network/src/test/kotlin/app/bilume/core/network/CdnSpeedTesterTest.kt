@@ -2,9 +2,11 @@ package app.bilume.core.network
 
 import app.bilume.core.player.CdnCandidate
 import app.bilume.core.player.CdnOrigin
+import app.bilume.core.player.CdnProbeCache
 import app.bilume.core.player.CdnSelectionContext
 import app.bilume.core.player.CdnSelectionConfig
 import app.bilume.core.player.NetworkClass
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -89,6 +91,71 @@ class CdnSpeedTesterTest {
             assertTrue(disabled.isEmpty())
             assertTrue(cellular.isEmpty())
             assertEquals(0, server.requestCount)
+        } finally {
+            client.close()
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `probeAll returns timeout record within 800ms budget when response blocks and does not cache failure`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(206)
+                .setHeadersDelay(3, TimeUnit.SECONDS)
+                .setBody(Buffer().write(ByteArray(2_048) { 1 })),
+        )
+        server.start()
+        val client = CdnClient()
+        try {
+            val tester = CdnSpeedTester(cdnClient = client, clockMs = { 1_000L })
+            val cache = CdnProbeCache()
+            val startedAt = System.currentTimeMillis()
+            val records = tester.probeAll(
+                listOf(CdnCandidate(server.url("/slow").toString(), "127.0.0.1", CdnOrigin.Backup, 0)),
+                CdnSelectionContext(enabled = true, network = NetworkClass.Wifi, nowMs = 1_000L),
+            )
+            val elapsed = System.currentTimeMillis() - startedAt
+
+            assertEquals(1, records.size)
+            val record = records.single()
+            assertFalse(record.ok)
+            assertTrue(record.timedOut)
+            assertFalse(record.host.isBlank())
+            records.forEach(cache::put)
+            assertTrue(cache.snapshot(1_000L).isEmpty())
+            assertTrue(elapsed in 700L..2_000L, "expected timeout near 800ms budget, elapsed=$elapsed")
+        } finally {
+            client.close()
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `probe timeout covers blocking body reads`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(206)
+                .setBody(Buffer().write(ByteArray(2_048) { 1 }))
+                .setBodyDelay(2, TimeUnit.SECONDS),
+        )
+        server.start()
+        val client = CdnClient()
+        try {
+            val tester = CdnSpeedTester(cdnClient = client, clockMs = { 1_000L })
+            val startedAt = System.currentTimeMillis()
+            val record = tester.probe(
+                CdnCandidate(server.url("/slow-body").toString(), "127.0.0.1", CdnOrigin.Backup, 0),
+                NetworkClass.Wifi,
+                timeoutMs = 200L,
+            )
+            val elapsed = System.currentTimeMillis() - startedAt
+
+            assertFalse(record.ok)
+            assertTrue(record.timedOut)
+            assertTrue(elapsed < 1_500L, "expected timeout near 200ms budget, elapsed=$elapsed")
         } finally {
             client.close()
             server.shutdown()

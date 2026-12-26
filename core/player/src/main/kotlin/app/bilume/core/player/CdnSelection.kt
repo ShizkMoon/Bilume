@@ -31,6 +31,8 @@ data class CdnProbeRecord(
     val latencyMs: Long?,
     val bytesPerSec: Long?,
     val measuredAtMs: Long,
+    /** 探测预算超时或被取消：结果未知，不写入缓存，排序时按未知处理。 */
+    val timedOut: Boolean = false,
 )
 
 data class CdnSelectionContext(
@@ -163,6 +165,7 @@ object CdnProbePolicy {
         nowMs: Long,
         ttlMs: Long = CdnSelectionConfig.DEFAULT_CACHE_TTL_MS,
     ): Boolean {
+        if (record.timedOut) return false
         if (record.network != network) return false
         if (record.measuredAtMs > nowMs) return false
         return nowMs - record.measuredAtMs <= ttlMs
@@ -250,7 +253,7 @@ class DefaultCdnCandidateSelector(
     }
 
     private fun rankOf(record: CdnProbeRecord?): Int = when {
-        record == null -> RANK_UNKNOWN
+        record == null || record.timedOut -> RANK_UNKNOWN
         record.ok -> RANK_REACHABLE
         else -> RANK_UNREACHABLE
     }
@@ -272,6 +275,7 @@ class CdnProbeCache(
 
     @Synchronized
     fun put(record: CdnProbeRecord) {
+        if (record.timedOut) return
         val key = record.host to record.network
         val existing = records[key]
         if (existing == null || record.measuredAtMs >= existing.measuredAtMs) {

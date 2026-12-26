@@ -19,10 +19,13 @@ import app.bilume.core.player.NetworkClass
 import app.bilume.core.player.OfflinePlaybackSource
 import app.bilume.core.player.PlayableMedia
 import app.bilume.core.player.PlaybackRequest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -320,5 +323,133 @@ class CdnOptimizationPolicyTest {
         advanceUntilIdle()
 
         assertTrue(cache.snapshot(1_000L).any { it.host == "fast.example" && it.ok })
+    }
+
+    @Test
+    fun `probe timeout record is not cached and keeps reachable primary first`() = runTest {
+        val cache = CdnProbeCache().apply {
+            put(
+                CdnProbeRecord(
+                    host = "primary.example",
+                    network = NetworkClass.Wifi,
+                    ok = true,
+                    latencyMs = 800L,
+                    bytesPerSec = 300_000L,
+                    measuredAtMs = 900L,
+                ),
+            )
+        }
+        val repository = PlaybackRepository(
+            api = fakeApi(),
+            settingsRepository = FakeSettingsRepository(preferences(enabled = true)),
+            dispatcherProvider = testDispatchers(),
+            clockMs = { 1_000L },
+            networkClassProvider = { NetworkClass.Wifi },
+            cdnProbeRunner = { _, _ ->
+                delay(50L)
+                listOf(
+                    CdnProbeRecord(
+                        host = "fast.example",
+                        network = NetworkClass.Wifi,
+                        ok = false,
+                        latencyMs = null,
+                        bytesPerSec = null,
+                        measuredAtMs = 1_000L,
+                        timedOut = true,
+                    ),
+                )
+            },
+            cdnProbeCache = cache,
+            probeScope = this,
+        )
+
+        val playUrl = (repository.downloadPlayUrl("BV1", 1L, 80) as AppResult.Success).value
+
+        assertEquals("https://primary.example/v.m4s?sign=1", playUrl.dash!!.video.single().baseUrl)
+        assertTrue(cache.get("fast.example", NetworkClass.Wifi, 1_000L) == null)
+        assertEquals(listOf("primary.example"), cache.snapshot(1_000L).map { it.host })
+    }
+
+    @Test
+    fun `in flight probe keyed by host and network starts ethernet probe after switch`() = runTest {
+        val cache = CdnProbeCache()
+        var network = NetworkClass.Wifi
+        val wifiStarted = CompletableDeferred<Unit>()
+        val wifiGate = CompletableDeferred<Unit>()
+        val contexts = ArrayList<NetworkClass>()
+        val repository = PlaybackRepository(
+            api = fakeApi(),
+            settingsRepository = FakeSettingsRepository(preferences(enabled = true)),
+            dispatcherProvider = testDispatchers(),
+            clockMs = { 1_000L },
+            networkClassProvider = { network },
+            cdnProbeRunner = { _, context ->
+                contexts += context.network
+                when (context.network) {
+                    NetworkClass.Wifi -> {
+                        wifiStarted.complete(Unit)
+                        wifiGate.await()
+                        listOf(
+                            CdnProbeRecord(
+                                host = "fast.example",
+                                network = NetworkClass.Wifi,
+                                ok = true,
+                                latencyMs = 10L,
+                                bytesPerSec = 20_000_000L,
+                                measuredAtMs = 1_000L,
+                            ),
+                        )
+                    }
+
+                    NetworkClass.Ethernet -> listOf(
+                        CdnProbeRecord(
+                            host = "fast.example",
+                            network = NetworkClass.Ethernet,
+                            ok = true,
+                            latencyMs = 30L,
+                            bytesPerSec = 10_000_000L,
+                            measuredAtMs = 1_000L,
+                        ),
+                        CdnProbeRecord(
+                            host = "rogue.example",
+                            network = NetworkClass.Wifi,
+                            ok = true,
+                            latencyMs = 1L,
+                            bytesPerSec = 1_000_000L,
+                            measuredAtMs = 1_000L,
+                        ),
+                    )
+
+                    else -> emptyList()
+                }
+            },
+            cdnProbeCache = cache,
+            probeScope = this,
+        )
+
+        val wifiRequest = async { repository.downloadPlayUrl("BV1", 1L, 80) }
+        wifiStarted.await()
+        advanceTimeBy(501L)
+        val wifiPlayUrl = (wifiRequest.await() as AppResult.Success).value
+        assertEquals("https://primary.example/v.m4s?sign=1", wifiPlayUrl.dash!!.video.single().baseUrl)
+        assertEquals(listOf(NetworkClass.Wifi), contexts)
+
+        network = NetworkClass.Ethernet
+        val ethernetStartedAt = testScheduler.currentTime
+        val ethernetRequest = async { repository.downloadPlayUrl("BV1", 1L, 80) }
+        advanceUntilIdle()
+        val ethernetPlayUrl = (ethernetRequest.await() as AppResult.Success).value
+
+        assertEquals(0L, testScheduler.currentTime - ethernetStartedAt)
+        assertEquals("https://fast.example/v.m4s?sign=2", ethernetPlayUrl.dash!!.video.single().baseUrl)
+        assertEquals(listOf(NetworkClass.Wifi, NetworkClass.Ethernet), contexts)
+
+        wifiGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(10L, cache.get("fast.example", NetworkClass.Wifi, 1_000L)?.latencyMs)
+        assertEquals(30L, cache.get("fast.example", NetworkClass.Ethernet, 1_000L)?.latencyMs)
+        assertTrue(cache.get("rogue.example", NetworkClass.Wifi, 1_000L) == null)
+        assertEquals(2, cache.snapshot(1_000L).size)
     }
 }

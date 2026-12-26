@@ -33,6 +33,7 @@ suspend fun awaitCdnSelection(
         null
     }
     val afterWait = context.copy(nowMs = clockMs())
-    val effective = if (probed.isNullOrEmpty()) cached else cached + probed
+    val probedRecords = probed.orEmpty().filterNot { it.timedOut }
+    val effective = if (probedRecords.isEmpty()) cached else cached + probedRecords
     return selector.order(candidates, effective, afterWait)
 }

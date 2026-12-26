@@ -86,6 +86,8 @@ class PlaybackRepository(
 
     private data class CachedPlayerInfo(val info: PlayerV2Info, val fetchedAtMs: Long)
 
+    private data class ProbeKey(val host: String, val network: NetworkClass)
+
     private val playUrlCache = object : LinkedHashMap<CacheKey, CachedPlayUrl>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CachedPlayUrl>?): Boolean =
             size > PLAY_URL_CACHE_CAPACITY
@@ -99,7 +101,7 @@ class PlaybackRepository(
     private val playUrlFlight = SingleFlight<CacheKey, AppResult<PlayUrl>>()
     private val playerInfoFlight = SingleFlight<CachePlayerKey, Box<PlayerV2Info?>>()
     private val cdnSelector = DefaultCdnCandidateSelector()
-    private val inFlightProbes = HashMap<String, CompletableDeferred<List<CdnProbeRecord>>>()
+    private val inFlightProbes = HashMap<ProbeKey, CompletableDeferred<List<CdnProbeRecord>>>()
 
     override suspend fun resolve(request: PlaybackRequest): AppResult<ResolvedPlayback> {
         if (request.bvid.isBlank()) {
@@ -297,17 +299,18 @@ class PlaybackRepository(
         if (plan.isEmpty()) return null
         val awaiting = ArrayList<Deferred<List<CdnProbeRecord>>>()
         val newCandidates = ArrayList<CdnCandidate>()
-        val created = HashMap<String, CompletableDeferred<List<CdnProbeRecord>>>()
+        val created = HashMap<ProbeKey, CompletableDeferred<List<CdnProbeRecord>>>()
         synchronized(inFlightProbes) {
             for (candidate in plan) {
-                val existing = inFlightProbes[candidate.host]
+                val key = ProbeKey(candidate.host, context.network)
+                val existing = inFlightProbes[key]
                 if (existing != null && !existing.isCompleted && !existing.isCancelled) {
                     if (awaiting.none { it === existing }) awaiting += existing
                 } else {
                     val deferred = CompletableDeferred<List<CdnProbeRecord>>()
-                    inFlightProbes[candidate.host] = deferred
+                    inFlightProbes[key] = deferred
                     newCandidates += candidate
-                    created[candidate.host] = deferred
+                    created[key] = deferred
                     awaiting += deferred
                 }
             }
@@ -322,8 +325,9 @@ class PlaybackRepository(
                     } catch (_: Exception) {
                         emptyList()
                     }
-                    records.forEach(cache::put)
-                    created.values.forEach { it.complete(records) }
+                    val matching = records.filter { it.network == context.network }
+                    matching.forEach(cache::put)
+                    created.values.forEach { it.complete(matching) }
                 } catch (cancellation: CancellationException) {
                     created.values.forEach { it.cancel(cancellation) }
                     throw cancellation
@@ -332,8 +336,8 @@ class PlaybackRepository(
                     throw throwable
                 } finally {
                     synchronized(inFlightProbes) {
-                        created.forEach { (host, deferred) ->
-                            if (inFlightProbes[host] === deferred) inFlightProbes.remove(host)
+                        created.forEach { (key, deferred) ->
+                            if (inFlightProbes[key] === deferred) inFlightProbes.remove(key)
                         }
                     }
                 }
@@ -341,10 +345,10 @@ class PlaybackRepository(
             job.invokeOnCompletion { cause ->
                 if (created.values.all { it.isCompleted }) return@invokeOnCompletion
                 val cancellation = cause ?: CancellationException("CDN 探测未启动")
-                created.forEach { (host, deferred) ->
+                created.forEach { (key, deferred) ->
                     deferred.completeExceptionally(cancellation)
                     synchronized(inFlightProbes) {
-                        if (inFlightProbes[host] === deferred) inFlightProbes.remove(host)
+                        if (inFlightProbes[key] === deferred) inFlightProbes.remove(key)
                     }
                 }
             }

@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -1044,7 +1045,8 @@ private fun AnimePlaybackErrorOverlay(
  * 只跟踪控制条容器内的后代焦点，覆盖层控件（解析、错误、重试）不计入控制条焦点。
  */
 internal fun Modifier.animePlayerControlsFocus(onChange: (Boolean) -> Unit): Modifier =
-    onFocusChanged { focusState -> onChange(focusState.hasFocus && !focusState.isFocused) }
+    onFocusChanged { focusState -> onChange(focusState.hasFocus) }
+        .focusProperties { canFocus = false }
         .focusTarget()
 
 @Composable

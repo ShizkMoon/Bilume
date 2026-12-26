@@ -252,6 +252,42 @@ class CdnSelectionTest {
     }
 
     @Test
+    fun `timed out records are not cached and rank as unknown`() {
+        val cache = CdnProbeCache()
+        val reachable = record("a.example.com", NetworkClass.Wifi, ok = true, latencyMs = 100L, measuredAtMs = 900L)
+        val timedOut = record(
+            "b.example.com",
+            NetworkClass.Wifi,
+            ok = false,
+            latencyMs = null,
+            measuredAtMs = 1_000L,
+            timedOut = true,
+        )
+        val failed = record("c.example.com", NetworkClass.Wifi, ok = false, latencyMs = null, measuredAtMs = 1_000L)
+
+        cache.put(reachable)
+        cache.put(timedOut)
+
+        assertEquals(reachable, cache.get("a.example.com", NetworkClass.Wifi, 2_000L))
+        assertNull(cache.get("b.example.com", NetworkClass.Wifi, 2_000L))
+        assertEquals(listOf(reachable), cache.snapshot(2_000L))
+        assertFalse(CdnProbePolicy.isFresh(timedOut, NetworkClass.Wifi, 2_000L))
+
+        val candidates = listOf(
+            candidate("https://a.example.com/v.m4s", "a.example.com", CdnOrigin.Primary, 0),
+            candidate("https://b.example.com/v.m4s", "b.example.com", CdnOrigin.Backup, 1),
+            candidate("https://c.example.com/v.m4s", "c.example.com", CdnOrigin.Backup, 2),
+        )
+        val ordered = selector.order(
+            candidates,
+            listOf(timedOut, failed, reachable),
+            CdnSelectionContext(enabled = true, network = NetworkClass.Wifi, nowMs = 2_000L),
+        )
+
+        assertEquals(listOf("a.example.com", "b.example.com", "c.example.com"), ordered.map { it.host })
+    }
+
+    @Test
     fun `candidates from play urls keep exact signed urls and drop non https duplicates`() {
         val base = "https://upos-sz.bilivideo.com/v.m4s?e=123&uipk=5&nbs=1"
         val backup = "https://upos-hz.bilivideo.com/v.m4s?e=123&uipk=5&nbs=1"
@@ -280,6 +316,7 @@ class CdnSelectionTest {
         latencyMs: Long?,
         measuredAtMs: Long,
         bytesPerSec: Long? = null,
+        timedOut: Boolean = false,
     ): CdnProbeRecord = CdnProbeRecord(
         host = host,
         network = network,
@@ -287,5 +324,6 @@ class CdnSelectionTest {
         latencyMs = latencyMs,
         bytesPerSec = bytesPerSec,
         measuredAtMs = measuredAtMs,
+        timedOut = timedOut,
     )
 }

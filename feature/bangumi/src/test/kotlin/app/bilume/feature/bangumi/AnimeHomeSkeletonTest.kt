@@ -54,24 +54,21 @@ class AnimeHomeSkeletonTest {
         }
 
         composeRule.mainClock.advanceTimeBy(150)
-        composeRule.onNodeWithContentDescription("正在加载番剧").assertDoesNotExist()
+        val hiddenGrid = composeRule.onNodeWithContentDescription("正在加载番剧")
+        hiddenGrid.assertExists()
+        val hiddenBounds = hiddenGrid.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "expected catalog skeleton placeholders hidden before 200ms, visiblePixels=${countVisiblePixels(hiddenGrid)}",
+            countVisiblePixels(hiddenGrid) * 20 <= hiddenBounds.width * hiddenBounds.height,
+        )
 
         composeRule.mainClock.advanceTimeBy(100)
         val grid = composeRule.onNodeWithContentDescription("正在加载番剧")
         grid.assertExists()
-        val pixelMap = grid.captureToImage().toPixelMap()
-        var visiblePixels = 0
-        for (y in 0 until pixelMap.height) {
-            for (x in 0 until pixelMap.width) {
-                val color = pixelMap[x, y]
-                if (color.alpha > 0.1f && (color.red + color.green + color.blue) > 0.3f) {
-                    visiblePixels++
-                }
-            }
-        }
+        val bounds = grid.fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "expected skeleton placeholders visible at 250ms, visiblePixels=$visiblePixels",
-            visiblePixels > pixelMap.width * pixelMap.height / 20,
+            "expected catalog skeleton placeholders visible at 250ms, visiblePixels=${countVisiblePixels(grid)}",
+            countVisiblePixels(grid) > bounds.width * bounds.height / 20,
         )
     }
 
