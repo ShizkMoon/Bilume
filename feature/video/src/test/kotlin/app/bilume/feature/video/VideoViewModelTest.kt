@@ -222,6 +222,7 @@ class VideoViewModelTest {
 
     @Test
     fun `refreshRelated updates related without restarting playback`() = runTest(mainRule.dispatcher) {
+
         val h = VideoTestHarness()
         val next = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "下一个")
         h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
@@ -875,6 +876,59 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `related starts loading before detail settles into empty`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val relatedStarted = CompletableDeferred<Unit>()
+        val relatedGate = CompletableDeferred<AppResult<List<VideoSummary>>>()
+        h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
+        h.detailSource.relatedHandler = { _, _ ->
+            relatedStarted.complete(Unit)
+            relatedGate.await()
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.detail)
+        assertTrue(relatedStarted.isCompleted)
+        assertTrue(vm.uiState.value.relatedLoading)
+        assertTrue(vm.uiState.value.related.isEmpty())
+        assertNull(vm.uiState.value.relatedError)
+
+        relatedGate.complete(AppResult.Success(emptyList()))
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.relatedLoading)
+        assertTrue(vm.uiState.value.related.isEmpty())
+        assertNull(vm.uiState.value.relatedError)
+        assertEquals(1, h.engine.loaded.size)
+    }
+
+    @Test
+    fun `related loading resolves into list without reloading playback`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val later = VideoSummary(bvid = "BV1later0001", aid = 300L, cid = 0L, title = "稍后返回")
+        val relatedGate = CompletableDeferred<AppResult<List<VideoSummary>>>()
+        h.detailSource.handler = { bvid, _ -> AppResult.Success(testDetail(bvid = bvid)) }
+        h.detailSource.relatedHandler = { _, _ -> relatedGate.await() }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.relatedLoading)
+        assertTrue(vm.uiState.value.related.isEmpty())
+        val loadedBefore = h.engine.loaded.toList()
+
+        relatedGate.complete(AppResult.Success(listOf(later)))
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.relatedLoading)
+        assertEquals(listOf(later), vm.uiState.value.related)
+        assertNull(vm.uiState.value.relatedError)
+        assertEquals(loadedBefore, h.engine.loaded)
+        assertEquals(1001L, vm.uiState.value.selectedCid)
+        assertEquals(1, vm.uiState.value.selectedPage)
+    }
+
+    @Test
     fun `related loads asynchronously after detail and does not block playback`() = runTest(mainRule.dispatcher) {
         val h = VideoTestHarness()
         val later = VideoSummary(bvid = "BV1later0001", aid = 300L, cid = 0L, title = "稍后返回")
@@ -919,10 +973,157 @@ class VideoViewModelTest {
 
         assertNotNull(vm.uiState.value.detail)
         assertNull(vm.uiState.value.detailError)
+        assertFalse(vm.uiState.value.relatedLoading)
         assertEquals(listOf(old), vm.uiState.value.related)
+        assertEquals("网络不可用", vm.uiState.value.relatedError?.title)
         assertEquals(1, h.engine.loaded.size)
         assertEquals(listOf("BV1test00001" to false), h.detailSource.relatedCalls)
         assertTrue(events.none { it is VideoEvent.Message })
+        collector.cancel()
+    }
+
+    @Test
+    fun `initial related failure keeps retryable error until retry succeeds`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val next = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "重试返回")
+        var fail = true
+        h.detailSource.relatedHandler = { _, _ ->
+            if (fail) {
+                AppResult.Failure(AppError.Timeout)
+            } else {
+                AppResult.Success(listOf(next))
+            }
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.detail)
+        assertFalse(vm.uiState.value.relatedLoading)
+        assertTrue(vm.uiState.value.related.isEmpty())
+        val error = vm.uiState.value.relatedError
+        assertNotNull(error)
+        assertEquals("请求超时", error?.title)
+        assertTrue(error?.canRetry == true)
+        val loadedBefore = h.engine.loaded.toList()
+
+        fail = false
+        vm.refreshRelated()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.relatedLoading)
+        assertNull(vm.uiState.value.relatedError)
+        assertEquals(listOf(next), vm.uiState.value.related)
+        assertEquals(loadedBefore, h.engine.loaded)
+    }
+
+    @Test
+    fun `refreshRelated keeps list and ignores duplicate calls while refreshing`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val old = VideoSummary(bvid = "BV1old000001", aid = 190L, cid = 0L, title = "旧推荐")
+        val next = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "新推荐")
+        val refreshStarted = CompletableDeferred<Unit>()
+        val refreshGate = CompletableDeferred<AppResult<List<VideoSummary>>>()
+        h.detailSource.handler = { bvid, _ ->
+            AppResult.Success(testDetail(bvid = bvid, related = listOf(old)))
+        }
+        h.detailSource.relatedHandler = { _, force ->
+            if (force) {
+                refreshStarted.complete(Unit)
+                refreshGate.await()
+            } else {
+                AppResult.Success(listOf(old))
+            }
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        assertEquals(listOf(old), vm.uiState.value.related)
+        assertFalse(vm.uiState.value.relatedLoading)
+        val loadedBefore = h.engine.loaded.toList()
+
+        vm.refreshRelated()
+        runCurrent()
+
+        assertTrue(refreshStarted.isCompleted)
+        assertTrue(vm.uiState.value.relatedLoading)
+        assertEquals(listOf(old), vm.uiState.value.related)
+        assertNull(vm.uiState.value.relatedError)
+
+        vm.refreshRelated()
+        vm.refreshRelated()
+        runCurrent()
+
+        assertEquals(
+            listOf("BV1test00001" to false, "BV1test00001" to true),
+            h.detailSource.relatedCalls,
+        )
+        assertEquals(listOf(old), vm.uiState.value.related)
+        assertEquals(loadedBefore, h.engine.loaded)
+
+        refreshGate.complete(AppResult.Success(listOf(next)))
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.relatedLoading)
+        assertNull(vm.uiState.value.relatedError)
+        assertEquals(listOf(next), vm.uiState.value.related)
+        assertEquals(
+            listOf("BV1test00001" to false, "BV1test00001" to true),
+            h.detailSource.relatedCalls,
+        )
+        assertEquals(loadedBefore, h.engine.loaded)
+        assertEquals(1001L, vm.uiState.value.selectedCid)
+        assertEquals(1, vm.uiState.value.selectedPage)
+    }
+
+    @Test
+    fun `refreshRelated failure records retryable error and retry succeeds without playback reload`() = runTest(mainRule.dispatcher) {
+        val h = VideoTestHarness()
+        val old = VideoSummary(bvid = "BV1old000001", aid = 190L, cid = 0L, title = "旧推荐")
+        val next = VideoSummary(bvid = "BV1next00001", aid = 200L, cid = 0L, title = "新推荐")
+        var failRefresh = true
+        h.detailSource.handler = { bvid, _ ->
+            AppResult.Success(testDetail(bvid = bvid, related = listOf(old)))
+        }
+        h.detailSource.relatedHandler = { _, force ->
+            when {
+                !force -> AppResult.Success(listOf(old))
+                failRefresh -> AppResult.Failure(AppError.NetworkUnavailable)
+                else -> AppResult.Success(listOf(next))
+            }
+        }
+        val vm = createViewModel(h)
+        advanceUntilIdle()
+        val events = mutableListOf<VideoEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events += it } }
+        val loadedBefore = h.engine.loaded.toList()
+
+        vm.refreshRelated()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.relatedLoading)
+        assertEquals(listOf(old), vm.uiState.value.related)
+        val error = vm.uiState.value.relatedError
+        assertNotNull(error)
+        assertEquals("网络不可用", error?.title)
+        assertTrue(error?.canRetry == true)
+        assertTrue(events.contains(VideoEvent.Message("刷新失败：网络不可用")))
+        assertEquals(loadedBefore, h.engine.loaded)
+
+        failRefresh = false
+        vm.refreshRelated()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.relatedLoading)
+        assertNull(vm.uiState.value.relatedError)
+        assertEquals(listOf(next), vm.uiState.value.related)
+        assertEquals(
+            listOf(
+                "BV1test00001" to false,
+                "BV1test00001" to true,
+                "BV1test00001" to true,
+            ),
+            h.detailSource.relatedCalls,
+        )
+        assertEquals(loadedBefore, h.engine.loaded)
         collector.cancel()
     }
 

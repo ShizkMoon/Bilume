@@ -73,7 +73,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
@@ -94,6 +96,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeInlineStateMessage
+import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMotion
 import app.bilume.core.designsystem.BilumePointerSource
 import app.bilume.core.designsystem.LocalPointerSource
@@ -1351,6 +1355,7 @@ private fun VideoRelatedPage(
     onLogin: () -> Unit,
     listState: LazyListState,
 ) {
+    val relatedError = uiState.relatedError
     when {
         uiState.detail == null && uiState.detailError != null -> {
             BilumeStateMessage(
@@ -1374,6 +1379,20 @@ private fun VideoRelatedPage(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        uiState.relatedLoading && uiState.related.isEmpty() -> {
+            RelatedLoadingIndicator(
+                text = "正在加载相关推荐",
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        uiState.related.isEmpty() && relatedError != null -> {
+            BilumeStateMessage(
+                state = relatedError.toBilumeState(canRetry = true),
+                onRetry = { viewModel.refreshRelated() },
+                retryLabel = "刷新",
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         uiState.related.isEmpty() -> {
             BilumeStateMessage(
                 state = BilumeState.Empty(
@@ -1393,6 +1412,23 @@ private fun VideoRelatedPage(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (uiState.relatedLoading) {
+                    item(key = "related-refreshing", contentType = "status") {
+                        RelatedLoadingIndicator(
+                            text = "正在刷新相关推荐",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                        )
+                    }
+                } else if (relatedError != null) {
+                    item(key = "related-error", contentType = "error") {
+                        BilumeInlineStateMessage(
+                            state = relatedError.toBilumeState(canRetry = true),
+                            onRetry = { viewModel.refreshRelated() },
+                        )
+                    }
+                }
                 items(
                     items = uiState.related,
                     key = { it.bvid },
@@ -1406,6 +1442,29 @@ private fun VideoRelatedPage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RelatedLoadingIndicator(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        BilumeLoading(
+            contentDescription = text,
+            liveRegion = LiveRegionMode.Polite,
+        )
+        Text(
+            text = text,
+            modifier = Modifier.padding(top = 12.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

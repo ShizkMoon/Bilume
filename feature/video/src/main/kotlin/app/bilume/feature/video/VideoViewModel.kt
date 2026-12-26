@@ -172,6 +172,7 @@ class VideoViewModel(
 
     private var detailJob: Job? = null
     private var relatedJob: Job? = null
+    private var relatedRequestId = 0L
     private var marksJob: Job? = null
     private var danmakuCacheJob: Job? = null
 
@@ -532,7 +533,7 @@ class VideoViewModel(
     private fun loadDetail(bvid: String, cid: Long?, page: Int, force: Boolean) {
         if (bvid.isBlank()) return
         detailJob?.cancel()
-        relatedJob?.cancel()
+        cancelRelatedJob()
         val switchingVideo = _uiState.value.bvid != bvid
         if (switchingVideo) {
             if (runtimeActive) engine.pause()
@@ -549,6 +550,8 @@ class VideoViewModel(
                     detailLoading = true,
                     detailError = null,
                     related = emptyList(),
+                    relatedLoading = false,
+                    relatedError = null,
                     selectedCid = 0L,
                     selectedPage = page,
                     playbackToken = state.playbackToken + 1,
@@ -556,7 +559,7 @@ class VideoViewModel(
                     timelineMarks = emptyList(),
                 )
             } else {
-                state.copy(detailLoading = true, detailError = null)
+                state.copy(detailLoading = true, detailError = null, relatedLoading = false)
             }
         }
         detailJob = viewModelScope.launch {
@@ -574,6 +577,8 @@ class VideoViewModel(
                             detailLoading = false,
                             detailError = null,
                             related = detailRelated.ifEmpty { if (sameVideo) state.related else emptyList() },
+                            relatedLoading = true,
+                            relatedError = null,
                             selectedCid = selectedPage.cid,
                             selectedPage = selectedPage.page,
                             playbackToken = state.playbackToken + 1,
@@ -605,6 +610,8 @@ class VideoViewModel(
                                 detailLoading = false,
                                 detailError = null,
                                 related = emptyList(),
+                                relatedLoading = false,
+                                relatedError = null,
                                 selectedCid = selectedPage.cid,
                                 selectedPage = selectedPage.page,
                                 playbackToken = state.playbackToken + 1,
@@ -616,7 +623,11 @@ class VideoViewModel(
                         startPlayback(detail, selectedPage)
                     } else {
                         _uiState.update { state ->
-                            state.copy(detailLoading = false, detailError = result.error.toUiMessage())
+                            state.copy(
+                                detailLoading = false,
+                                detailError = result.error.toUiMessage(),
+                                relatedLoading = false,
+                            )
                         }
                     }
                 }
@@ -625,24 +636,51 @@ class VideoViewModel(
     }
 
     /**
-     * 详情渲染与播放启动后再独立拉取相关推荐；失败静默，保留已有列表。
-     * 切换视频或刷新时取消旧任务，返回后再次校验 bvid 与详情状态。
+     * 详情渲染与播放启动后再独立拉取相关推荐；失败保留已有列表并记录可重试错误。
+     * 切换视频或重新加载时取消旧任务，返回后校验请求代际、bvid 与详情状态。
      */
     private fun loadRelatedAsync(bvid: String) {
         if (bvid.isBlank()) return
-        relatedJob?.cancel()
+        cancelRelatedJob()
+        val requestId = relatedRequestId
+        _uiState.update { state ->
+            if (state.bvid == bvid && state.detail != null) {
+                state.copy(relatedLoading = true, relatedError = null)
+            } else {
+                state
+            }
+        }
         relatedJob = viewModelScope.launch {
             when (val result = deps.detailSource.related(bvid, forceRefresh = false)) {
                 is AppResult.Success -> _uiState.update { state ->
-                    if (state.bvid == bvid && state.detail != null) {
-                        state.copy(related = uniqueRelated(result.value, bvid))
+                    if (requestId == relatedRequestId && state.bvid == bvid && state.detail != null) {
+                        state.copy(
+                            related = uniqueRelated(result.value, bvid),
+                            relatedLoading = false,
+                            relatedError = null,
+                        )
                     } else {
                         state
                     }
                 }
-                is AppResult.Failure -> Unit
+                is AppResult.Failure -> _uiState.update { state ->
+                    if (requestId == relatedRequestId && state.bvid == bvid && state.detail != null) {
+                        state.copy(
+                            relatedLoading = false,
+                            relatedError = result.error.toUiMessage(),
+                        )
+                    } else {
+                        state
+                    }
+                }
             }
         }
+    }
+
+    private fun cancelRelatedJob() {
+        relatedRequestId += 1
+        relatedJob?.cancel()
+        relatedJob = null
     }
 
     /**
@@ -1041,26 +1079,47 @@ class VideoViewModel(
 
     /**
      * 只刷新当前视频的相关推荐，不重启播放、不清空弹幕与续播进度。
-     * 失败时通过一次性事件提示，并保留已有播放状态。
+     * 刷新期间保留已有列表并忽略重复调用；失败记录可重试错误并通过一次性事件提示。
      */
     fun refreshRelated() {
-        val bvid = _uiState.value.bvid
-        if (bvid.isBlank()) return
-        relatedJob?.cancel()
+        val current = _uiState.value
+        val bvid = current.bvid
+        if (bvid.isBlank() || current.detail == null || current.relatedLoading) return
+        cancelRelatedJob()
+        val requestId = relatedRequestId
+        _uiState.update { state ->
+            state.copy(relatedLoading = true, relatedError = null)
+        }
         relatedJob = viewModelScope.launch {
             when (val result = deps.detailSource.related(bvid, forceRefresh = true)) {
                 is AppResult.Success -> {
                     _uiState.update { state ->
-                        if (state.bvid == bvid && state.detail != null) {
-                            state.copy(related = uniqueRelated(result.value, bvid))
+                        if (requestId == relatedRequestId && state.bvid == bvid && state.detail != null) {
+                            state.copy(
+                                related = uniqueRelated(result.value, bvid),
+                                relatedLoading = false,
+                                relatedError = null,
+                            )
                         } else {
                             state
                         }
                     }
                 }
                 is AppResult.Failure -> {
-                    if (_uiState.value.bvid == bvid) {
-                        emitMessage("刷新失败：${result.error.toUiMessage().title}")
+                    val message = result.error.toUiMessage()
+                    _uiState.update { state ->
+                        if (requestId == relatedRequestId && state.bvid == bvid) {
+                            state.copy(relatedLoading = false, relatedError = message)
+                        } else {
+                            state
+                        }
+                    }
+                    val updated = _uiState.value
+                    if (requestId == relatedRequestId &&
+                        updated.bvid == bvid &&
+                        updated.relatedError == message
+                    ) {
+                        emitMessage("刷新失败：${message.title}")
                     }
                 }
             }
@@ -1787,7 +1846,7 @@ class VideoViewModel(
 
     override fun onCleared() {
         detailJob?.cancel()
-        relatedJob?.cancel()
+        cancelRelatedJob()
         marksJob?.cancel()
         danmakuCacheJob?.cancel()
         playerStateJob?.cancel()

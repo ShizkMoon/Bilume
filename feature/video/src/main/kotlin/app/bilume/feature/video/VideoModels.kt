@@ -200,6 +200,10 @@ data class VideoUiState(
     val detailLoading: Boolean = true,
     val detailError: UiMessage? = null,
     val related: List<VideoSummary> = emptyList(),
+    /** 相关推荐请求进行中；列表为空时不得展示“暂无相关推荐”。 */
+    val relatedLoading: Boolean = false,
+    /** 最近一次相关推荐请求失败；保留已有列表并允许重试。 */
+    val relatedError: UiMessage? = null,
     val selectedCid: Long = 0L,
     val selectedPage: Int = 1,
     /** 当前播放目标代际；切换视频/分 P/清晰度或重新加载时递增。 */
