@@ -96,6 +96,7 @@ class Media3StreamingCacheTest {
             cdnClient = client,
             cacheDirectory = directory,
             io = SyncIo,
+            manifestIo = SyncIo,
         )
         val cache = runtime.cacheOrNull!!
         writeCacheEntry(cache, "https://cdn.example/a.mp4", 1_000)
@@ -124,6 +125,7 @@ class Media3StreamingCacheTest {
             cdnClient = client,
             cacheDirectory = directory,
             io = SyncIo,
+            manifestIo = SyncIo,
         )
         try {
             val cache = runtime.cacheOrNull

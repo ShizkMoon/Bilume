@@ -41,6 +41,7 @@ class Media3CdnClientOwnershipTest {
             cdnClient = client,
             cacheDirectory = tempFolder.newFolder(),
             io = DirectIo,
+            manifestIo = DirectIo,
         )
         try {
             assertSame(client, engine.cdnClientForTest)
@@ -61,6 +62,7 @@ class Media3CdnClientOwnershipTest {
             cdnClient = null,
             cacheDirectory = tempFolder.newFolder(),
             io = DirectIo,
+            manifestIo = DirectIo,
         )
         val executor = engine.cdnClientForTest.okHttpClient.dispatcher.executorService
         assertFalse(executor.isShutdown)

@@ -40,8 +40,8 @@ internal interface Media3PlayerAccess {
  * Media3 播放器引擎（docs/player-engine.md §2、§4、§6）。
  *
  * - 每个实例独占一个 [ExoPlayer]、MediaSource 工厂与 256 MB 磁盘缓存；
- * - 构造、事件回调与公开方法都在主线程执行；后台调用会投递到主线程，缓存初始化与
- *   MPD 清单解析/写盘投递到 [Media3Io]；
+ * - 构造、事件回调与公开方法都在主线程执行；后台调用会投递到主线程，缓存初始化投递到
+ *   缓存 [Media3Io]，MPD 清单解析/写盘投递到独立的清单 [Media3Io]，互不阻塞；
  * - [load] 支持 DASH（本地 MPD 文件或 URI）、渐进流与外源 HLS 流，`Unavailable` 直接进入错误态；
  * - 渐进流与 HLS 的自定义请求头逐媒体生效，并共用 OkHttp + 缓存传输层；准备/播放失败沿用
  *   [Media3ErrorMapper] 的现有错误类型映射；
@@ -54,6 +54,7 @@ class Media3PlayerEngine internal constructor(
     cdnClient: CdnClient?,
     cacheDirectory: File?,
     io: Media3Io,
+    manifestIo: Media3Io,
 ) : PlayerEngine, BilumePlayerSurface, Media3PlayerAccess {
     constructor(
         context: Context,
@@ -66,6 +67,7 @@ class Media3PlayerEngine internal constructor(
         cdnClient = cdnClient,
         cacheDirectory = cacheDirectory,
         io = Media3Io.create(),
+        manifestIo = Media3Io.createManifest(),
     )
 
     private val applicationContext: Context = context.applicationContext
@@ -142,6 +144,7 @@ class Media3PlayerEngine internal constructor(
             cacheDirectory = cacheDirectory
                 ?: Media3PlayerFactory.defaultCacheDirectory(applicationContext),
             io = io,
+            manifestIo = manifestIo,
         )
         player = runtime.player
         playerListener = createPlayerListener()
@@ -199,8 +202,9 @@ class Media3PlayerEngine internal constructor(
     }
 
     /**
-     * DASH 清单解析与写盘都放到 [Media3Io] 后台；期间保持 Preparing，完成后仅在未被新 load
-     * 取代时装配源。解析/写盘或装配失败时按约定回退 progressive，仍不可用则进入 manifest 错误。
+     * DASH 清单解析与写盘放到独立的 [Media3PlaybackRuntime.manifestIo] 后台，不等待缓存初始化；
+     * 期间保持 Preparing，完成后仅在未被新 load 取代时装配源。缓存尚未就绪时数据源直接走上游。
+     * 解析/写盘或装配失败时按约定回退 progressive，仍不可用则进入 manifest 错误。
      */
     private fun loadDash(
         media: PlayableMedia.Dash,
@@ -210,7 +214,7 @@ class Media3PlayerEngine internal constructor(
     ) {
         beginPendingDashLoad(startPositionMs)
         try {
-            runtime.io.submit {
+            runtime.manifestIo.submit {
                 val uri = try {
                     when (val target = manifestStore.inspect(media.manifestXml, media.cacheKey)) {
                         is Media3DashManifestStore.Target.Ready -> target.uri

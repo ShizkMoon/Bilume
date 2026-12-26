@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 媒体层阻塞 I/O（缓存初始化与释放、MPD 清单写入）的后台调度入口。
  *
  * 生产实现为单线程守护线程，按提交顺序串行执行磁盘工作；测试可注入同步或手动实现。
+ * 缓存初始化与清单读写使用彼此独立的实例，避免慢缓存初始化阻塞首播清单解析。
  */
 internal interface Media3Io {
     /**
@@ -23,12 +24,21 @@ internal interface Media3Io {
     fun shutdown()
 
     companion object {
-        fun create(): Media3Io = ExecutorMedia3Io()
+        /** 缓存初始化与释放专用的单线程调度器。 */
+        fun create(): Media3Io = ExecutorMedia3Io(CACHE_THREAD_NAME)
+
+        /** DASH 清单 inspect/write 专用的单线程调度器，与缓存 I/O 隔离。 */
+        fun createManifest(): Media3Io = ExecutorMedia3Io(MANIFEST_THREAD_NAME)
+
+        private const val CACHE_THREAD_NAME = "bilume-media3-io"
+        private const val MANIFEST_THREAD_NAME = "bilume-media3-manifest"
     }
 }
 
-private class ExecutorMedia3Io : Media3Io {
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor(DaemonThreadFactory)
+private class ExecutorMedia3Io(threadName: String) : Media3Io {
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor(
+        DaemonThreadFactory(threadName),
+    )
     private val closed = AtomicBoolean(false)
 
     override fun submit(task: Runnable) {
@@ -44,12 +54,10 @@ private class ExecutorMedia3Io : Media3Io {
         }
     }
 
-    private object DaemonThreadFactory : ThreadFactory {
+    private class DaemonThreadFactory(
+        private val threadName: String,
+    ) : ThreadFactory {
         override fun newThread(runnable: Runnable): Thread =
-            Thread(runnable, THREAD_NAME).apply { isDaemon = true }
-    }
-
-    private companion object {
-        const val THREAD_NAME = "bilume-media3-io"
+            Thread(runnable, threadName).apply { isDaemon = true }
     }
 }

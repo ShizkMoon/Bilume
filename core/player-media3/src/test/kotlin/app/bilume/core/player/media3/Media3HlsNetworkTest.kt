@@ -50,6 +50,7 @@ class Media3HlsNetworkTest {
                 cdnClient = client,
                 cacheDirectory = tempFolder.newFolder("cached"),
                 io = DirectIo,
+                manifestIo = DirectIo,
             )
             try {
                 assertTrue(
@@ -70,6 +71,7 @@ class Media3HlsNetworkTest {
                 cdnClient = client,
                 cacheDirectory = tempFolder.newFolder("uncached"),
                 io = manualIo,
+                manifestIo = DirectIo,
             )
             try {
                 assertTrue(
@@ -99,6 +101,7 @@ class Media3HlsNetworkTest {
             cdnClient = client,
             cacheDirectory = tempFolder.newFolder("headers"),
             io = manualIo,
+            manifestIo = DirectIo,
         )
         try {
             val first = runtime.baseDataSourceFactory(
@@ -138,6 +141,7 @@ class Media3HlsNetworkTest {
             cdnClient = client,
             cacheDirectory = tempFolder.newFolder("engine-hls"),
             io = DirectIo,
+            manifestIo = DirectIo,
         )
         try {
             engine.load(

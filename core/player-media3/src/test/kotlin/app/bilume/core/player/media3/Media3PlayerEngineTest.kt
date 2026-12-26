@@ -20,6 +20,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -31,13 +34,17 @@ class Media3PlayerEngineTest {
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
 
-    private fun newEngine(io: Media3Io = DirectMedia3Io): Media3PlayerEngine =
+    private fun newEngine(
+        io: Media3Io = DirectMedia3Io,
+        manifestIo: Media3Io = DirectMedia3Io,
+    ): Media3PlayerEngine =
         Media3PlayerEngine(
             context = context,
             config = Media3PlayerConfig(),
             cdnClient = null,
             cacheDirectory = tempFolder.newFolder(),
             io = io,
+            manifestIo = manifestIo,
         )
 
     @Test
@@ -223,9 +230,10 @@ class Media3PlayerEngineTest {
     }
 
     @Test
-    fun `dash manifest write runs on io and completes pending prepare`() {
+    fun `dash manifest write runs on manifest io and completes pending prepare`() {
         val io = ManualMedia3Io()
-        val engine = newEngine(io)
+        val manifestIo = ManualMedia3Io()
+        val engine = newEngine(io, manifestIo)
         val key = "dash-async-${System.nanoTime()}"
         val xml = """
             <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
@@ -238,22 +246,30 @@ class Media3PlayerEngineTest {
         )
 
         engine.load(PlayableMedia.Dash(manifestXml = xml, cacheKey = key), 0L, false)
+        assertEquals(1, io.pendingCount)
+        assertEquals(1, manifestIo.pendingCount)
         assertFalse(manifestFile.exists())
         assertTrue(engine.state.value is PlayerState.Preparing)
 
+        // 缓存初始化先跑完也不会写清单；清单仍待独立 executor 执行。
         io.runAll()
+        assertFalse(manifestFile.exists())
+        manifestIo.runAll()
         shadowOf(Looper.getMainLooper()).idle()
 
         assertTrue(manifestFile.isFile)
         assertEquals(xml, manifestFile.readText())
+        val player = requireNotNull(engine.media3PlayerForSurface)
+        assertEquals(1, player.mediaItemCount)
         manifestFile.delete()
         engine.release()
     }
 
     @Test
-    fun `dash uri manifest inspection is queued on io before applying`() {
+    fun `dash uri manifest inspection is queued on manifest io before applying`() {
         val io = ManualMedia3Io()
-        val engine = newEngine(io)
+        val manifestIo = ManualMedia3Io()
+        val engine = newEngine(io, manifestIo)
 
         engine.load(
             PlayableMedia.Dash(
@@ -265,17 +281,20 @@ class Media3PlayerEngineTest {
         )
 
         assertTrue(engine.state.value is PlayerState.Preparing)
-        // 缓存初始化 1 个任务 + DASH inspect/apply 1 个任务；解析不在主线程同步执行。
-        assertEquals(2, io.pendingCount)
+        // 缓存初始化在 cache io，DASH inspect/apply 在独立的 manifest io；解析不在主线程同步执行。
+        assertEquals(1, io.pendingCount)
+        assertEquals(1, manifestIo.pendingCount)
+        manifestIo.runAll()
+        shadowOf(Looper.getMainLooper()).idle()
         engine.release()
         io.runAll()
-        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
-    fun `blank dash manifest fails asynchronously on io`() {
+    fun `blank dash manifest fails asynchronously on manifest io`() {
         val io = ManualMedia3Io()
-        val engine = newEngine(io)
+        val manifestIo = ManualMedia3Io()
+        val engine = newEngine(io, manifestIo)
 
         engine.load(
             PlayableMedia.Dash(manifestXml = "  ", cacheKey = "dash-blank-${System.nanoTime()}"),
@@ -284,17 +303,20 @@ class Media3PlayerEngineTest {
         )
 
         assertTrue(engine.state.value is PlayerState.Preparing)
-        assertEquals(2, io.pendingCount)
-        io.runAll()
+        assertEquals(1, io.pendingCount)
+        assertEquals(1, manifestIo.pendingCount)
+        manifestIo.runAll()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(PlayerState.Error(Media3ErrorMapper.manifestError()), engine.state.value)
         engine.release()
+        io.runAll()
     }
 
     @Test
     fun `stale dash manifest completion does not override a newer load`() {
         val io = ManualMedia3Io()
-        val engine = newEngine(io)
+        val manifestIo = ManualMedia3Io()
+        val engine = newEngine(io, manifestIo)
         val key = "dash-stale-${System.nanoTime()}"
         val xml = """
             <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
@@ -311,13 +333,92 @@ class Media3PlayerEngineTest {
         engine.load(PlayableMedia.Unavailable(error), 1_500L, false)
         assertEquals(PlayerState.Error(error), engine.state.value)
 
-        io.runAll()
+        manifestIo.runAll()
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(PlayerState.Error(error), engine.state.value)
         assertEquals(1_500L, engine.positionMs.value)
         manifestFile.delete()
         engine.release()
+        io.runAll()
+    }
+
+    @Test
+    fun `blocked cache initialization does not block dash inspect write apply and prepare`() {
+        val directory = tempFolder.newFolder("blocked-cache")
+        val cacheIo = Media3Io.create()
+        val manifestIo = ManualMedia3Io()
+        val initStarted = CountDownLatch(1)
+        val releaseInit = CountDownLatch(1)
+        val initFinished = CountDownLatch(1)
+        val blockingLease = Media3CacheRegistry.acquire(directory, cacheIo) {
+            initStarted.countDown()
+            releaseInit.await(5, TimeUnit.SECONDS)
+            initFinished.countDown()
+            null
+        }
+        val engine = Media3PlayerEngine(
+            context = context,
+            config = Media3PlayerConfig(),
+            cdnClient = null,
+            cacheDirectory = directory,
+            io = cacheIo,
+            manifestIo = manifestIo,
+        )
+        val key = "dash-blocked-${System.nanoTime()}"
+        val xml = """
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+              <Period id="0" />
+            </MPD>
+        """.trimIndent()
+        val manifestFile = File(
+            File(context.cacheDir, Media3PlayerConfig.DEFAULT_MANIFEST_DIRECTORY_NAME),
+            "$key.mpd",
+        )
+        try {
+            assertTrue(initStarted.await(5, TimeUnit.SECONDS))
+
+            engine.load(PlayableMedia.Dash(manifestXml = xml, cacheKey = key), 0L, false)
+            assertTrue(engine.state.value is PlayerState.Preparing)
+            assertEquals(1, manifestIo.pendingCount)
+
+            // 缓存初始化仍阻塞在 latch 上时，清单 inspect/write 与 applySource/prepare 全部完成。
+            manifestIo.runAll()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1L, releaseInit.count)
+            assertTrue(manifestFile.isFile)
+            assertEquals(xml, manifestFile.readText())
+            val player = requireNotNull(engine.media3PlayerForSurface)
+            assertEquals(1, player.mediaItemCount)
+        } finally {
+            releaseInit.countDown()
+            assertTrue(initFinished.await(5, TimeUnit.SECONDS))
+            manifestFile.delete()
+            engine.release()
+            blockingLease.release(cacheIo)
+            manifestIo.runAll()
+        }
+    }
+
+    @Test
+    fun `release shuts down cache and manifest executors`() {
+        val io = ManualMedia3Io()
+        val manifestIo = ManualMedia3Io()
+        val engine = newEngine(io, manifestIo)
+
+        engine.release()
+        io.runAll()
+
+        assertTrue(io.isShutdown)
+        assertTrue(manifestIo.isShutdown)
+        var rejected = false
+        try {
+            manifestIo.submit {}
+        } catch (_: RejectedExecutionException) {
+            rejected = true
+        }
+        assertTrue(rejected)
     }
     @Test
     fun `player error stops and clears media and allows reload`() {
@@ -371,8 +472,11 @@ private class ManualMedia3Io : Media3Io {
     val pendingCount: Int
         get() = tasks.size
 
+    val isShutdown: Boolean
+        get() = closed
+
     override fun submit(task: Runnable) {
-        check(!closed) { "ManualMedia3Io is shut down" }
+        if (closed) throw RejectedExecutionException("ManualMedia3Io is shut down")
         tasks.addLast(task)
     }
 
@@ -385,5 +489,4 @@ private class ManualMedia3Io : Media3Io {
             tasks.removeFirst().run()
         }
     }
-
 }

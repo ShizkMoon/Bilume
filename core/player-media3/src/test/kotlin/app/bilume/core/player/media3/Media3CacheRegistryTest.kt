@@ -19,6 +19,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -37,13 +41,18 @@ class Media3CacheRegistryTest {
         client.close()
     }
 
-    private fun createRuntime(directory: File, io: Media3Io = DirectIo): Media3PlaybackRuntime =
+    private fun createRuntime(
+        directory: File,
+        io: Media3Io = DirectIo,
+        manifestIo: Media3Io = DirectIo,
+    ): Media3PlaybackRuntime =
         Media3PlayerFactory.create(
             context = context,
             config = Media3PlayerConfig(),
             cdnClient = client,
             cacheDirectory = directory,
             io = io,
+            manifestIo = manifestIo,
         )
 
     @Test
@@ -155,6 +164,7 @@ class Media3CacheRegistryTest {
             cdnClient = client,
             cacheDirectory = directory,
             io = DirectIo,
+            manifestIo = DirectIo,
         )
         val second = Media3PlayerEngine(
             context = context,
@@ -162,6 +172,7 @@ class Media3CacheRegistryTest {
             cdnClient = client,
             cacheDirectory = directory,
             io = DirectIo,
+            manifestIo = DirectIo,
         )
         try {
             assertTrue(SimpleCache.isCacheFolderLocked(directory))
@@ -188,6 +199,45 @@ class Media3CacheRegistryTest {
         } finally {
             first.release()
             second.release()
+        }
+    }
+
+    @Test
+    fun `concurrent acquire and release keeps shared cache directory consistent`() {
+        val directory = tempFolder.newFolder("concurrent")
+        val workers = 4
+        val iterations = 5
+        val start = CountDownLatch(1)
+        val failures = Collections.synchronizedList(mutableListOf<Throwable>())
+        val pool = Executors.newFixedThreadPool(workers)
+        try {
+            repeat(workers) {
+                pool.execute {
+                    try {
+                        start.await(5, TimeUnit.SECONDS)
+                        repeat(iterations) {
+                            val lease = Media3CacheRegistry.acquire(directory, DirectIo) {
+                                Media3CacheHandle.create(context, directory, 1_000_000L)
+                            }
+                            try {
+                                lease.cacheOrNull()
+                            } finally {
+                                lease.release(DirectIo)
+                            }
+                        }
+                    } catch (throwable: Throwable) {
+                        failures += throwable
+                    }
+                }
+            }
+            start.countDown()
+            pool.shutdown()
+            assertTrue("并发 acquire/release 超时", pool.awaitTermination(30, TimeUnit.SECONDS))
+            assertTrue("并发 acquire/release 失败: $failures", failures.isEmpty())
+            assertFalse(SimpleCache.isCacheFolderLocked(directory))
+            assertTrue(Media3CacheAdmin.clearStreamingCache(directory))
+        } finally {
+            pool.shutdownNow()
         }
     }
 

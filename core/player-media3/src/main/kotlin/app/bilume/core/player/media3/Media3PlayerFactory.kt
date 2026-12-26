@@ -348,6 +348,7 @@ internal class Media3PlaybackRuntime(
     private val config: Media3PlayerConfig,
     private val cacheLease: Media3CacheLease,
     val io: Media3Io,
+    val manifestIo: Media3Io,
 ) : Closeable {
     private val extractorsFactory = DefaultExtractorsFactory()
 
@@ -404,8 +405,12 @@ internal class Media3PlaybackRuntime(
         try {
             player.release()
         } finally {
-            cacheLease.release(io)
-            io.shutdown()
+            try {
+                cacheLease.release(io)
+            } finally {
+                io.shutdown()
+                manifestIo.shutdown()
+            }
         }
     }
 }
@@ -417,6 +422,7 @@ internal object Media3PlayerFactory {
         cdnClient: CdnClient,
         cacheDirectory: File = defaultCacheDirectory(context),
         io: Media3Io = Media3Io.create(),
+        manifestIo: Media3Io = Media3Io.createManifest(),
         capabilities: TrackSelectionCapabilities? = null,
     ): Media3PlaybackRuntime {
         val appContext = context.applicationContext
@@ -438,19 +444,27 @@ internal object Media3PlayerFactory {
                 .build()
         } catch (exception: Exception) {
             io.shutdown()
+            manifestIo.shutdown()
             throw exception
         }
-        val cacheLease = Media3CacheRegistry.acquire(
-            directory = cacheDirectory,
-            io = io,
-            createHandle = {
-                Media3CacheHandle.create(
-                    context = appContext,
-                    directory = cacheDirectory,
-                    maxBytes = Media3StreamingCacheLimits.resolve(config.cacheMaxBytes),
-                )
-            },
-        )
+        val cacheLease = try {
+            Media3CacheRegistry.acquire(
+                directory = cacheDirectory,
+                io = io,
+                createHandle = {
+                    Media3CacheHandle.create(
+                        context = appContext,
+                        directory = cacheDirectory,
+                        maxBytes = Media3StreamingCacheLimits.resolve(config.cacheMaxBytes),
+                    )
+                },
+            )
+        } catch (exception: Exception) {
+            player.release()
+            io.shutdown()
+            manifestIo.shutdown()
+            throw exception
+        }
         return Media3PlaybackRuntime(
             player = player,
             appContext = appContext,
@@ -458,6 +472,7 @@ internal object Media3PlayerFactory {
             config = config,
             cacheLease = cacheLease,
             io = io,
+            manifestIo = manifestIo,
         )
     }
 
