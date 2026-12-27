@@ -96,6 +96,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediaTheme
 import app.bilume.core.designsystem.BilumeInlineStateMessage
 import app.bilume.core.designsystem.BilumeLoading
 import app.bilume.core.designsystem.BilumeMotion
@@ -122,7 +123,6 @@ private const val VIDEO_TAB_INFO = 0
 private const val VIDEO_TAB_COMMENTS = 1
 private const val VIDEO_TAB_RELATED = 2
 private const val VIDEO_TAB_COUNT = 3
-private val VideoStageColor = Color(0xFF08080B)
 
 private enum class VideoNormalLayoutMode { SinglePane, TwoPane }
 
@@ -478,7 +478,7 @@ fun VideoScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(Color.Black),
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
         )
         VideoPlayerHostLayout(
             normalMode = if (twoPane) VideoNormalLayoutMode.TwoPane else VideoNormalLayoutMode.SinglePane,
@@ -847,6 +847,7 @@ private fun VideoPlayerSlot(
             )
         },
     ) {
+        BilumeMediaTheme {
         VideoPlayerPane(
             engine = viewModel.playerEngine,
             playerState = playerState,
@@ -871,6 +872,7 @@ private fun VideoPlayerSlot(
             onVerticalPageScroll = onVerticalPageScroll,
             coverUrl = uiState.detail?.coverUrl,
         )
+        }
     }
 }
 
@@ -1045,7 +1047,7 @@ private fun VideoStageBackdrop(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .clip(MaterialTheme.shapes.medium)
-            .background(VideoStageColor),
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest),
     )
 }
 

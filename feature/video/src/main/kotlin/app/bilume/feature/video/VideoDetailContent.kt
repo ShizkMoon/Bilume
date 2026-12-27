@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -67,6 +68,7 @@ import app.bilume.core.designsystem.bilumeFocusBorder
 import app.bilume.core.model.VideoDetail
 import app.bilume.core.model.VideoPage
 import app.bilume.core.model.VideoSummary
+import app.bilume.core.ui.CoinGlyph
 import app.bilume.core.ui.RichText
 import app.bilume.core.ui.UserAvatar
 import app.bilume.core.ui.VideoCard
@@ -315,7 +317,7 @@ private fun VideoActionBar(
             shape = actionSegmentShape(index = 1, count = itemCount),
             active = action.coined,
             stateLabel = if (action.coined) "已投币" else "未投币",
-            glyph = { tint, _ -> CoinGlyph(tint = tint) },
+            glyph = { tint, container -> CoinGlyph(tint = tint, filled = false, cutout = container) },
             onClick = onAddCoin,
             modifier = Modifier.weight(1f),
         )
@@ -360,17 +362,12 @@ private fun VideoActionBar(
     }
 }
 
-private fun actionSegmentShape(index: Int, count: Int): Shape {
-    val outer = 16.dp
-    val inner = 4.dp
-    val start = if (index == 0) outer else inner
-    val end = if (index == count - 1) outer else inner
-    return RoundedCornerShape(
-        topStart = start,
-        bottomStart = start,
-        topEnd = end,
-        bottomEnd = end,
-    )
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun actionSegmentShape(index: Int, count: Int): Shape = when (index) {
+    0 -> ButtonGroupDefaults.connectedLeadingButtonShape
+    count - 1 -> ButtonGroupDefaults.connectedTrailingButtonShape
+    else -> ButtonGroupDefaults.connectedMiddleButtonShapes().shape
 }
 
 @Composable
@@ -501,26 +498,6 @@ private fun VideoActionItem(
 private const val ActionPressScale = 0.95f
 private const val ActionPopScale = 1.06f
 private const val ActionPopMillis = 140L
-
-@Composable
-private fun CoinGlyph(tint: Color) {
-    Box(
-        modifier = Modifier
-            .size(20.dp)
-            .border(1.5.dp, tint, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "币",
-            style = MaterialTheme.typography.labelSmallEmphasized.copy(
-                fontSize = 10.sp,
-                lineHeight = 10.sp,
-            ),
-            color = tint,
-            maxLines = 1,
-        )
-    }
-}
 
 @Composable
 private fun VideoDescriptionSection(description: String) {

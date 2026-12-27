@@ -122,12 +122,12 @@ internal fun shellMotionPolicy(reduceMotion: Boolean): ShellMotionPolicy =
 
 internal fun <T> shellSpatialSpec(policy: ShellMotionPolicy): FiniteAnimationSpec<T> = when (policy) {
     ShellMotionPolicy.Snap -> snap()
-    ShellMotionPolicy.Animated -> MotionScheme.standard().defaultSpatialSpec()
+    ShellMotionPolicy.Animated -> MotionScheme.expressive().defaultSpatialSpec()
 }
 
 internal fun <T> shellEffectsSpec(policy: ShellMotionPolicy): FiniteAnimationSpec<T> = when (policy) {
     ShellMotionPolicy.Snap -> snap()
-    ShellMotionPolicy.Animated -> MotionScheme.standard().fastEffectsSpec()
+    ShellMotionPolicy.Animated -> MotionScheme.expressive().fastEffectsSpec()
 }
 
 /**

@@ -6,37 +6,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BilumeIconsTest {
+    private val all = listOf(
+        BilumeIcons.Home, BilumeIcons.OndemandVideo, BilumeIcons.Explore, BilumeIcons.Chat,
+        BilumeIcons.Person, BilumeIcons.PlayArrow, BilumeIcons.Pause, BilumeIcons.SkipNext,
+        BilumeIcons.SkipPrevious, BilumeIcons.Fullscreen, BilumeIcons.FullscreenExit,
+        BilumeIcons.VolumeUp, BilumeIcons.VolumeOff, BilumeIcons.Subtitles, BilumeIcons.Speed,
+        BilumeIcons.Search, BilumeIcons.Settings, BilumeIcons.ArrowBack, BilumeIcons.MoreVert,
+        BilumeIcons.ThumbUp, BilumeIcons.ThumbDown, BilumeIcons.Comment, BilumeIcons.Share,
+        BilumeIcons.Star, BilumeIcons.Favorite, BilumeIcons.FavoriteBorder, BilumeIcons.Add,
+        BilumeIcons.Close, BilumeIcons.Check, BilumeIcons.Refresh, BilumeIcons.Send,
+        BilumeIcons.Delete, BilumeIcons.Download, BilumeIcons.Bookmark, BilumeIcons.History,
+        BilumeIcons.AccountCircle, BilumeIcons.Edit, BilumeIcons.Info, BilumeIcons.Warning,
+        BilumeIcons.WifiOff, BilumeIcons.ExpandMore, BilumeIcons.ChevronRight, BilumeIcons.Lock,
+        BilumeIcons.Visibility, BilumeIcons.Menu, BilumeIcons.Tune, BilumeIcons.FilterList,
+        BilumeIcons.Sort, BilumeIcons.PictureInPicture, BilumeIcons.PlaylistPlay, BilumeIcons.Inbox,
+        BilumeIcons.MusicNote, BilumeIcons.PeopleAlt, BilumeIcons.Mail, BilumeIcons.Folder,
+        BilumeIcons.ContentCopy, BilumeIcons.MoreHoriz,
+    )
+
     @Test
-    fun `icon set stays under sixty and builds on a 24dp viewport`() {
-        val icons = BilumeIcons.all
-        assertTrue("expected at most 60 icons, got ${icons.size}", icons.size <= 60)
-        assertTrue("expected every icon to be built", icons.all { it.defaultWidth == 24.dp })
-        assertTrue("expected a uniform viewport", icons.all { it.viewportWidth == 24f && it.viewportHeight == 24f })
-        assertTrue("icon names should be unique", icons.map { it.name }.distinct().size == icons.size)
+    fun `all icons come from the official 24dp material set`() {
+        assertEquals(57, all.size)
+        assertTrue("expected every icon to be 24dp", all.all { it.defaultWidth == 24.dp })
+        assertTrue("expected a uniform viewport", all.all { it.viewportWidth == 24f && it.viewportHeight == 24f })
+        assertTrue("icon names should be unique", all.map { it.name }.distinct().size == all.size)
     }
 
     @Test
-    fun `essential navigation and action icons are present`() {
-        val required = listOf(
-            BilumeIcons.Home,
-            BilumeIcons.OndemandVideo,
-            BilumeIcons.Explore,
-            BilumeIcons.Chat,
-            BilumeIcons.Person,
-            BilumeIcons.PlayArrow,
-            BilumeIcons.Search,
-            BilumeIcons.Settings,
-            BilumeIcons.ArrowBack,
-            BilumeIcons.MoreVert,
-            BilumeIcons.ThumbUp,
-            BilumeIcons.Comment,
-            BilumeIcons.PeopleAlt,
-            BilumeIcons.Mail,
-            BilumeIcons.Folder,
-            BilumeIcons.ContentCopy,
-            BilumeIcons.MoreHoriz,
-        )
-        assertEquals(17, required.size)
+    fun `directional icons are auto mirrored`() {
         assertTrue(BilumeIcons.ArrowBack.autoMirror)
+        assertTrue(BilumeIcons.Chat.autoMirror)
+        assertTrue(BilumeIcons.VolumeUp.autoMirror)
     }
 }

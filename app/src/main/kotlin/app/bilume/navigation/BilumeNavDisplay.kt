@@ -419,11 +419,9 @@ fun BilumeNavDisplay(
             backStack.switchRoot(NavigationDestination.HOME)
         }
     }
-    // Platform-level scene transitions use the standard motion scheme, not the expressive theme
-    // default: the expressive spatial spring (damping 0.8) overshoots, and DESIGN.md forbids
-    // bouncy springs for large transitions ("大转场不用 bouncy spring"). Effects specs are
-    // identical in both schemes, so fades are unaffected.
-    val motion = MotionScheme.standard()
+    // Platform-level scene transitions follow the expressive motion scheme so every transition
+    // shares the theme's spatial and effects specs.
+    val motion = MotionScheme.expressive()
     val reduceMotion = rememberReduceMotion()
     val transitionSpec: SceneTransitionScope.() -> ContentTransform = {
         when {

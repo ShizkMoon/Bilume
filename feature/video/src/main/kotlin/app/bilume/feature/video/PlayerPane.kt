@@ -68,6 +68,8 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -138,7 +140,6 @@ import app.bilume.core.danmaku.ui.DanmakuOverlay
 import app.bilume.core.danmaku.ui.DanmakuOverlayClock
 import app.bilume.core.danmaku.ui.rememberDanmakuSession
 import app.bilume.core.datastore.VideoQuality
-import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIconButton
 import app.bilume.core.designsystem.BilumeIcons
@@ -271,7 +272,7 @@ fun VideoPlayerPane(
     val isPlaying = playerState.isPlayingState()
     val isBuffering = playerState.isBufferingState()
     val reduceMotion = rememberReduceMotion()
-    val playerMotion = MotionScheme.standard()
+    val playerMotion = MotionScheme.expressive()
     val controlsFadeSpec: FiniteAnimationSpec<Float> =
         if (reduceMotion) BilumeMotion.reducedFade() else playerMotion.fastEffectsSpec()
     val durationMs = playerState.durationOrZero(engine.durationMs)
@@ -480,7 +481,7 @@ fun VideoPlayerPane(
 
     Box(
         modifier = modifier
-            .background(BilumeFixedColors.PlayerBackground)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .onSizeChanged { size ->
                 playerWidthPx = size.width
                 playerHeightPx = size.height
@@ -779,7 +780,7 @@ fun VideoPlayerPane(
                         shapes = MaterialTheme.shapes,
                         typography = MaterialTheme.typography,
                     ) {
-                        CompositionLocalProvider(LocalContentColor provides BilumeFixedColors.PlayerChrome) {
+                        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                             Box(Modifier.fillMaxSize()) {
                                 PlayerTopBar(
                                     title = playerTitle(uiState),
@@ -878,8 +879,8 @@ fun VideoPlayerPane(
                                             .bilumeFocusBorder(pressShape),
                                         shape = pressShape,
                                         colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = BilumeFixedColors.PlayerControlContainer,
-                                            contentColor = BilumeFixedColors.PlayerChrome,
+                                            containerColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                         ),
                                         interactionSource = playInteraction,
                                     ) {
@@ -887,7 +888,7 @@ fun VideoPlayerPane(
                                             icon = if (isPlaying) BilumeIcons.Pause else BilumeIcons.PlayArrow,
                                             contentDescription = if (isPlaying) "暂停" else "播放",
                                             size = 36.dp,
-                                            tint = BilumeFixedColors.PlayerChrome,
+                                            tint = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }
@@ -954,8 +955,8 @@ fun VideoPlayerPane(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(48.dp),
-                    color = BilumeFixedColors.PlayerChrome,
-                    trackColor = BilumeFixedColors.PlayerChrome.copy(alpha = 0.24f),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
                 )
             }
 
@@ -1030,7 +1031,7 @@ private fun PlayerCoverPlaceholder(
     coverUrl: String?,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier.background(BilumeFixedColors.PlayerBackground)) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest)) {
         val normalized = remember(coverUrl) { BiliImageUrl.normalize(coverUrl) }
         var retryOriginal by remember(coverUrl) { mutableStateOf(false) }
         var failed by remember(coverUrl) { mutableStateOf(false) }
@@ -1101,7 +1102,7 @@ private fun PlayerScrims(
                     .height(topScrimHeight)
                     .background(
                         Brush.verticalGradient(
-                            0f to BilumeFixedColors.PlayerScrim,
+                            0f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
                             1f to Color.Transparent,
                         ),
                     ),
@@ -1114,7 +1115,7 @@ private fun PlayerScrims(
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            1f to BilumeFixedColors.PlayerScrim,
+                            1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
                         ),
                     ),
             )
@@ -1326,7 +1327,7 @@ private fun PlayerTopBar(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMediumEmphasized,
-                color = BilumeFixedColors.PlayerChrome,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -1551,7 +1552,7 @@ private fun PlayerSystemStatusCapsule(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .clip(CircleShape)
-            .background(BilumeFixedColors.PlayerControlContainer)
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f))
             .padding(horizontal = 10.dp, vertical = 4.dp)
             .clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
@@ -1563,7 +1564,7 @@ private fun PlayerSystemStatusCapsule(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.labelMediumEmphasized.copy(
                     fontFeatureSettings = "tnum",
                 ),
-                color = BilumeFixedColors.PlayerChrome,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -1573,7 +1574,7 @@ private fun PlayerSystemStatusCapsule(modifier: Modifier = Modifier) {
             Text(
                 text = network,
                 style = MaterialTheme.typography.labelSmallEmphasized,
-                color = BilumeFixedColors.PlayerChrome,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -1582,7 +1583,7 @@ private fun PlayerSystemStatusCapsule(modifier: Modifier = Modifier) {
             Text(
                 text = formatBatteryStatus(battery),
                 style = MaterialTheme.typography.labelSmallEmphasized,
-                color = BilumeFixedColors.PlayerChrome,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -1861,12 +1862,12 @@ private fun PlayerBottomBar(
                 containerColor = if (temporarySpeed) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
-                    BilumeFixedColors.PlayerControlContainer
+                    MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f)
                 },
                 contentColor = if (temporarySpeed) {
                     MaterialTheme.colorScheme.onPrimaryContainer
                 } else {
-                    BilumeFixedColors.PlayerChrome
+                    MaterialTheme.colorScheme.onSurface
                 },
                 compact = true,
             )
@@ -1977,7 +1978,7 @@ private fun PositionTimeText(
     Text(
         text = timeText,
         style = MaterialTheme.typography.labelSmallEmphasized.copy(fontFeatureSettings = "tnum"),
-        color = BilumeFixedColors.PlayerChrome,
+        color = MaterialTheme.colorScheme.onSurface,
         maxLines = 1,
         modifier = modifier.padding(horizontal = 2.dp),
     )
@@ -2058,197 +2059,75 @@ private fun PositionSlider(
     onDragHoldChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     bufferedPositionMs: Long = 0L,
-    activeColor: Color = BilumeFixedColors.PlayerChrome,
-    inactiveColor: Color = BilumeFixedColors.PlayerChrome.copy(alpha = 0.32f),
-    bufferedColor: Color = BilumeFixedColors.PlayerChrome.copy(alpha = 0.55f),
+    activeColor: Color = MaterialTheme.colorScheme.onSurface,
+    inactiveColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
+    bufferedColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
 ) {
     val position by positionMs.collectAsStateWithLifecycle()
     val duration = durationMs.coerceAtLeast(0L)
-    val isMouse = LocalPointerSource.current == BilumePointerSource.Mouse
-    val density = LocalDensity.current
-    val insetPx = with(density) { SeekThumbRadiusActive.toPx() }
-    val bubbleGapPx = with(density) { (SeekBubbleGap + SeekThumbRadiusActive).roundToPx() }
-    var widthPx by remember { mutableIntStateOf(0) }
-    var hovered by remember { mutableStateOf(false) }
     val dragging = dragValue.value != null
     val shownPosition = dragValue.value?.toLong()?.coerceIn(0L, duration)
         ?: position.coerceIn(0L, duration)
-    val latestPosition by rememberUpdatedState(position)
+    val fraction = if (duration > 0L) seekFraction(shownPosition, duration) else 0f
     val latestOnSeek by rememberUpdatedState(onSeek)
     val latestOnResetHide by rememberUpdatedState(onResetHide)
     val latestOnDragHoldChange by rememberUpdatedState(onDragHoldChange)
-    val trackHeight by animateDpAsState(
-        targetValue = seekTrackHeightDp(dragging || (hovered && duration > 0L)).dp,
-        animationSpec = BilumeMotion.spatialFast(),
-        label = "seekTrackHeight",
-    )
-    val thumbRadius by animateDpAsState(
-        targetValue = seekThumbRadiusDp(dragging).dp,
-        animationSpec = BilumeMotion.spatialFast(),
-        label = "seekThumbRadius",
-    )
-
-    fun preview(fraction: Float) {
-        if (dragValue.value == null) latestOnDragHoldChange(true)
-        dragValue.value = seekPositionMs(fraction, duration).toFloat()
-        latestOnResetHide()
-    }
-
-    fun finishDrag() {
-        val target = dragValue.value
-        if (target != null) latestOnSeek(target.toLong())
-        dragValue.value = null
-        if (target != null) latestOnDragHoldChange(false)
-        latestOnResetHide()
-    }
+    val density = LocalDensity.current
+    var widthPx by remember { mutableIntStateOf(0) }
 
     Box(
         modifier = modifier
             .heightIn(min = SeekTouchHeight)
-            .onSizeChanged { widthPx = it.width }
-            .then(if (duration > 0L) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .pointerInput(duration) {
-                if (duration <= 0L) {
-                    hovered = false
-                    return@pointerInput
-                }
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull() ?: continue
-                        if (change.type != PointerType.Mouse) {
-                            hovered = false
-                            continue
-                        }
-                        when (event.type) {
-                            PointerEventType.Enter,
-                            PointerEventType.Move,
-                            -> hovered = true
-                            PointerEventType.Exit -> hovered = false
-                            else -> Unit
-                        }
-                    }
-                }
-            }
-            .semantics {
-                contentDescription = "播放进度"
-                if (duration > 0L) {
-                    progressBarRangeInfo = ProgressBarRangeInfo(
-                        current = seekFraction(shownPosition, duration),
-                        range = 0f..1f,
-                    )
-                    setProgress { target ->
-                        latestOnSeek(seekPositionMs(target, duration))
-                        latestOnResetHide()
-                        true
-                    }
-                }
-            }
-            .pointerInput(duration, isMouse) {
-                if (duration <= 0L) return@pointerInput
-                var dragFraction = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        dragFraction = if (isMouse) {
-                            seekTapFraction(offset.x, widthPx.toFloat(), insetPx)
-                        } else {
-                            seekFraction(latestPosition, duration)
-                        }
-                        preview(dragFraction)
-                    },
-                    onDragEnd = { finishDrag() },
-                    onDragCancel = { finishDrag() },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        dragFraction = if (isMouse) {
-                            seekTapFraction(change.position.x, widthPx.toFloat(), insetPx)
-                        } else {
-                            seekDragFraction(dragFraction, dragAmount, widthPx - insetPx * 2f)
-                        }
-                        preview(dragFraction)
-                    },
-                )
-            }
-            .pointerInput(duration, isMouse) {
-                if (duration <= 0L) return@pointerInput
-                detectTapGestures { offset ->
-                    val fraction = seekTapFraction(offset.x, widthPx.toFloat(), insetPx)
-                    latestOnResetHide()
-                    latestOnSeek(seekPositionMs(fraction, duration))
-                }
-            }
-            .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                val target = seekKeyboardTarget(event.key, shownPosition, duration) ?: return@onKeyEvent false
-                latestOnResetHide()
-                latestOnSeek(target)
-                true
-            }
-            .focusable()
-            .bilumeFocusBorder(MaterialTheme.shapes.small),
+            .onSizeChanged { widthPx = it.width },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(
+        Slider(
+            value = fraction,
+            onValueChange = { next ->
+                if (duration > 0L) {
+                    if (dragValue.value == null) latestOnDragHoldChange(true)
+                    dragValue.value = seekPositionMs(next, duration).toFloat()
+                    latestOnResetHide()
+                }
+            },
+            onValueChangeFinished = {
+                val target = dragValue.value
+                if (target != null) {
+                    latestOnSeek(target.toLong())
+                    latestOnDragHoldChange(false)
+                }
+                dragValue.value = null
+                latestOnResetHide()
+            },
+            enabled = duration > 0L,
+            colors = SliderDefaults.colors(
+                thumbColor = activeColor,
+                activeTrackColor = activeColor,
+                inactiveTrackColor = inactiveColor,
+                disabledThumbColor = activeColor.copy(alpha = 0.38f),
+                disabledActiveTrackColor = inactiveColor,
+                disabledInactiveTrackColor = inactiveColor.copy(alpha = 0.12f),
+            ),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(SeekThumbRadiusActive * 2),
-        ) {
-            val trackY = size.height / 2f
-            val trackPx = trackHeight.toPx()
-            val thumbPx = thumbRadius.toPx()
-            val startX = insetPx
-            val endX = (size.width - insetPx).coerceAtLeast(startX)
-            val span = endX - startX
-            fun x(fraction: Float): Float = startX + span * fraction
-            val fraction = seekFraction(shownPosition, duration)
-            val bufferedFraction = seekFraction(bufferedPositionMs, duration)
-            drawLine(
-                color = inactiveColor,
-                start = Offset(startX, trackY),
-                end = Offset(endX, trackY),
-                strokeWidth = trackPx,
-                cap = StrokeCap.Round,
-            )
-            if (duration > 0L && bufferedFraction > fraction) {
-                drawLine(
-                    color = bufferedColor,
-                    start = Offset(x(fraction), trackY),
-                    end = Offset(x(bufferedFraction), trackY),
-                    strokeWidth = trackPx,
-                    cap = StrokeCap.Round,
-                )
-            }
-            if (duration > 0L && fraction > 0f) {
-                drawLine(
-                    color = activeColor,
-                    start = Offset(startX, trackY),
-                    end = Offset(x(fraction), trackY),
-                    strokeWidth = trackPx,
-                    cap = StrokeCap.Round,
-                )
-            }
-            drawCircle(
-                color = activeColor,
-                radius = thumbPx,
-                center = Offset(x(fraction), trackY),
-            )
-        }
-
+                .semantics { contentDescription = "播放进度" },
+        )
         val previewMs = dragValue.value?.toLong()
         if (previewMs != null && duration > 0L) {
             val targetFraction = seekFraction(previewMs, duration)
+            val bubbleGapPx = with(density) { SeekBubbleGap.roundToPx() }
             Surface(
-                color = BilumeFixedColors.DurationBadgeScrim,
-                contentColor = BilumeFixedColors.PlayerChrome,
+                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.60f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
+                    .align(Alignment.TopStart)
                     .layout { measurable, constraints ->
                         val bubble = measurable.measure(
                             constraints.copy(minWidth = 0, minHeight = 0),
                         )
                         layout(0, 0) {
-                            val center = insetPx + (widthPx - insetPx * 2f) * targetFraction
+                            val center = widthPx * targetFraction
                             val x = seekBubbleX(center, bubble.width, widthPx)
                             bubble.place(x, -bubble.height - bubbleGapPx)
                         }
@@ -2272,8 +2151,8 @@ private fun PlayerTextButton(
     text: String,
     description: String,
     onClick: () -> Unit,
-    containerColor: Color = BilumeFixedColors.PlayerControlContainer,
-    contentColor: Color = BilumeFixedColors.PlayerChrome,
+    containerColor: Color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     compact: Boolean = false,
 ) {
     PlayerPillButton(
@@ -2294,8 +2173,8 @@ private fun PlayerPillButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     contentDescription: String? = null,
-    containerColor: Color = BilumeFixedColors.PlayerControlContainer,
-    contentColor: Color = BilumeFixedColors.PlayerChrome,
+    containerColor: Color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     compact: Boolean = false,
 ) {
     Button(
@@ -2361,14 +2240,14 @@ private fun PlayerIconButton(
             .bilumeFocusBorder(IconButtonDefaults.filledShape),
         shapes = IconButtonDefaults.shapes(),
         colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = BilumeFixedColors.PlayerControlContainer,
-            contentColor = BilumeFixedColors.PlayerChrome,
+            containerColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
         BilumeIcon(
             icon = icon,
             contentDescription = contentDescription,
-            tint = BilumeFixedColors.PlayerChrome,
+            tint = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -2403,28 +2282,28 @@ private fun PlayerEndedOverlay(
     Column(
         modifier = modifier
             .padding(16.dp)
-            .background(BilumeFixedColors.PlayerControlContainer, MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f), MaterialTheme.shapes.medium)
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = "播放结束",
             style = MaterialTheme.typography.titleMediumEmphasized,
-            color = BilumeFixedColors.PlayerChrome,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlayerPillButton(
                 text = "重播",
                 onClick = actions.onReplay,
-                containerColor = BilumeFixedColors.PlayerChrome,
-                contentColor = BilumeFixedColors.PlayerBackground,
+                containerColor = MaterialTheme.colorScheme.onSurface,
+                contentColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             )
             PlayerPillButton(
                 text = "下一个",
                 onClick = actions.onNext,
-                containerColor = BilumeFixedColors.PlayerChrome,
-                contentColor = BilumeFixedColors.PlayerBackground,
+                containerColor = MaterialTheme.colorScheme.onSurface,
+                contentColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             )
         }
     }
@@ -2446,13 +2325,13 @@ private fun GestureFeedback(
     } ?: return
     Surface(
         modifier = modifier,
-        color = BilumeFixedColors.PlayerControlContainer,
+        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
         shape = MaterialTheme.shapes.medium,
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.titleMediumEmphasized.copy(fontFeatureSettings = "tnum"),
-            color = BilumeFixedColors.PlayerChrome,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
     }

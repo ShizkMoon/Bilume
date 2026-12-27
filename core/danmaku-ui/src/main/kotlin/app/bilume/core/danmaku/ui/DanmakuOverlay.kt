@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -124,9 +125,10 @@ private fun DanmakuOverlayInternal(
     val sessionMetrics = session.textMetrics as? ComposeDanmakuTextMetrics
     val metrics = sessionMetrics ?: fallbackMetrics
     val quality = remember { DanmakuQualityPolicy() }
-    val textShadow = remember {
+    val shadowColor = MaterialTheme.colorScheme.scrim.copy(alpha = SHADOW_ALPHA)
+    val textShadow = remember(shadowColor) {
         Shadow(
-            color = Color.Black.copy(alpha = SHADOW_ALPHA),
+            color = shadowColor,
             offset = Offset(SHADOW_OFFSET_PX, SHADOW_OFFSET_PX),
             blurRadius = SHADOW_BLUR_PX,
         )

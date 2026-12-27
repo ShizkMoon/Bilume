@@ -38,9 +38,9 @@ import app.bilume.core.common.AppResult
 import app.bilume.core.danmaku.DanmakuConfig
 import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.EmbyPlayRequest
-import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediaTheme
 import app.bilume.core.designsystem.bilumeInitialFocus
 
 /**
@@ -87,6 +87,7 @@ fun EmbyAnimePlayerScreen(
 
     val media = request
     if (media != null) {
+        BilumeMediaTheme {
         AnimePlayerScreen(
             repository = repository,
             subjectId = subjectId,
@@ -103,13 +104,14 @@ fun EmbyAnimePlayerScreen(
             directMedia = media,
             modifier = modifier,
         )
+        }
         return
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BilumeFixedColors.PlayerBackground)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .bilumeInitialFocus(focusRequester)
             .semantics { contentDescription = "播放器" }
             .focusable(),
@@ -129,14 +131,14 @@ fun EmbyAnimePlayerScreen(
                 BilumeIcon(
                     icon = BilumeIcons.ArrowBack,
                     contentDescription = "返回",
-                    tint = BilumeFixedColors.PlayerChrome,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     size = 24.dp,
                 )
             }
             Text(
                 text = episodeLabel.ifBlank { subjectTitle },
                 style = MaterialTheme.typography.titleMedium,
-                color = BilumeFixedColors.PlayerChrome,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -159,13 +161,13 @@ fun EmbyAnimePlayerScreen(
                 Text(
                     text = "无法获取播放地址",
                     style = MaterialTheme.typography.titleMedium,
-                    color = BilumeFixedColors.PlayerChrome,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = errorMessage ?: "检查 Emby 源配置后重试",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = BilumeFixedColors.PlayerChrome.copy(alpha = 0.72f),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(24.dp))
@@ -173,8 +175,8 @@ fun EmbyAnimePlayerScreen(
                     onClick = { retryKey++ },
                     modifier = Modifier.heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = BilumeFixedColors.PlayerChrome,
-                        contentColor = BilumeFixedColors.PlayerBackground,
+                        containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     ),
                 ) {
                     Text("重试")
@@ -184,7 +186,7 @@ fun EmbyAnimePlayerScreen(
                     onClick = onBack,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("返回", color = BilumeFixedColors.PlayerChrome)
+                    Text("返回", color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

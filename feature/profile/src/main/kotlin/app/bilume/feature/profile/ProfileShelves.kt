@@ -57,9 +57,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.carousel.CarouselItemDrawInfo
-import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediaTheme
 import app.bilume.core.designsystem.BilumeSkeleton
 import app.bilume.core.designsystem.BilumeSkeletonPulseProvider
 import app.bilume.core.designsystem.LocalPointerSource
@@ -419,17 +419,18 @@ private fun CarouselItemScope.CarouselVideoCard(
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.38f to BilumeFixedColors.ScrimOnMedia.copy(alpha = 0.68f),
-                            1f to BilumeFixedColors.ScrimOnMedia,
+                            0.38f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f).copy(alpha = 0.68f),
+                            1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
                         ),
                     )
                     .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
             ) {
+                BilumeMediaTheme {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.bodyMediumEmphasized,
-                        color = BilumeFixedColors.OnMedia,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -437,7 +438,7 @@ private fun CarouselItemScope.CarouselVideoCard(
                         Text(
                             text = meta,
                             style = MaterialTheme.typography.labelSmall,
-                            color = BilumeFixedColors.OnMedia.copy(alpha = 0.86f),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.graphicsLayer {
@@ -447,6 +448,7 @@ private fun CarouselItemScope.CarouselVideoCard(
                         )
                     }
                 }
+                }
             }
             item.progressFraction?.takeIf { it > 0f }?.let { fraction ->
                 Box(
@@ -454,7 +456,7 @@ private fun CarouselItemScope.CarouselVideoCard(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(ProfileProgressBarHeight)
-                        .background(BilumeFixedColors.ScrimOnMedia),
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f)),
                 ) {
                     Box(
                         modifier = Modifier
@@ -519,13 +521,13 @@ private fun CarouselItemScope.CarouselFavFolderCard(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(12.dp)
-                        .background(BilumeFixedColors.ScrimOnMedia, CircleShape)
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f), CircleShape)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     BilumeIcon(
                         icon = BilumeIcons.Lock,
                         contentDescription = null,
-                        tint = BilumeFixedColors.OnMedia,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         size = 12.dp,
                     )
                 }
@@ -540,7 +542,7 @@ private fun CarouselItemScope.CarouselFavFolderCard(
                     }
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, BilumeFixedColors.ScrimOnMedia),
+                            colors = listOf(Color.Transparent, MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f)),
                         ),
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -549,14 +551,14 @@ private fun CarouselItemScope.CarouselFavFolderCard(
                     Text(
                         text = folder.title,
                         style = MaterialTheme.typography.titleSmallEmphasized,
-                        color = BilumeFixedColors.OnMedia,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = favoriteFolderMeta(folder.count, folder.isPublic),
                         style = MaterialTheme.typography.labelSmall,
-                        color = BilumeFixedColors.OnMedia.copy(alpha = 0.86f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.graphicsLayer {
@@ -694,15 +696,17 @@ internal fun MediaBadge(
     text: String,
     modifier: Modifier = Modifier,
 ) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-        color = BilumeFixedColors.OnMedia,
-        maxLines = 1,
-        modifier = modifier
-            .background(BilumeFixedColors.ScrimOnMedia, MaterialTheme.shapes.extraSmall)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-    )
+    BilumeMediaTheme {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            modifier = modifier
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f), MaterialTheme.shapes.extraSmall)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+        )
+    }
 }
 
 @Composable

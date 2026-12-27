@@ -19,6 +19,7 @@ import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import app.bilume.AppContainer
 import app.bilume.core.auth.AuthState
 import app.bilume.core.danmaku.DanmakuConfig
+import app.bilume.core.designsystem.BilumeMediaTheme
 import app.bilume.core.designsystem.LocalSharedElementVisibilityScope
 import app.bilume.core.navigation.AnimeBiliDetailRoute
 import app.bilume.core.navigation.AnimeDetailRoute
@@ -224,6 +225,7 @@ fun SecondaryScreen(
 
             is AnimeEmbyPlayerRoute -> {
                 AnimePlayerImmersiveEffect()
+                BilumeMediaTheme {
                 EmbyAnimePlayerScreen(
                     repository = container.repositories.anime,
                     subjectId = route.subjectId,
@@ -236,10 +238,12 @@ fun SecondaryScreen(
                     danmakuConfig = rememberPlayerDanmakuConfig(container),
                     modifier = modifier.fillMaxSize(),
                 )
+                }
             }
 
             is AnimePlayerRoute -> {
                 AnimePlayerImmersiveEffect()
+                BilumeMediaTheme {
                 AnimePlayerScreen(
                     repository = container.repositories.anime,
                     subjectId = route.subjectId,
@@ -255,6 +259,7 @@ fun SecondaryScreen(
                     danmakuConfig = rememberPlayerDanmakuConfig(container),
                     modifier = modifier.fillMaxSize(),
                 )
+                }
             }
 
             is MessageThreadRoute -> MessageThreadScreen(

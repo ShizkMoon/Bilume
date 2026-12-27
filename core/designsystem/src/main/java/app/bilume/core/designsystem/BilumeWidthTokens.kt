@@ -143,10 +143,3 @@ fun bilumeTwoPaneFits(
     secondaryPaneMinWidth: Dp,
     gap: Dp = 0.dp,
 ): Boolean = contentWidth >= primaryPaneWidth + secondaryPaneMinWidth + gap
-
-/** Resolves the default side-pane width as clamp(320dp, available * 0.42, 460dp). */
-fun bilumeSidePaneWidth(availableWidth: Dp): Dp =
-    (availableWidth * BilumeWidthTokens.SidePaneWidthFraction).coerceIn(
-        BilumeWidthTokens.SidePaneMin,
-        BilumeWidthTokens.SidePaneMax,
-    )

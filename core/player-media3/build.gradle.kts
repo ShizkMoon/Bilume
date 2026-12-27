@@ -25,7 +25,7 @@ dependencies {
     implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.datasource.okhttp)
-    implementation(libs.media3.ui.compose)
+    implementation(libs.media3.ui.compose.material3)
     implementation(libs.media3.session)
     implementation(libs.okhttp)
 

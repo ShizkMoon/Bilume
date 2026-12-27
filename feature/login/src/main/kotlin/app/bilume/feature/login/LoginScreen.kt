@@ -513,7 +513,7 @@ private fun QrPanel(
                         .fillMaxWidth()
                         .aspectRatio(1f),
                     shape = MaterialTheme.shapes.extraLarge,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.surface,
                 ) {
                     Image(
                         bitmap = imageBitmap,

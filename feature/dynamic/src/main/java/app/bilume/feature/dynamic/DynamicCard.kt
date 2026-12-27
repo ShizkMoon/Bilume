@@ -46,7 +46,6 @@ import app.bilume.core.common.formatCount
 import app.bilume.core.common.formatDuration
 import app.bilume.core.common.formatRelativeTime
 import app.bilume.core.designsystem.BilumeCard
-import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
@@ -392,8 +391,8 @@ private fun DynamicVideoBlock(
                         .align(Alignment.BottomEnd)
                         .padding(6.dp),
                     shape = MaterialTheme.shapes.medium,
-                    color = BilumeFixedColors.DurationBadgeScrim,
-                    contentColor = BilumeFixedColors.PlayerChrome,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                 ) {
                     Text(
                         text = formatDuration(video.durationSec),

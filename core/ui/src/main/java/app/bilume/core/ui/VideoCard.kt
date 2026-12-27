@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import app.bilume.core.common.formatCount
 import app.bilume.core.common.formatDuration
 import app.bilume.core.designsystem.BilumeCard
-import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeSpacing
@@ -270,13 +269,10 @@ fun DurationBadge(seconds: Long, modifier: Modifier = Modifier) {
     SemanticBadge(
         text = formatDuration(seconds),
         modifier = modifier,
-        containerColor = DurationBadgeScrim,
-        contentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
     )
 }
-
-/** 媒体时长角标使用固定半透明黑底白字，不随主题或动态色变化。 */
-private val DurationBadgeScrim = BilumeFixedColors.DurationBadgeScrim
 
 /**
  * 封面：tonal 占位 + Coil 加载，失败回退原图一次后显示警告占位。

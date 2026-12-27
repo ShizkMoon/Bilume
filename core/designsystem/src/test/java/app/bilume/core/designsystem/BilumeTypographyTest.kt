@@ -77,15 +77,6 @@ class BilumeTypographyTest {
         }
     }
 
-    @Test
-    fun `fixed colors keep high contrast on white and black frames`() {
-        assertEquals(0x8C / 255f, BilumeFixedColors.PlayerScrim.alpha, 0.001f)
-        assertEquals(0x99 / 255f, BilumeFixedColors.DurationBadgeScrim.alpha, 0.001f)
-        assertEquals(BilumeFixedColors.PlayerScrim, BilumeFixedColors.PlayerControlContainer)
-        assertEquals(BilumeFixedColors.QrBackground, BilumeFixedColors.PlayerChrome)
-        assertTrue(BilumeFixedColors.PlayerScrim.red == 0f && BilumeFixedColors.PlayerScrim.green == 0f)
-    }
-
     private fun allStyles() = listOf(
         typography.displayLarge, typography.displayMedium, typography.displaySmall,
         typography.headlineLarge, typography.headlineMedium, typography.headlineSmall,

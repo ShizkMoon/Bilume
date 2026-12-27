@@ -52,11 +52,4 @@ class BilumeWidthTokensTest {
         )
         assertTrue(bilumeTwoPaneFits(300.dp, primaryPaneWidth = 300.dp, secondaryPaneMinWidth = 0.dp))
     }
-
-    @Test
-    fun `side pane defaults clamp between 320 and 460`() {
-        assertEquals(320.dp, bilumeSidePaneWidth(600.dp))
-        assertEquals(420.dp, bilumeSidePaneWidth(1000.dp))
-        assertEquals(460.dp, bilumeSidePaneWidth(1400.dp))
-    }
 }

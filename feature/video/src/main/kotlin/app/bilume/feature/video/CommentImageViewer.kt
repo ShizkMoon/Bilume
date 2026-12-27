@@ -47,6 +47,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
+import app.bilume.core.designsystem.BilumeMediaTheme
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 
@@ -97,10 +98,11 @@ internal fun CommentImageViewer(
             }
         }
 
+        BilumeMediaTheme {
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(MaterialTheme.colorScheme.scrim)
                 .semantics { contentDescription = "图片查看器" },
         ) {
             HorizontalPager(
@@ -116,7 +118,7 @@ internal fun CommentImageViewer(
                 Text(
                     text = "${pagerState.currentPage + 1} / ${validImages.size}",
                     style = MaterialTheme.typography.labelMediumEmphasized,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
@@ -124,7 +126,7 @@ internal fun CommentImageViewer(
                         .semantics { contentDescription = "第 ${pagerState.currentPage + 1} 张，共 ${validImages.size} 张" },
                 )
             }
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
@@ -141,6 +143,7 @@ internal fun CommentImageViewer(
                     )
                 }
             }
+        }
         }
     }
 }

@@ -32,9 +32,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -1016,12 +1018,10 @@ private fun SegmentIcon(
     }
 }
 
-private fun segmentShape(index: Int, count: Int): Shape {
-    val (start, end) = segmentCornerDp(index, count)
-    return RoundedCornerShape(
-        topStart = start,
-        bottomStart = start,
-        topEnd = end,
-        bottomEnd = end,
-    )
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun segmentShape(index: Int, count: Int): Shape = when (index) {
+    0 -> ButtonGroupDefaults.connectedLeadingButtonShape
+    count - 1 -> ButtonGroupDefaults.connectedTrailingButtonShape
+    else -> ButtonGroupDefaults.connectedMiddleButtonShapes().shape
 }

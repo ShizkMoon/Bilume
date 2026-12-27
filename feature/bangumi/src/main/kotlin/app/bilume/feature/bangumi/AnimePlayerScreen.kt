@@ -90,7 +90,6 @@ import app.bilume.core.data.anime.AnimeRepository
 import app.bilume.core.data.anime.DanmakuCandidate
 import app.bilume.core.data.anime.EmbyPlayRequest
 import app.bilume.core.designsystem.BilumeCircularProgressIndicator
-import app.bilume.core.designsystem.BilumeFixedColors
 import app.bilume.core.designsystem.BilumeIcon
 import app.bilume.core.designsystem.BilumeIcons
 import app.bilume.core.designsystem.BilumeMotion
@@ -510,7 +509,7 @@ fun AnimePlayerScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BilumeFixedColors.PlayerBackground)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .bilumeInitialFocus(focusRequester)
             .onPreviewKeyEvent { event -> handlePlaybackKey(event) }
             .semantics { contentDescription = "播放器" }
@@ -678,7 +677,7 @@ fun AnimePlayerScreen(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(32.dp),
-                    color = BilumeFixedColors.PlayerChrome,
+                    color = MaterialTheme.colorScheme.onSurface,
                     strokeWidth = 2.dp,
                     contentDescription = "正在缓冲",
                     liveRegion = LiveRegionMode.Polite,
@@ -711,7 +710,7 @@ fun AnimePlayerScreen(
                                 .height(140.dp)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(BilumeFixedColors.PlayerScrim, Color.Transparent),
+                                        listOf(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f), Color.Transparent),
                                     ),
                                 ),
                         )
@@ -722,7 +721,7 @@ fun AnimePlayerScreen(
                                 .height(220.dp)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, BilumeFixedColors.PlayerScrim),
+                                        listOf(Color.Transparent, MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f)),
                                     ),
                                 ),
                         )
@@ -867,14 +866,14 @@ internal fun AnimePlayerLoadingStatus(
     ) {
         BilumeCircularProgressIndicator(
             modifier = Modifier.size(36.dp),
-            color = BilumeFixedColors.PlayerChrome,
+            color = MaterialTheme.colorScheme.onSurface,
             strokeWidth = 2.dp,
         )
         Spacer(Modifier.height(20.dp))
         Text(
             text = text,
             style = MaterialTheme.typography.titleMedium,
-            color = BilumeFixedColors.PlayerChrome,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         supportingContent()
     }
@@ -890,7 +889,7 @@ private fun AnimeParseStateOverlay(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier.background(BilumeFixedColors.PlayerBackground)) {
+    Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest)) {
         if (!failed) {
             Row(
                 modifier = Modifier
@@ -909,14 +908,14 @@ private fun AnimeParseStateOverlay(
                     BilumeIcon(
                         icon = BilumeIcons.ArrowBack,
                         contentDescription = "返回",
-                        tint = BilumeFixedColors.PlayerChrome,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         size = 24.dp,
                     )
                 }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = BilumeFixedColors.PlayerChrome,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -937,7 +936,7 @@ private fun AnimeParseStateOverlay(
                     Text(
                         text = sourceLine,
                         style = MaterialTheme.typography.bodySmall,
-                        color = BilumeFixedColors.PlayerChrome.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -953,13 +952,13 @@ private fun AnimeParseStateOverlay(
                 Text(
                     text = "未能解析到视频地址",
                     style = MaterialTheme.typography.titleMedium,
-                    color = BilumeFixedColors.PlayerChrome,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = "规则站点可能已改版，或需要验证后重试",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = BilumeFixedColors.PlayerChrome.copy(alpha = 0.72f),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(24.dp))
@@ -969,8 +968,8 @@ private fun AnimeParseStateOverlay(
                         .heightIn(min = 48.dp)
                         .bilumeFocusBorder(MaterialTheme.shapes.small),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = BilumeFixedColors.PlayerChrome,
-                        contentColor = BilumeFixedColors.PlayerBackground,
+                        containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     ),
                 ) {
                     Text("重试")
@@ -982,7 +981,7 @@ private fun AnimeParseStateOverlay(
                         .heightIn(min = 48.dp)
                         .bilumeFocusBorder(MaterialTheme.shapes.small),
                 ) {
-                    Text("返回", color = BilumeFixedColors.PlayerChrome)
+                    Text("返回", color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
@@ -998,7 +997,7 @@ private fun AnimePlaybackErrorOverlay(
 ) {
     Box(
         modifier = modifier
-            .background(BilumeFixedColors.PlayerControlContainer)
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1013,7 +1012,7 @@ private fun AnimePlaybackErrorOverlay(
             Text(
                 text = "播放失败",
                 style = MaterialTheme.typography.titleMedium,
-                color = BilumeFixedColors.PlayerChrome,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(20.dp))
             Button(
@@ -1022,8 +1021,8 @@ private fun AnimePlaybackErrorOverlay(
                     .heightIn(min = 48.dp)
                     .bilumeFocusBorder(MaterialTheme.shapes.small),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = BilumeFixedColors.PlayerChrome,
-                    contentColor = BilumeFixedColors.PlayerBackground,
+                    containerColor = MaterialTheme.colorScheme.onSurface,
+                    contentColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                 ),
             ) {
                 Text("重试播放")
@@ -1035,7 +1034,7 @@ private fun AnimePlaybackErrorOverlay(
                     .heightIn(min = 48.dp)
                     .bilumeFocusBorder(MaterialTheme.shapes.small),
             ) {
-                Text(reparseLabel, color = BilumeFixedColors.PlayerChrome)
+                Text(reparseLabel, color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
@@ -1058,8 +1057,8 @@ private fun AnimePlayerTopChrome(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = BilumeFixedColors.PlayerControlContainer,
-        contentColor = BilumeFixedColors.PlayerChrome,
+        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
             modifier = Modifier
@@ -1077,14 +1076,14 @@ private fun AnimePlayerTopChrome(
                 BilumeIcon(
                     icon = BilumeIcons.ArrowBack,
                     contentDescription = "返回",
-                    tint = BilumeFixedColors.PlayerChrome,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     size = 24.dp,
                 )
             }
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = BilumeFixedColors.PlayerChrome,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -1094,7 +1093,7 @@ private fun AnimePlayerTopChrome(
                 Text(
                     text = ruleName,
                     style = MaterialTheme.typography.labelSmall,
-                    color = BilumeFixedColors.PlayerChrome,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 120.dp),
@@ -1122,12 +1121,12 @@ private fun AnimePlayerProgress(
         valueRange = 0f..durationForSlider.toFloat(),
         enabled = durationMs > 0L,
         colors = SliderDefaults.colors(
-            thumbColor = BilumeFixedColors.PlayerChrome,
-            activeTrackColor = BilumeFixedColors.PlayerChrome,
-            inactiveTrackColor = BilumeFixedColors.PlayerChrome.copy(alpha = 0.32f),
-            disabledThumbColor = BilumeFixedColors.PlayerChrome.copy(alpha = 0.38f),
-            disabledActiveTrackColor = BilumeFixedColors.PlayerChrome.copy(alpha = 0.32f),
-            disabledInactiveTrackColor = BilumeFixedColors.PlayerChrome.copy(alpha = 0.12f),
+            thumbColor = MaterialTheme.colorScheme.onSurface,
+            activeTrackColor = MaterialTheme.colorScheme.onSurface,
+            inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
+            disabledThumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+            disabledActiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
+            disabledInactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1142,12 +1141,12 @@ private fun AnimePlayerProgress(
         Text(
             text = formatPlaybackTime(shownPositionMs),
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-            color = BilumeFixedColors.PlayerChrome,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
             text = formatPlaybackTime(durationMs),
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-            color = BilumeFixedColors.PlayerChrome,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -1172,8 +1171,8 @@ private fun AnimePlayerControls(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = BilumeFixedColors.PlayerControlContainer,
-        contentColor = BilumeFixedColors.PlayerChrome,
+        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
@@ -1199,14 +1198,14 @@ private fun AnimePlayerControls(
                         .size(56.dp)
                         .bilumeFocusBorder(CircleShape),
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = BilumeFixedColors.PlayerChrome,
-                        contentColor = BilumeFixedColors.PlayerBackground,
+                        containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     ),
                 ) {
                     BilumeIcon(
                         icon = if (playWhenReady) BilumeIcons.Pause else BilumeIcons.PlayArrow,
                         contentDescription = if (playWhenReady) "暂停" else "播放",
-                        tint = BilumeFixedColors.PlayerBackground,
+                        tint = MaterialTheme.colorScheme.surfaceContainerLowest,
                         size = 28.dp,
                     )
                 }
@@ -1221,7 +1220,7 @@ private fun AnimePlayerControls(
                     Text(
                         text = formatSpeedLabel(speed),
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = BilumeFixedColors.PlayerChrome,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 FilledIconButton(
@@ -1234,12 +1233,12 @@ private fun AnimePlayerControls(
                         containerColor = if (danmakuEnabled) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            BilumeFixedColors.PlayerBackground
+                            MaterialTheme.colorScheme.surfaceContainerLowest
                         },
                         contentColor = if (danmakuEnabled) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
-                            BilumeFixedColors.PlayerChrome
+                            MaterialTheme.colorScheme.onSurface
                         },
                     ),
                 ) {
@@ -1249,7 +1248,7 @@ private fun AnimePlayerControls(
                         tint = if (danmakuEnabled) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
-                            BilumeFixedColors.PlayerChrome
+                            MaterialTheme.colorScheme.onSurface
                         },
                         size = 24.dp,
                     )
@@ -1260,14 +1259,14 @@ private fun AnimePlayerControls(
                         .size(48.dp)
                         .bilumeFocusBorder(CircleShape),
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = BilumeFixedColors.PlayerBackground,
-                        contentColor = BilumeFixedColors.PlayerChrome,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
                 ) {
                     BilumeIcon(
                         icon = BilumeIcons.Refresh,
                         contentDescription = reparseContentDescription,
-                        tint = BilumeFixedColors.PlayerChrome,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         size = 24.dp,
                     )
                 }
